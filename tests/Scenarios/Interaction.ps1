@@ -1481,6 +1481,53 @@ function Test-LocalTargetHistory {
     Close-AppDialog $dialog
 }
 
+function Test-FolderPastePaths {
+    param($Context, $Case)
+    Preserve-TestClipboard
+    $root = New-TestTree
+    $first = Join-Path $root 'alpha'
+    $second = Join-Path $root 'beta'
+    $third = Join-Path $root 'dupes'
+    $file = Join-Path $root 'alpha\selected-a.bin'
+    $runner = New-TestRunner @{ DriveSelect = @{ SelectDrivesRadio = 2; SelectDrivesFolder = $first } }
+    $app = Start-TestApp -Runner $runner
+    $dialog = Wait-Until { Get-AppDialog $app 'IDC_BROWSE_FOLDER' } 'The local target picker opens'
+    $folder = Get-DialogControl $dialog 'IDC_BROWSE_FOLDER'
+    $edit = @([TestDesktop]::Children($folder) | Where-Object { [TestDesktop]::Class($_) -eq 'Edit' })[0]
+    Assert-True ($edit -ne [IntPtr]::Zero) 'The folder selector exposes its editable text control'
+    $assertPaste = {
+        param([string] $Expected, [string] $Because, [string] $Initial = $first, [int] $Start = 0, [int] $End = -1)
+        # Retry briefly if a clipboard listener holds the clipboard right after SetText/SetFileDropList
+        for ($attempt = 0; $attempt -lt 5; ++$attempt) {
+            [TestDesktop]::SetText($folder, $Initial)
+            [void][TestDesktop]::Message($edit, 0x00B1, $Start, $End)
+            [void][TestDesktop]::Message($edit, 0x0302)
+            if ([TestDesktop]::ControlText($folder) -eq $Expected) { break }
+            Start-Sleep -Milliseconds 25
+        }
+        Assert-Equal ([TestDesktop]::ControlText($folder)) $Expected $Because
+    }
+
+    [System.Windows.Forms.Clipboard]::SetText("  `"$first`"`r`n`r`n `"$second`"  ")
+    & $assertPaste "$first|$second" 'Multi-line quoted paths paste as pipe-separated targets'
+
+    [System.Windows.Forms.Clipboard]::SetText(" `"$third`" ")
+    $end = "$first|".Length
+    & $assertPaste "$first|$third" 'A single quoted path unquotes and inserts at the caret' "$first|" $end $end
+
+    [System.Windows.Forms.Clipboard]::SetText($second)
+    & $assertPaste $second 'Plain single-line paths keep default edit paste behavior'
+
+    $drop = [System.Collections.Specialized.StringCollection]::new()
+    $drop.AddRange([string[]]@($first, $file, $second))
+    [System.Windows.Forms.Clipboard]::SetFileDropList($drop)
+    & $assertPaste "$first|$second" 'Clipboard file drops paste only directories separated by pipes'
+
+    Assert-True ([TestDesktop]::IsWindowEnabled([TestDesktop]::GetDlgItem($dialog, 1))) `
+        'OK is enabled after pasting valid folder targets'
+    Close-AppDialog $dialog
+}
+
 function Test-CloudSelectionDialog {
     param($Context, $Case)
     $root = New-TestTree
@@ -1716,6 +1763,9 @@ function Test-CloudSelectionKeyboard {
 
 Register-Scenario interaction.target-history Interaction 'The local picker restores the last folder and its scan options' `
     Test-LocalTargetHistory -Tags Desktop,Persistence -Requires Windows,Desktop
+Register-Scenario interaction.folder-paste-paths Interaction `
+    'Pasting multi-line text or folder drops into the folder selector normalizes pipe-separated targets' `
+    Test-FolderPastePaths -Tags Desktop -Requires Windows,Desktop
 Register-Scenario interaction.cloud-selection.100 Interaction 'Local and cloud pickers preserve separate choices and sizes' `
     Test-CloudSelectionDialog -Tags Desktop -Requires Windows,Desktop -Data @{ Dark = 0; Font = 100 }
 Register-Scenario interaction.cloud-scroll.200 Interaction 'Large cloud forms scroll and keep keyboard focus visible' `

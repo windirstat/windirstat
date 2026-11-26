@@ -926,3 +926,75 @@ std::optional<std::wstring> RemoveSelectedHistoryEntry(const MSG* pMsg, CComboBo
     comboBox.SetCurSel(count > 0 ? std::min(selection, count - 1) : -1);
     return removed;
 }
+
+static std::wstring FormatMultiLinePaths(std::wstring_view text, const WCHAR delim)
+{
+    if (text.find_first_of(L"\r\n\"") == std::wstring_view::npos) return {};
+
+    std::wstring joined;
+    joined.reserve(text.size());
+    while (!text.empty())
+    {
+        const size_t eol = text.find_first_of(L"\r\n");
+        std::wstring_view part = text.substr(0, eol);
+        text = eol == std::wstring_view::npos ? std::wstring_view{} : text.substr(eol + 1);
+
+        while (!part.empty() && part.front() == L' ') part.remove_prefix(1);
+        while (!part.empty() && part.back() == L' ') part.remove_suffix(1);
+        if (part.size() >= 2 && part.front() == L'"' && part.back() == L'"')
+        {
+            part.remove_prefix(1);
+            part.remove_suffix(1);
+        }
+        if (part.empty()) continue;
+
+        if (!joined.empty()) joined.push_back(delim);
+        joined.append(part);
+    }
+    return joined;
+}
+
+static std::wstring ReadClipboardDropPaths(const HDROP drop, const bool directoriesOnly, const WCHAR delim)
+{
+    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    std::wstring joined;
+    for (UINT i = 0; i < count; ++i)
+    {
+        const UINT len = DragQueryFileW(drop, i, nullptr, 0);
+        if (len == 0) continue;
+
+        std::wstring path(len, L'\0');
+        DragQueryFileW(drop, i, path.data(), len + 1);
+        if (directoriesOnly)
+        {
+            const DWORD attrs = GetFileAttributesW(Finder::MakeLongPathCompatible(path).c_str());
+            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) continue;
+        }
+
+        if (!joined.empty()) joined.push_back(delim);
+        joined.append(path);
+    }
+    return joined;
+}
+
+std::wstring ReadClipboardBrowsePaths(const HWND window, const bool directoriesOnly, const WCHAR delim)
+{
+    if (!OpenClipboard(window)) return {};
+
+    std::wstring result;
+    if (const HANDLE data = GetClipboardData(CF_UNICODETEXT); data != nullptr)
+    {
+        if (const auto* ptr = static_cast<const wchar_t*>(GlobalLock(data)); ptr != nullptr)
+        {
+            const SmartPointer unlock(GlobalUnlock, data);
+            result = FormatMultiLinePaths(ptr, delim);
+        }
+    }
+    else if (const auto drop = static_cast<HDROP>(GetClipboardData(CF_HDROP)); drop != nullptr)
+    {
+        result = ReadClipboardDropPaths(drop, directoriesOnly, delim);
+    }
+
+    CloseClipboard();
+    return result;
+}
