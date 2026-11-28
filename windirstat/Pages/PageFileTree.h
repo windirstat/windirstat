@@ -59,6 +59,7 @@ inline std::span<const RouteEntry> CPageFileTree::Routes()
         Route::Window<&OnVScroll>(WM_VSCROLL),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_PACMANANIMATION),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_SHOWTIMESPENT),
+        Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_GROUPFILES),
         Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_TREECOL_ATTRIBUTES, IDC_TREECOL_SIZE_PHYSICAL),
     };
     return entries;

@@ -212,6 +212,7 @@ CItem::~CItem()
     if (!IsLeaf())
     {
         if (HasScanError(GetFolderInfo()->m_scanOutcome)) SetScanResult({});
+        if (IsTypeOrFlag(IT_FILES_NODE)) GetFolderInfo()->m_children.clear(); // Its folder owns the files
         std::vector<CItem*> queue = std::move(GetFolderInfo()->m_children);
         while (!queue.empty())
         {
@@ -553,11 +554,13 @@ void CItem::UpwardSubtractCounts(const ULONG files, const ULONG folders) const n
 
 double CItem::GetFraction() const noexcept
 {
-    if (!GetParent())
+    // Measure against the row shown as the parent, which can be a <Files> node
+    const auto* parent = static_cast<const CItem*>(GetTreeListParent());
+    if (!parent)
     {
         return 1.0;
     }
-    const ULONGLONG parentSize = GetParent()->TmiGetSize();
+    const ULONGLONG parentSize = parent->TmiGetSize();
     if (parentSize == 0)
     {
         return 1.0;

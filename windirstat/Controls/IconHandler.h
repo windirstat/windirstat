@@ -55,6 +55,7 @@ public:
     HICON m_unknownImage = nullptr;      // <Unknown>
     HICON m_scanErrorImage = nullptr;    // Incomplete scan
     HICON m_hardlinksImage = nullptr;    // <Hardlinks>
+    HICON m_filesImage = nullptr;        // <Files>
     HICON m_dupesImage = nullptr;        // <Duplicates>
     HICON m_searchImage = nullptr;       // <Search>
     HICON m_largestImage = nullptr;      // <Largest>
@@ -77,7 +78,9 @@ public:
     HICON GetUnknownImage() const { return m_unknownImage; }
     HICON GetScanErrorImage() const { return m_scanErrorImage; }
     HICON GetEmptyImage() const { return m_emptyImage; }
+    HICON GetDefaultFileImage() const { return m_defaultFileImage; }
     HICON GetHardlinksImage() const { return m_hardlinksImage; }
+    HICON GetFilesImage() const { return m_filesImage; }
     HICON GetDupesImage() const { return m_dupesImage; }
     HICON GetSearchImage() const { return m_searchImage; }
     HICON GetLargestImage() const { return m_largestImage; }
@@ -105,6 +108,7 @@ namespace Icons
     void PaintProperties(Graphics& g);
     void PaintEditCopyClipboard(Graphics& g);
     void PaintFileSelect(Graphics& g);
+    void PaintFiles(Graphics& g);
     void PaintFolderAppend(Graphics& g);
     void PaintFilter(Graphics& g, bool active = false);
     void PaintHelp(Graphics& g);

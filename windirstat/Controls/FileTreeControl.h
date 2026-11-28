@@ -7,17 +7,27 @@
 #pragma once
 
 #include "TreeListControl.h"
+#include "Item.h"
 
 class CFileTreeControl final : public MessageTarget<CFileTreeControl, CTreeListControl>
 {
 public:
     CFileTreeControl();
-    ~CFileTreeControl() override { m_singleton = nullptr; }
+    ~CFileTreeControl() override { m_singleton = nullptr; s_regroupedRows = false; }
     bool CreateExtended(DWORD dwExStyle, DWORD dwStyle, const RECT& rect, CWnd* pParentWnd, UINT nID) override;
     bool GetAscendingDefault(int column) override;
+    void SortItems() override;
+    void OnChildrenAdded(const CTreeListItem* parent, std::span<CTreeListItem* const> children) override;
+    void OnItemsRemoved(const std::unordered_set<const CTreeListItem*>& items) override;
+    CItem* GetFilesNode(const CItem* folder) const;
+    void SetGroupFiles(bool group);
     static CFileTreeControl* Get() { return m_singleton; }
 
 protected:
+    std::vector<CWdsListItem*> GetTreeChildren(CTreeListItem* item) override;
+    void AfterDeleteAllItems() override { m_filesNodes.clear(); m_lastFilesNode = {}; }
+    CItem* GatherFiles(CItem* folder);
+    void RefreshFilesNodes();
     CItem* HitTestHardlink(CPoint point) const;
     bool GetPortionToolTip(CPoint point, CRect& rect, std::wstring& text) const;
     void ClearPortionToolTip();
@@ -27,6 +37,10 @@ protected:
     CToolTipCtrl m_toolTip;
     CRect m_portionToolTipRect;
     std::wstring m_portionToolTipText;
+
+    // Folders shown with their files grouped under a <Files> node, which persists for the shown tree
+    std::unordered_map<const CItem*, std::unique_ptr<CItem>> m_filesNodes;
+    mutable std::pair<const CItem*, CItem*> m_lastFilesNode{}; // Sorting looks up the same folder repeatedly
 
 public:
     static std::span<const RouteEntry> Routes();

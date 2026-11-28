@@ -626,6 +626,111 @@ function Test-SameNameNavigation {
     }
 }
 
+function Test-GroupFiles {
+    param($Context, $Case)
+    Preserve-TestClipboard
+    $root = $Context.Fixture
+    $large = New-TestFile (Join-Path $root 'large.bin') 32768 1
+    $small = New-TestFile (Join-Path $root 'small.bin') 8192 2
+    New-TestFile (Join-Path $root 'folder\inner.bin') 4096 3 | Out-Null
+    $app = Start-TestApp @($root) -Hidden -Settings @{ FileTreeView = @{ GroupFiles = 1 } }
+    $list = Get-AppListWithRow $app '<Files>' 'The scanned root lists its files under a <Files> node'
+    $rows = { @([NativeListViewHelper]::GetItemTexts($list)) }
+    $fileCount = { [NativeListViewHelper]::GetItemTexts($list, 6)[(Find-AppRow $list '<Files>')] }
+    $select = {
+        param([string[]] $Names)
+        $indices = [int[]]@(foreach ($name in $Names) { Find-AppRow $list $name })
+        Assert-True ([NativeListViewHelper]::FocusListView($list) -and
+            [NativeListViewHelper]::SelectItems($list, $indices)) 'Select tree rows without desktop input'
+    }
+    $copied = {
+        param([string[]] $Expected, [string] $Because)
+        [System.Windows.Forms.Clipboard]::SetText('pending')
+        Invoke-AppCommand $app 'ID_EDIT_COPY_CLIPBOARD'
+        $sorted = ($Expected | Sort-Object) -join '|'
+        Wait-Until {
+            $lines = [System.Windows.Forms.Clipboard]::GetText() -split '\r?\n' | Where-Object { $_ } | Sort-Object
+            (@($lines) -join '|') -eq $sorted
+        } $Because | Out-Null
+    }
+    Assert-Sequence (& $rows) @($root, '<Files>', 'folder') `
+        'A collapsed <Files> node sorts with folders and hides its files'
+    Assert-Equal (& $fileCount) '2' 'The <Files> node counts the files it groups'
+
+    & $select @('<Files>')
+    & $copied @($large, $small) 'Selecting a <Files> node selects the files it groups'
+    Invoke-AppCommand $app 'ID_TREEMAP_SELECT_PARENT'
+    & $copied $root 'Selecting the parent of a <Files> node with several files selects its folder'
+    Invoke-AppCommand $app 'ID_TREEMAP_RESELECT_CHILD'
+    & $copied @($large, $small) 'Reselecting the child of the folder selects its <Files> node again'
+    [void][NativeListViewHelper]::PostRight($list)
+    Wait-Until { (Find-AppRow $list 'small.bin' -Optional) -ge 0 } 'Expanding <Files> reveals its files' | Out-Null
+    Assert-Sequence (& $rows) @($root, '<Files>', 'large.bin', 'small.bin', 'folder') `
+        'Grouped files sort beneath their <Files> node'
+    & $select @('<Files>', 'folder')
+    & $copied @($large, $small, (Join-Path $root 'folder')) 'A <Files> node adds its files to a mixed selection'
+    # The file is deselected as soon as its selected <Files> node is noticed, so skip the selection check
+    $overlap = [int[]]@((Find-AppRow $list '<Files>'), (Find-AppRow $list 'small.bin'))
+    [void][NativeListViewHelper]::SelectItems($list, $overlap)
+    Wait-Until { [NativeListViewHelper]::GetSelectedCount($list) -eq 1 } `
+        'A file inside a selected <Files> node is deselected' | Out-Null
+    & $copied @($large, $small) 'Selecting a <Files> node and one of its files lists each file once'
+    & $select @('small.bin')
+    & $copied $small 'A grouped file keeps its filesystem identity'
+
+    [IO.File]::Delete($small)
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
+    Wait-AppIdle $app
+    Assert-Sequence (& $rows) @($root, '<Files>', 'large.bin', 'folder') `
+        'Refreshing a deleted grouped file removes its row'
+    Assert-Equal (& $fileCount) '1' 'The <Files> node recounts its remaining files'
+
+    # Reselecting a child expands the folder and its <Files> node again
+    & $select @('large.bin')
+    Invoke-AppCommand $app 'ID_TREEMAP_SELECT_PARENT'
+    Wait-Until { (Get-AppCommandState $app 'ID_TREEMAP_RESELECT_CHILD').Enabled } `
+        'Selecting the parent records the child' | Out-Null
+    [void] [TestDesktop]::PostMessage($list, 0x0100, [IntPtr]0x25, [IntPtr]::Zero)
+    [void] [TestDesktop]::PostMessage($list, 0x0101, [IntPtr]0x25, [IntPtr]::Zero)
+    Wait-Until { @(& $rows).Count -eq 1 } 'Collapsing the root hides the <Files> node' | Out-Null
+    Invoke-AppCommand $app 'ID_TREEMAP_RESELECT_CHILD'
+    Wait-Until { (Find-AppRow $list 'large.bin' -Optional) -ge 0 } 'Reselecting a grouped file reveals it' | Out-Null
+    & $copied $large 'Reselecting a grouped file selects it'
+
+    [IO.File]::Delete($large)
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
+    Wait-AppIdle $app
+    Assert-Sequence (& $rows) @($root, 'folder') 'Removing the last grouped file removes its <Files> node'
+
+    New-TestFile (Join-Path $root 'later.bin') 16384 4 | Out-Null
+    & $select @($root)
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
+    Wait-AppIdle $app
+    Assert-Sequence (& $rows) @($root, '<Files>', 'folder') 'Refreshed files are grouped under a <Files> node again'
+    Assert-Equal (& $fileCount) '1' 'The restored <Files> node counts the refreshed files'
+}
+
+function Test-GroupFilesSetting {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    New-TestFile (Join-Path $root 'loose.bin') 16384 1 | Out-Null
+    New-TestFile (Join-Path $root 'folder\inner.bin') 4096 2 | Out-Null
+    $app = Start-TestApp @($root)
+    $list = Get-AppList $app -AllFiles
+    $rows = { @([NativeListViewHelper]::GetItemTexts($list)) -join '|' }
+    Assert-Equal (& $rows) "$root|loose.bin|folder" 'Files are listed directly by default'
+    foreach ($group in $true, $false) {
+        $settings = Open-AppDialog $app 'ID_CONFIGURE'
+        Select-SettingsPage $settings 'Folder List'
+        Set-DialogCheck $settings 'IDC_GROUPFILES' $group
+        Close-AppDialog $settings 1
+        $expected = if ($group) { "$root|<Files>|folder" } else { "$root|loose.bin|folder" }
+        Wait-Until { (& $rows) -eq $expected } 'Changing the setting regroups the expanded folder' | Out-Null
+        Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -match "(?m)^GroupFiles=$([int]$group)\r?$") `
+            'The grouping choice persists'
+    }
+}
+
 function Test-VerifiedFileOperation {
     param($Context, $Case)
     $root = $Context.Fixture
@@ -1349,6 +1454,12 @@ Register-Scenario interaction.context-selection Interaction `
 Register-Scenario interaction.same-name Interaction `
     'Tree navigation distinguishes identical filenames across branches' `
     Test-SameNameNavigation -Tags Desktop -Requires Windows,Desktop
+Register-Scenario interaction.group-files Interaction `
+    'Grouped files stay listed under <Files> nodes through expansion, selection, navigation, and refresh' `
+    Test-GroupFiles -Tags External -Requires Windows,NativeLists
+Register-Scenario interaction.group-files.setting Interaction `
+    'Changing file grouping regroups shown folders and persists the choice' `
+    Test-GroupFilesSetting -Tags Desktop,Persistence -Requires Windows,Desktop
 foreach ($operation in @(
     @{ Id = 'compress'; Kind = 'Compress'; Command = 'ID_COMPRESS_LZNT1'; Requires = @('Windows', 'Desktop', 'Ntfs', 'Compression') },
     @{ Id = 'sparsify'; Kind = 'Sparse'; Command = 'ID_CLEANUP_SPARSIFY_FILE'; Requires = @('Windows', 'Desktop', 'Ntfs') },

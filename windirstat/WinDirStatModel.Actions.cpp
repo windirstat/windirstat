@@ -183,7 +183,9 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
     const auto items = !allowNone || extra != nullptr ?
         GetSelectedItemsView() : std::span<CItem* const>{};
     allow &= allowNone || !items.empty();
-    allow &= allowMany || items.size() <= 1;
+
+    // File tree commands count rows, so a <Files> row counts once however many files it lists
+    allow &= allowMany || (focus == LF_FILETREE ? CFileTreeControl::Get()->GetSelectedCount() : items.size()) <= 1;
     if (items.empty() && extra != nullptr) allow &= extra(nullptr);
     for (const auto& item : items)
     {
@@ -383,12 +385,13 @@ void CWinDirStatModel::OnViewSpaceItem(const UINT commandId)
 
 void CWinDirStatModel::OnTreeMapZoomIn()
 {
+    // A <Files> row zooms to its folder, as its files do
     auto* item = CFileTreeControl::Get()->GetFirstSelectedItem<CItem>();
-    if (item != nullptr) item = item->GetLinkedItem();
+    if (item != nullptr && !item->IsTypeOrFlag(IT_FILES_NODE)) item = item->GetLinkedItem();
     if (item != nullptr)
     {
         SetZoomItem(item->IsRootItem() ? GetRootItem() :
-            item->IsTypeOrFlag(IT_FILE) ? item->GetParent() : item);
+            item->IsTypeOrFlag(IT_FILE, IT_FILES_NODE) ? item->GetParent() : item);
         if (!CMainFrame::Get()->IsVisualizationShown())
             CMainFrame::Get()->RestoreVisualizationPane(true);
     }
@@ -740,8 +743,9 @@ void CWinDirStatModel::RunUserDefinedCleanup(const size_t index)
 
 void CWinDirStatModel::OnTreeMapSelectParent()
 {
+    // A <Files> row selects its folder and is the child to reselect
     auto* item = CFileTreeControl::Get()->GetFirstSelectedItem<CItem>();
-    if (item != nullptr) item = item->GetLinkedItem();
+    if (item != nullptr && !item->IsTypeOrFlag(IT_FILES_NODE)) item = item->GetLinkedItem();
     if (item == nullptr || item->GetParent() == nullptr) return;
 
     PushReselectChild(item);
@@ -761,6 +765,14 @@ void CWinDirStatModel::OnTreeMapReselectChild()
 
 void CWinDirStatModel::OnCleanupOpenTarget()
 {
+    // A <Files> row opens its folder rather than every file it lists
+    if (GetFocusControl() == CFileTreeControl::Get())
+    {
+        for (CItem* row : CFileTreeControl::Get()->GetAllSelected<CItem>(true))
+            OpenItem(row->IsTypeOrFlag(IT_FILES_NODE) ? row->GetParent() : row->GetLinkedItem());
+        return;
+    }
+
     for (const auto & item : GetAllSelected())
     {
         OpenItem(item);

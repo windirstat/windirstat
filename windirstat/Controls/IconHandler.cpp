@@ -25,6 +25,7 @@ void CIconHandler::Initialize()
         m_freeSpaceImage = Icons::IconFromFontChar(L'▢', RGB(0x3A, 0xCC, 0x3A), true);
         m_emptyImage = Icons::IconFromFontChar(L'▢', DarkMode::SystemColor(COLOR_WINDOWTEXT));
         m_hardlinksImage = Icons::IconFromFontChar(L'⧉', DarkMode::SystemColor(COLOR_WINDOWTEXT));
+        m_filesImage = Icons::MakeIcon(GetSystemMetrics(SM_CXICON), Icons::PaintFiles);
         m_dupesImage = Icons::IconFromFontChar(L'⧈', DarkMode::SystemColor(COLOR_WINDOWTEXT));
         m_searchImage = Icons::IconFromFontChar(L'⊙', DarkMode::SystemColor(COLOR_WINDOWTEXT));
         m_largestImage = Icons::IconFromFontChar(L'⋙', DarkMode::SystemColor(COLOR_WINDOWTEXT));
@@ -135,7 +136,8 @@ void CIconHandler::StopAsyncShellInfoQueue()
 void CIconHandler::DrawIcon(CDC* hdc, HICON image, const CPoint & pt, const CSize& sz)
 {
     // Items retain stable icon handles that are rendered once per size: palette-dependent glyphs follow
-    // the text color and other icons are resampled since DrawIconEx shrinks by dropping pixel rows.
+    // the text color, drawn icons are redrawn, and other icons are resampled since DrawIconEx shrinks by
+    // dropping pixel rows.
     const COLORREF color = DarkMode::Color(DarkMode::ColorRole::WindowText);
     if (m_iconColor != color) m_sizedIcons.clear();
     m_iconColor = color;
@@ -147,7 +149,7 @@ void CIconHandler::DrawIcon(CDC* hdc, HICON image, const CPoint & pt, const CSiz
             { m_dupesImage, L'⧈' }, { m_searchImage, L'⊙' }, { m_largestImage, L'⋙' } };
         const auto glyph = std::ranges::find(glyphs, image, &std::pair<HICON, wchar_t>::first);
         entry->second = glyph != glyphs.end() ? Icons::IconFromFontChar(glyph->second, color, false, size) :
-            Icons::ScaleIcon(image, size);
+            image == m_filesImage ? Icons::MakeIcon(size, Icons::PaintFiles) : Icons::ScaleIcon(image, size);
     }
     if (entry->second.IsValid()) image = entry->second;
     DrawIconEx(*hdc, pt.x, pt.y, image, sz.cx, sz.cy, 0, nullptr, DI_NORMAL);
@@ -329,6 +331,27 @@ namespace Icons
         g.FillEllipse(&ringRed,   14, 17, 36, 36);
         g.FillEllipse(&ringWhite, 21, 24, 22, 22);
         g.FillEllipse(&ringRed2,  27, 30, 10, 10);
+    }
+
+    void PaintFiles(Graphics& g)
+    {
+        // A text page in front of another, aligned to whole pixels at 16 and 32 pixels
+        const Pen outlinePen(C(110, 110, 110), 4);
+        const auto page = [&](const int x, const int y, const Color& fill, const Color& fold)
+        {
+            const Point body[] = { {x, y}, {x + 24, y}, {x + 36, y + 12}, {x + 36, y + 44}, {x, y + 44} };
+            const Point corner[] = { {x + 24, y}, {x + 24, y + 12}, {x + 36, y + 12} };
+            const SolidBrush bodyBrush(fill), foldBrush(fold);
+            g.FillPolygon(&bodyBrush, body, static_cast<INT>(std::size(body)));
+            g.DrawPolygon(&outlinePen, body, static_cast<INT>(std::size(body)));
+            g.FillPolygon(&foldBrush, corner, static_cast<INT>(std::size(corner)));
+            g.DrawLines(&outlinePen, corner, static_cast<INT>(std::size(corner)));
+        };
+        page(22, 2, C(225, 225, 225), C(190, 190, 190));
+        page(6, 18, C(255, 255, 255), C(205, 205, 205));
+
+        const SolidBrush textBrush(C(0, 120, 212));
+        for (const int i : std::views::iota(0, 3)) g.FillRectangle(&textBrush, 12, 36 + i * 8, 24, 4);
     }
 
     void PaintFolderAppend(Graphics& g)

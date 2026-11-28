@@ -16,6 +16,7 @@ void CPageFileTree::InitializePage()
 {
     SetChecked(IDC_PACMANANIMATION, COptions::PacmanAnimation);
     SetChecked(IDC_SHOWTIMESPENT, COptions::ShowTimeSpent);
+    SetChecked(IDC_GROUPFILES, COptions::GroupFiles);
 
     const auto& visibility = COptions::FileTreeColumnVisibility.Obj();
     for (const auto [controlId, subItem] : c_columns)
@@ -43,6 +44,7 @@ std::optional<CPropertyPage::ValidationError> CPageFileTree::PrepareSettings()
     const bool pacmanChanged = COptions::PacmanAnimation != IsChecked(IDC_PACMANANIMATION);
     Stage(COptions::PacmanAnimation, IsChecked(IDC_PACMANANIMATION));
     Stage(COptions::ShowTimeSpent, IsChecked(IDC_SHOWTIMESPENT));
+    Stage(COptions::GroupFiles, IsChecked(IDC_GROUPFILES));
 
     const auto previousVisibility = COptions::FileTreeColumnVisibility.Obj();
     auto visibility = previousVisibility;
@@ -60,6 +62,7 @@ std::optional<CPropertyPage::ValidationError> CPageFileTree::PrepareSettings()
     {
         if (auto* control = CFileTreeControl::Get())
         {
+            control->SetGroupFiles(COptions::GroupFiles);
             for (const auto [controlId, subItem] : c_columns)
                 if (COptions::IsColumnVisible(previousVisibility, subItem) !=
                     COptions::IsColumnVisible(visibility, subItem))

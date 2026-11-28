@@ -83,6 +83,7 @@
 #define IDC_FILTER_BUTTON               1052
 #define IDC_FOLDER_HISTORY_COUNT        1053
 #define IDC_FULL_ROW_SELECTION          1054
+#define IDC_GROUPFILES                  1205
 #define IDC_HASH_ALGORITHM              1055
 #define IDC_HEIGHT                      1056
 #define IDC_HELPBUTTON                  1057
@@ -447,7 +448,7 @@
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        126
 #define _APS_NEXT_COMMAND_VALUE         32971
-#define _APS_NEXT_CONTROL_VALUE         1205
+#define _APS_NEXT_CONTROL_VALUE         1206
 #define _APS_NEXT_SYMED_VALUE           126
 #endif
 #endif

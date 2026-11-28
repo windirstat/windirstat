@@ -48,7 +48,8 @@ enum ITEMTYPE : std::uint32_t
     IT_HLINKS_SET  = 1u << 7,  // Pseudo Folder "Index Set N" under <Hardlinks>
     IT_HLINKS_IDX  = 1u << 8,  // Pseudo Folder "Index N" under Index Set
     IT_HLINKS_FILE = 1u << 9,  // Pseudo File reference under Index N
-    IT_CONTAINER   = IT_MYCOMPUTER | IT_DRIVE | IT_DIRECTORY | IT_HLINKS | IT_HLINKS_SET | IT_HLINKS_IDX,
+    IT_FILES_NODE  = 1u << 10, // Pseudo Container "<Files>" listing a folder's files in the file tree
+    IT_CONTAINER   = IT_MYCOMPUTER | IT_DRIVE | IT_DIRECTORY | IT_HLINKS | IT_HLINKS_SET | IT_HLINKS_IDX | IT_FILES_NODE,
     IT_MASK        = 0x00001FFF,
 
     ITF_WSL        = 1u << 13, // Indicates an item inside a WSL distribution
@@ -135,6 +136,7 @@ public:
     bool DrawSubItem(int subitem, CDC* pdc, CRect rc, UINT state, int* width, int* focusLeft) override;
     std::wstring GetText(int subitem) const override;
     COLORREF GetItemTextColor() const override;
+    int Compare(const CWdsListItem* baseOther, int subitem) const override;
     int CompareSibling(const CTreeListItem* tlib, int subitem) const override;
     int GetTreeListChildCount() const noexcept override { return IsLeaf() ? 0 : static_cast<int>(GetChildren().size()); }
     CTreeListItem* GetTreeListChild(const int i) const noexcept override { return GetChildren()[i]; }
@@ -142,6 +144,14 @@ public:
     void DrawAdditionalState(CDC* pdc, const CRect& rcLabel) const override;
     CItem* GetLinkedItem() noexcept override;
     const CItem* GetLinkedItem() const noexcept;
+
+    // <Files> node: lists its folder's files in the file tree without owning them
+    std::vector<CItem*>& GetNodeFiles() noexcept
+    {
+        assert(IsTypeOrFlag(IT_FILES_NODE));
+        return GetFolderInfo()->m_children;
+    }
+    void UpdateNodeTotals(size_t counted = 0) noexcept;
 
     // Hierarchy / Navigation
     const std::vector<CItem*>& GetChildren() const noexcept;
@@ -317,6 +327,9 @@ public:
     void SetReparseType(const ITEMTYPE type) noexcept { SetType<ITRP_MASK>(type); }
     void SetHashType(const ITEMTYPE type, const bool addType = true) noexcept { SetType<ITHASH_MASK>(type, addType); }
     void SetFlag(const ITEMTYPE type, const bool unsetVal = false) noexcept { SetType<ITF_MASK>(type, true, unsetVal); }
+
+protected:
+    CTreeListItem* GetRegroupedParent() const noexcept override;
 
 private:
     CItem(ITEMTYPE type, std::wstring_view name);

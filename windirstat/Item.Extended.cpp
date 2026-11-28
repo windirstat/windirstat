@@ -252,7 +252,8 @@ std::wstring CItem::GetText(const int subitem) const
         break;
 
     case COL_ATTRIBUTES:
-        if (!IsTypeOrFlag(IT_FREESPACE, IT_UNKNOWN, IT_MYCOMPUTER, IT_HLINKS, IT_HLINKS_SET, IT_HLINKS_IDX, IT_HLINKS_FILE))
+        if (!IsTypeOrFlag(IT_FREESPACE, IT_UNKNOWN, IT_MYCOMPUTER, IT_HLINKS, IT_HLINKS_SET, IT_HLINKS_IDX,
+            IT_HLINKS_FILE, IT_FILES_NODE))
         {
             return FormatAttributes(GetAttributes());
         }
@@ -288,6 +289,15 @@ COLORREF CItem::GetItemTextColor() const
 
     // The rest is not colored
     return CTreeListItem::GetItemTextColor();
+}
+
+int CItem::Compare(const CWdsListItem* baseOther, const int subitem) const
+{
+    // Rows of one folder are siblings, except that grouping lists its files under a <Files> node
+    const auto* other = static_cast<const CItem*>(baseOther);
+    if (GetParent() != other->GetParent() || (CTreeListControl::s_regroupedRows &&
+        IsTypeOrFlag(IT_FILE) != other->IsTypeOrFlag(IT_FILE))) return CTreeListItem::Compare(baseOther, subitem);
+    return other == this ? 0 : CompareSibling(other, subitem);
 }
 
 int CItem::CompareSibling(const CTreeListItem* tlib, const int subitem) const
@@ -326,8 +336,8 @@ int CItem::CompareSibling(const CTreeListItem* tlib, const int subitem) const
 
     case COL_PERCENTAGE:
     {
-        // Siblings have the same parent and root, so both percentage modes have identical sort order.
-        return signum(GetFraction() - other->GetFraction());
+        // Siblings have the same parent and root, so both percentage modes sort as their sizes do.
+        return usignum(TmiGetSize(), other->TmiGetSize());
     }
 
     case COL_SIZE_PHYSICAL:
@@ -403,6 +413,11 @@ HICON CItem::GetIcon()
         viewState->icon = GetIconHandler()->GetMyComputerImage();
         return viewState->icon;
     }
+    if (IsTypeOrFlag(IT_FILES_NODE))
+    {
+        viewState->icon = GetIconHandler()->GetFilesImage();
+        return viewState->icon;
+    }
     if (IsTypeOrFlag(IT_FREESPACE))    {
         viewState->icon = GetIconHandler()->GetFreeSpaceImage();
         return viewState->icon;
@@ -462,6 +477,8 @@ void CItem::DrawAdditionalState(CDC* pdc, const CRect& rcLabel) const
 
 CItem* CItem::GetLinkedItem() noexcept
 {
+    // A <Files> node has no item of its own; selecting it selects the files it lists
+    if (IsTypeOrFlag(IT_FILES_NODE)) return nullptr;
     return const_cast<CItem*>(std::as_const(*this).GetLinkedItem());
 }
 
@@ -469,6 +486,32 @@ const CItem* CItem::GetLinkedItem() const noexcept
 {
     return IsTypeOrFlag(IT_HLINKS_FILE) ?
         reinterpret_cast<const CItem*>(static_cast<std::uintptr_t>(m_index)) : this;
+}
+
+CTreeListItem* CItem::GetRegroupedParent() const noexcept
+{
+    // The file tree lists files under their folder's <Files> node
+    if (const auto* tree = IsTypeOrFlag(IT_FILE) ? CFileTreeControl::Get() : nullptr; tree != nullptr)
+        if (CItem* node = tree->GetFilesNode(GetParent()); node != nullptr) return node;
+    return CTreeListItem::GetParent();
+}
+
+// Totals a <Files> node's files, where the totals already include the first counted files
+void CItem::UpdateNodeTotals(const size_t counted) noexcept
+{
+    ULONGLONG physical = 0, logical = 0;
+    FILETIME lastChange{};
+    if (counted > 0) { physical = m_sizePhysical; logical = m_sizeLogical; lastChange = GetLastChange(); }
+    for (const CItem* file : std::span(GetChildren()).subspan(counted))
+    {
+        physical += file->GetSizePhysical();
+        logical += file->GetSizeLogical();
+        lastChange = std::max(lastChange, file->GetLastChange());
+    }
+    m_sizePhysical = physical;
+    m_sizeLogical = logical;
+    SetLastChange(lastChange);
+    GetFolderInfo()->m_files = static_cast<ULONG>(GetChildren().size());
 }
 
 // --- CTreeMap Interface ---

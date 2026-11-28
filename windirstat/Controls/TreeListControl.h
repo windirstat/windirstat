@@ -55,6 +55,7 @@ public:
     virtual int GetTreeListChildCount() const = 0;
     virtual CItem* GetLinkedItem() { return reinterpret_cast<CItem*>(this); }
     virtual CTreeListItem* GetAncestorCheckItem() { return this; }
+    CTreeListItem* GetTreeListParent() const noexcept; // Parent row in the tree
 
     void DrawPacman(CDC* pdc, const CRect& rc) const;
     CTreeListItem* GetParent() const { return m_parent; }
@@ -76,6 +77,7 @@ public:
 protected:
     // Call only from the UI thread; this does not keep the item visible.
     VIEWSTATE* GetViewState() const;
+    virtual CTreeListItem* GetRegroupedParent() const noexcept { return m_parent; }
 
 private:
     CTreeListItem* m_parent = nullptr;
@@ -94,9 +96,9 @@ public:
     virtual void AfterDeleteAllItems() {}
     bool DeleteAllItems();
     void OnChildAdded(const CTreeListItem* parent, CTreeListItem* child);
-    void OnChildrenAdded(const CTreeListItem* parent, std::span<CTreeListItem* const> children);
+    virtual void OnChildrenAdded(const CTreeListItem* parent, std::span<CTreeListItem* const> children);
     void OnChildRemoved(const CTreeListItem* parent, const CTreeListItem* child);
-    void OnItemsRemoved(const std::unordered_set<const CTreeListItem*>& items);
+    virtual void OnItemsRemoved(const std::unordered_set<const CTreeListItem*>& items);
     void OnRemovingAllChildren(const CTreeListItem* parent);
     CTreeListItem* GetItem(const int i) const { return reinterpret_cast<CTreeListItem*>(CWdsListControl::GetItem(i)); }
     bool IsItemSelected(const CTreeListItem* item) const;
@@ -130,6 +132,7 @@ public:
     }
 
 protected:
+    virtual std::vector<CWdsListItem*> GetTreeChildren(CTreeListItem* item);
     void OnItemContextMenu(CPoint pt) override;
     void OnItemDoubleClick(int i);
     void InsertItem(int i, CTreeListItem* item);
@@ -146,6 +149,7 @@ protected:
     LOGICAL_FOCUS m_logicalFocus = static_cast<LOGICAL_FOCUS>(0);
     bool m_blockFirstColumnReorder = false;
     CMenu m_contextMenu; // Keep the menu alive until its queued WM_MENUCOMMAND is dispatched.
+    inline static bool s_regroupedRows = false; // Set while a tree shows rows under parents of its own
 
 private:
     friend class CTreeListItem;
@@ -165,6 +169,12 @@ protected:
     bool OnHeaderEndDrag(UINT, NMHDR* pNMHDR, LRESULT* pResult) const;
     LRESULT OnSelectionChanged(WPARAM wParam, LPARAM lParam) override;
 };
+
+inline CTreeListItem* CTreeListItem::GetTreeListParent() const noexcept
+{
+    // Sorting asks for parents constantly, so only regrouped trees pay for the virtual lookup
+    return CTreeListControl::s_regroupedRows ? GetRegroupedParent() : m_parent;
+}
 
 inline std::span<const RouteEntry> CTreeListControl::Routes()
 {

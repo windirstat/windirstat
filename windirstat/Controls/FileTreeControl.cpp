@@ -10,6 +10,7 @@
 CFileTreeControl::CFileTreeControl() : MessageTarget(COptions::FileTreeColumnOrder.Ptr(), COptions::FileTreeColumnWidths.Ptr(), COptions::FileTreeColumnVisibility.Ptr(), LF_FILETREE, true)
 {
     m_singleton = this;
+    s_regroupedRows = COptions::GroupFiles;
 }
 
 bool CFileTreeControl::CreateExtended(const DWORD dwExStyle, const DWORD dwStyle, const RECT& rect,
@@ -28,6 +29,128 @@ bool CFileTreeControl::CreateExtended(const DWORD dwExStyle, const DWORD dwStyle
 bool CFileTreeControl::GetAscendingDefault(const int column)
 {
     return column == COL_NAME || column == COL_LAST_CHANGE;
+}
+
+void CFileTreeControl::SortItems()
+{
+    RefreshFilesNodes();
+    CTreeListControl::SortItems();
+}
+
+CItem* CFileTreeControl::GetFilesNode(const CItem* folder) const
+{
+    if (!s_regroupedRows) return nullptr;
+    if (m_lastFilesNode.first == folder) return m_lastFilesNode.second;
+    const auto node = m_filesNodes.find(folder);
+    if (node == m_filesNodes.end()) return nullptr;
+    m_lastFilesNode = { folder, node->second.get() };
+    return m_lastFilesNode.second;
+}
+
+void CFileTreeControl::SetGroupFiles(const bool group)
+{
+    if (group == s_regroupedRows) return;
+
+    // Rebuild the rows, keeping the expanded folders and the selected items
+    std::vector<CTreeListItem*> expanded;
+    for (auto* row : m_items)
+    {
+        if (auto* item = static_cast<CItem*>(row); item->IsExpanded() && !item->IsTypeOrFlag(IT_FILES_NODE))
+            expanded.push_back(item);
+    }
+    auto selected = GetAllSelected<CItem>(true);
+    std::erase_if(selected, [](const CItem* item) { return item->IsTypeOrFlag(IT_FILES_NODE); });
+
+    s_regroupedRows = group;
+    CWinDirStatModel::Get()->ClearReselectChildStack(); // The rebuild destroys any <Files> node held there
+    SetRootItem(GetItem(0));
+    for (const auto* item : expanded) ExpandItem(FindTreeItem(item), false);
+    for (const auto* item : selected) SelectItem(item);
+    if (!selected.empty()) EnsureItemVisible(selected.front());
+}
+
+std::vector<CWdsListItem*> CFileTreeControl::GetTreeChildren(CTreeListItem* item)
+{
+    auto* folder = static_cast<CItem*>(item);
+    if (!s_regroupedRows || folder->IsLeaf() || folder->IsTypeOrFlag(IT_FILES_NODE))
+        return CTreeListControl::GetTreeChildren(item);
+
+    // List the files under the folder's <Files> node
+    std::vector<CWdsListItem*> children;
+    std::ranges::copy_if(folder->GetChildren(), std::back_inserter(children),
+        [](const CItem* child) { return !child->IsTypeOrFlag(IT_FILE); });
+    if (CItem* node = GatherFiles(folder); node != nullptr) children.push_back(node);
+    return children;
+}
+
+// Lists the folder's files under its <Files> node, created when first needed
+CItem* CFileTreeControl::GatherFiles(CItem* folder)
+{
+    std::vector<CItem*> files;
+    std::ranges::copy_if(folder->GetChildren(), std::back_inserter(files),
+        [](const CItem* child) { return child->IsTypeOrFlag(IT_FILE); });
+    if (files.empty()) return nullptr;
+
+    auto& node = m_filesNodes[folder];
+    if (node == nullptr) node.reset(CItem::Create(IT_FILES_NODE | ITF_DONE, Localization::Lookup(IDS_FILES_ITEM)));
+    node->SetParent(folder);
+    node->SetFlag(ITF_REMOTE, !folder->IsTypeOrFlag(ITF_REMOTE)); // Remote files report no physical size
+    node->GetNodeFiles() = std::move(files);
+    node->UpdateNodeTotals();
+    return node.get();
+}
+
+// Totals the shown <Files> nodes and releases the file lists of the others
+void CFileTreeControl::RefreshFilesNodes()
+{
+    for (const auto& node : m_filesNodes | std::views::values)
+    {
+        if (node->IsVisible()) node->UpdateNodeTotals();
+        else node->GetNodeFiles() = std::vector<CItem*>();
+    }
+}
+
+void CFileTreeControl::OnChildrenAdded(const CTreeListItem* parent, const std::span<CTreeListItem* const> children)
+{
+    if (!s_regroupedRows) return CTreeListControl::OnChildrenAdded(parent, children);
+
+    // New files join the folder's <Files> node, which is shown with the first of them
+    std::vector<CTreeListItem*> files, others;
+    for (CTreeListItem* child : children)
+    {
+        (static_cast<CItem*>(child)->IsTypeOrFlag(IT_FILE) ? files : others).push_back(child);
+    }
+    CTreeListControl::OnChildrenAdded(parent, others);
+    if (files.empty() || !parent->IsExpanded()) return;
+
+    auto* folder = static_cast<CItem*>(const_cast<CTreeListItem*>(parent));
+    if (CItem* node = GetFilesNode(folder); node != nullptr && node->IsVisible())
+    {
+        const size_t counted = node->GetNodeFiles().size();
+        for (CTreeListItem* file : files) node->GetNodeFiles().push_back(static_cast<CItem*>(file));
+        node->UpdateNodeTotals(counted);
+        CTreeListControl::OnChildrenAdded(node, files);
+    }
+    else if (CItem* added = GatherFiles(folder); added != nullptr) OnChildAdded(parent, added);
+}
+
+void CFileTreeControl::OnItemsRemoved(const std::unordered_set<const CTreeListItem*>& items)
+{
+    // Unlist removed files from the shown <Files> nodes and remove the nodes left empty
+    std::vector<const CTreeListItem*> emptied;
+    for (const auto& node : m_filesNodes | std::views::values)
+    {
+        if (!node->IsVisible()) continue;
+        auto& files = node->GetNodeFiles();
+        if (std::erase_if(files, [&](const CItem* file) { return items.contains(file); }) == 0) continue;
+        if (files.empty()) emptied.push_back(node.get());
+        else node->UpdateNodeTotals();
+    }
+    if (emptied.empty()) return CTreeListControl::OnItemsRemoved(items);
+
+    auto rows = items;
+    rows.insert(emptied.begin(), emptied.end());
+    CTreeListControl::OnItemsRemoved(rows);
 }
 
 bool CFileTreeControl::GetPortionToolTip(const CPoint point, CRect& rect, std::wstring& text) const
@@ -115,7 +238,7 @@ void CFileTreeControl::OnKeyDown(const UINT nChar, const UINT nRepCnt, const UIN
 
         if (nChar == VK_RIGHT)
         {
-            SelectFirstItemByType(IT_FILE);
+            SelectFirstItemByType(IT_FILE | IT_FILES_NODE);
             return;
         }
     }

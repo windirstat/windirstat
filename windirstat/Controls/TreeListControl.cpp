@@ -80,32 +80,34 @@ int CTreeListItem::Compare(const CWdsListItem* baseOther, const int subitem) con
         return 0;
     }
 
-    if (m_parent == other->m_parent)
+    const CTreeListItem* parent = GetTreeListParent();
+    const CTreeListItem* otherParent = other->GetTreeListParent();
+    if (parent == otherParent)
     {
         return CompareSibling(other, subitem);
     }
 
-    if (m_parent == nullptr)
+    if (parent == nullptr)
     {
         return -2;
     }
 
-    if (other->m_parent == nullptr)
+    if (otherParent == nullptr)
     {
         return 2;
     }
 
     if (GetIndent() < other->GetIndent())
     {
-        return Compare(other->m_parent, subitem);
+        return Compare(otherParent, subitem);
     }
 
     if (GetIndent() > other->GetIndent())
     {
-        return m_parent->Compare(other, subitem);
+        return parent->Compare(other, subitem);
     }
 
-    return m_parent->Compare(other->m_parent, subitem);
+    return parent->Compare(otherParent, subitem);
 }
 
 bool CTreeListItem::IsAncestorOf(const CTreeListItem* item) const
@@ -152,7 +154,8 @@ void CTreeListItem::SetVisible(CTreeListControl* control, const bool visible)
     if (visible)
     {
         assert(control != nullptr);
-        const int indent = GetParent() == nullptr ? 0 : GetParent()->GetIndent() + 1;
+        const CTreeListItem* parent = GetTreeListParent();
+        const int indent = parent == nullptr ? 0 : parent->GetIndent() + 1;
         std::unique_lock lock(CTreeListControl::s_viewStateMutex);
         assert(!CTreeListControl::s_viewStates.contains(this));
         CTreeListControl::s_viewStates.try_emplace(this, indent, control);
@@ -279,7 +282,7 @@ void CTreeListControl::ExpandPathToItem(const CTreeListItem* item)
 
     // Create vector containing all path components
     std::vector<const CTreeListItem*> paths;
-    for (const CTreeListItem* p = item; p != nullptr; p = p->GetParent())
+    for (const CTreeListItem* p = item; p != nullptr; p = p->GetTreeListParent())
     {
         paths.push_back(p);
     }
@@ -292,6 +295,13 @@ void CTreeListControl::ExpandPathToItem(const CTreeListItem* item)
         {
             ExpandItem(parent, false);
             index = FindTreeItem(path);
+
+            // The expansion can show a node that groups the item, such as a folder's <Files>
+            if (const CTreeListItem* group = path->GetTreeListParent(); index == -1 && group != GetItem(parent))
+            {
+                ExpandItem(FindTreeItem(group), false);
+                index = FindTreeItem(path);
+            }
         }
         else
         {
@@ -353,7 +363,7 @@ bool CTreeListControl::DeleteItem(const int i)
         {
             const auto* candidate = GetItem(j);
             if (candidate == nullptr || candidate->GetIndent() < itemIndent) break;
-            if (candidate->GetIndent() == itemIndent && candidate->GetParent() == item->GetParent())
+            if (candidate->GetIndent() == itemIndent && candidate->GetTreeListParent() == item->GetTreeListParent())
             {
                 focusAfterDelete = candidate;
                 break;
@@ -362,7 +372,7 @@ bool CTreeListControl::DeleteItem(const int i)
 
         if (focusAfterDelete == nullptr)
         {
-            focusAfterDelete = item->GetParent();
+            focusAfterDelete = item->GetTreeListParent();
         }
     }
 
@@ -575,13 +585,10 @@ void CTreeListControl::ExpandItem(const int i, const bool scroll)
     GdiObjectSelection sofont(&dc, GetFont());
 
     int maxwidth = GetSubItemWidth(item, 0, &dc);
-    const auto childCount = item->GetTreeListChildCount();
-    std::vector<CWdsListItem*> children;
-    for (const int c : std::views::iota(0, childCount))
+    std::vector<CWdsListItem*> children = GetTreeChildren(item);
+    for (const auto [c, child] : std::views::enumerate(children))
     {
-        const auto child = item->GetTreeListChild(c);
-        children.push_back(child);
-        child->SetVisible(this, true);
+        static_cast<CTreeListItem*>(child)->SetVisible(this, true);
 
         // The calculation of item width is very expensive for
         // very large lists so limit calculation based on the
@@ -607,8 +614,18 @@ void CTreeListControl::ExpandItem(const int i, const bool scroll)
     item->SetExpanded(true);
 
     // Sort at end so we do not invalidate position data
-    if (childCount > 0 && !sortChildrenOnly) SortItems();
+    if (!children.empty() && !sortChildrenOnly) SortItems();
 
+}
+
+std::vector<CWdsListItem*> CTreeListControl::GetTreeChildren(CTreeListItem* item)
+{
+    std::vector<CWdsListItem*> children;
+    for (const int c : std::views::iota(0, item->GetTreeListChildCount()))
+    {
+        children.push_back(item->GetTreeListChild(c));
+    }
+    return children;
 }
 
 void CTreeListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFlags*/)
@@ -658,10 +675,10 @@ void CTreeListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFla
                 CollapseItem(FindTreeItem(items[0]));
                 EnsureItemVisible(items[0]);
             }
-            else if (items[0]->GetParent() != nullptr)
+            else if (const CTreeListItem* parent = items[0]->GetTreeListParent(); parent != nullptr)
             {
-                SelectItem(items[0]->GetParent(), true, true);
-                EnsureItemVisible(items[0]->GetParent());
+                SelectItem(parent, true, true);
+                EnsureItemVisible(parent);
             }
             return;
         }
@@ -696,7 +713,7 @@ LRESULT CTreeListControl::OnSelectionChanged(const WPARAM wParam, const LPARAM l
             auto* checkItem = item->GetAncestorCheckItem();
             if (checkItem == nullptr || !selectedSet.contains(checkItem)) continue;
 
-            for (auto* parent = checkItem->GetParent(); parent != nullptr; parent = parent->GetParent())
+            for (auto* parent = checkItem->GetTreeListParent(); parent != nullptr; parent = parent->GetTreeListParent())
             {
                 if (!selectedSet.contains(parent)) continue;
                 const int idx = FindTreeItem(item);
@@ -789,15 +806,15 @@ void CTreeListControl::OnItemsRemoved(const std::unordered_set<const CTreeListIt
         if (removedIndent == -1 && items.contains(item)) removedIndent = indent;
         if (removedIndent == -1)
         {
-            if (focusParent != nullptr && focusAfterDelete == nullptr && item->GetParent() == focusParent)
+            if (focusParent != nullptr && focusAfterDelete == nullptr && item->GetTreeListParent() == focusParent)
                 focusAfterDelete = item;
             return false;
         }
 
         if (item == focused)
         {
-            focusParent = item->GetParent();
-            while (focusParent != nullptr && !focusParent->IsVisible()) focusParent = focusParent->GetParent();
+            focusParent = item->GetTreeListParent();
+            while (focusParent != nullptr && !focusParent->IsVisible()) focusParent = focusParent->GetTreeListParent();
         }
         item->SetVisible(this, false);
         return true;

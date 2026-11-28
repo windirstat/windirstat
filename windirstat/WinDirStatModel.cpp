@@ -973,8 +973,9 @@ std::span<CItem* const> CWinDirStatModel::GetSelectedItemsView()
     // Query fresh selection data
     auto selection = GetFocusControl()->GetAllSelected<CItem>();
 
-    // Expand any visual items if the direct item fetch did not work
-    if (selection.empty()) for (const auto item : GetFocusControl()->GetAllSelected<CTreeListItem>(true))
+    // Expand any visual items if the direct item fetch did not work, and file tree <Files> nodes in any selection
+    const bool expandVisual = selection.empty() || GetFocusControl() == CFileTreeControl::Get();
+    if (expandVisual) for (const auto item : GetFocusControl()->GetAllSelected<CTreeListItem>(true))
     {
         // If item has no direct link but has children, expand to children
         // Skip root container nodes (no parent) - they should not proxy as a full selection
