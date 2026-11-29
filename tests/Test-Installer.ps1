@@ -87,6 +87,13 @@ try {
                 $appPaths[0].Value -ne '[#File_Main]' -or $appPaths[0].Component_ -ne 'Component_Main') {
                 throw "The application is not registered for the Run dialog: $path"
             }
+            $backgroundKey = 'Directory\Background\shell\WinDirStat\command'
+            $background = @(Read-MsiTable $database "SELECT * FROM ``Registry`` WHERE ``Key`` = '$backgroundKey'")
+            if ($background.Count -ne 1 -or $background[0].Root -ne '0' -or $null -ne $background[0].Name -or
+                $background[0].Value -ne '"[INSTALLFOLDER]WinDirStat.exe" "%V"' -or
+                $background[0].Component_ -ne 'Component_ContextMenuEntry') {
+                throw "The Explorer background command must scan the open folder: $path"
+            }
         } finally {
             [Runtime.InteropServices.Marshal]::FinalReleaseComObject($database) | Out-Null
         }

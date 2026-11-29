@@ -22,7 +22,10 @@ bool CPageGeneral::SetContextMenuRegistration(const bool enable)
     // Elevated instances manage the system-level entry; otherwise use a per-user entry
     const HKEY root = IsElevationActive() ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
 
-    for (const std::wstring& rootSubKey : { L"Drive", L"Directory" })
+    // Explorer supplies the selection for item verbs and the open folder for background verbs.
+    for (const auto& [rootSubKey, argument] : {
+        std::pair{ L"Drive", L"%1" }, std::pair{ L"Directory", L"%1" },
+        std::pair{ LR"(Directory\Background)", L"%V" } })
     {
         const std::wstring baseKey = std::format(LR"(Software\Classes\{}\shell\{})",
             rootSubKey, wds::strWinDirStat);
@@ -49,7 +52,7 @@ bool CPageGeneral::SetContextMenuRegistration(const bool enable)
 
         // Create/open the command key
         const std::wstring cmdKey = baseKey + L"\\command";
-        const std::wstring cmdVal = std::format(LR"("{}" "%1")", exePath);
+        const std::wstring cmdVal = std::format(LR"("{}" "{}")", exePath, argument);
         if (key.Create(root, cmdKey.c_str()) != ERROR_SUCCESS ||
             key.SetStringValue(nullptr, cmdVal.c_str()) != ERROR_SUCCESS)
         {
