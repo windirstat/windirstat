@@ -493,6 +493,14 @@ void CTreeListControl::EmulateInteractiveSelection(const CTreeListItem* item)
     const int itemIndex = FindTreeItem(item);
     if (itemIndex == -1) return;
 
+    // The native list only deselects on a drag-free release, which emulated clicks never produce
+    if (vkFlag == MK_CONTROL && (GetItemState(itemIndex, LVIS_SELECTED) & LVIS_SELECTED) != 0)
+    {
+        SetItemState(itemIndex, LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        SetSelectionMark(itemIndex);
+        return;
+    }
+
     RECT rect = {};
     GetItemRect(itemIndex, rect, LVIR_BOUNDS);
     const CRect clientRect = GetClientRect();
