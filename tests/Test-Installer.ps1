@@ -4,7 +4,8 @@ param(
     [string[]] $MsiPath,
     [string] $OutputFolder,
     [string] $ExpectedVersion,
-    [switch] $AllowBuildNumber
+    [switch] $AllowBuildNumber,
+    [switch] $RequireDownloadSources
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,6 +82,12 @@ try {
             Read-MsiTable $database 'SELECT * FROM `Property`' | ForEach-Object {
                 $baseProperties[$_.Property] = $_.Value
             }
+            if ($RequireDownloadSources) {
+                $github = 'https://github.com/windirstat/windirstat/releases/download/release'
+                if ($baseProperties.SOURCELIST -cne "$github/v$($baseProperties.ProductVersion)/") {
+                    throw "Incorrect version-specific download sources: $path"
+                }
+            }
             $appPathsKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\WinDirStat.exe'
             $appPaths = @(Read-MsiTable $database "SELECT * FROM ``Registry`` WHERE ``Key`` = '$appPathsKey'")
             if ($appPaths.Count -ne 1 -or $appPaths[0].Root -ne '2' -or $null -ne $appPaths[0].Name -or
@@ -136,7 +143,7 @@ try {
                 Read-MsiTable $database 'SELECT * FROM `Property`' | ForEach-Object {
                     $properties[$_.Property] = $_.Value
                 }
-                foreach ($property in @('ProductCode', 'ProductVersion', 'UpgradeCode')) {
+                foreach ($property in @('ProductCode', 'ProductVersion', 'UpgradeCode', 'SOURCELIST')) {
                     if ($properties[$property] -ne $baseProperties[$property]) {
                         throw "Transform $language changes ${property}: $path"
                     }
@@ -180,6 +187,13 @@ try {
                     $sequence.InstallInitialize -ge $sequence.RemoveExistingProducts -or
                     $sequence.RemoveExistingProducts -ge $sequence.InstallFiles) {
                     throw "Upgrade actions are missing or incorrectly ordered: $path"
+                }
+                if ($RequireDownloadSources -and (
+                    $sequence.InstallInitialize -ge $sequence.RegisterUpgradeSources -or
+                    $sequence.RegisterUpgradeSources -ge $sequence.InstallExecute -or
+                    $sequence.InstallExecute -ge $sequence.RemoveExistingProducts -or
+                    $sequence.RemoveExistingProducts -ge $sequence.ProcessComponents)) {
+                    throw "Download sources must be registered before the existing product is removed: $path"
                 }
                 $results.Add([pscustomobject] @{
                     Package = $path; Language = $language; ProductVersion = $properties.ProductVersion

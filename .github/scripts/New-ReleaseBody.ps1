@@ -136,6 +136,7 @@ $AssetDescriptions = [ordered] @{
     "WinDirStat_arm64.msix" = "Windows ARM64 MSIX package"
 }
 $HiddenAssets = @("WinDirStat-DebugSymbols.7z")
+$HiddenAssets += $AssetDescriptions.Keys -like "*.msi" -replace "^WinDirStat-", "WinDirStat-$Version-"
 $Release = Invoke-GitHubCli -Arguments @(
     "release", "view", $Tag, "--repo", $Repository, "--json", "assets,body,name"
 ) | ConvertFrom-Json

@@ -74,6 +74,15 @@ IF ERRORLEVEL 1 EXIT /B 1
 signtool sign /fd sha256 /tr %TSAURL% /td sha256 /d %LIBNAME% /du %LIBURL% "%PUBDIR%\*.msi*"
 IF ERRORLEVEL 1 ECHO MSI/MSIX signing failed; continuing without a signed MSI.
 
+:: Windows Installer requests the filename originally downloaded from the website or GitHub
+IF "%RELTYPE%" EQU "PRODUCTION" (
+   FOR /F "TOKENS=2,3" %%A IN ('FINDSTR "#define.PRD_" "%BASEDIR%\windirstat\version.h"') DO SET %%A=%%B
+   FOR %%A IN (arm64 x86 x64) DO (
+      COPY /Y "%PUBDIR%\WinDirStat-%%A.msi" "%PUBDIR%\WinDirStat-!PRD_MAJVER!.!PRD_MINVER!.!PRD_PATCH!-%%A.msi"
+      IF ERRORLEVEL 1 EXIT /B 1
+   )
+)
+
 :: archive executables and debug files
 7z.EXE >NUL 2>&1
 IF %ERRORLEVEL% NEQ 0 ECHO 7-Zip not found; skipping archives

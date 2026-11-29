@@ -45,7 +45,7 @@ param(
 
     [string] $ReleaseNotesUrl,
 
-    [string] $InstallersRegex = "\.(msi|msixbundle)$",
+    [string] $InstallersRegex = "^WinDirStat-(arm64|arm|x64|x86)\.msi$|\.msixbundle$",
 
     [switch] $DryRun
 )
