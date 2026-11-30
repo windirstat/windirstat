@@ -80,6 +80,7 @@ void CFileWatcherControl::WatchDirectory(const std::wstring& path, const std::st
 
     const std::array<HANDLE, 2> waitHandles = { hEvent, hStopEvent };
 
+    bool watching = false;
     for (; !stopToken.stop_requested(); ResetEvent(overlapped.hEvent))
     {
         if (!ReadDirectoryChangesW(hDir, buffer.data(), static_cast<DWORD>(buffer.size()), true,
@@ -87,6 +88,13 @@ void CFileWatcherControl::WatchDirectory(const std::wstring& path, const std::st
             nullptr, &overlapped, nullptr))
         {
             if (GetLastError() != ERROR_IO_PENDING) break;
+        }
+
+        // Report monitoring only after the directory accepts its first notification request.
+        if (!watching)
+        {
+            if (++m_activeWatches == 1) PostWatcherChange();
+            watching = true;
         }
 
         const DWORD waitResult = WaitForMultipleObjects(
@@ -115,6 +123,8 @@ void CFileWatcherControl::WatchDirectory(const std::wstring& path, const std::st
             AddChange(pathWithSlash + std::wstring(pNotify->FileName, pNotify->FileNameLength / sizeof(WCHAR)), pNotify->Action);
         }
     }
+
+    if (watching && --m_activeWatches == 0) PostWatcherChange();
 }
 
 void CFileWatcherControl::AddChange(const std::wstring& path, const DWORD action)

@@ -610,6 +610,9 @@ bool SparsifyFile(const std::wstring& path, CProgressDlg* pdlg, const ULONGLONG 
 
     if (ranges.empty()) return true;
 
+    // Flush cached writes so they cannot reallocate the sparse ranges.
+    if (!FlushFileBuffers(h)) return false;
+
     // Mark file as sparse
     DWORD bytesReturned = 0;
     if (!DeviceIoControl(h, FSCTL_SET_SPARSE, nullptr, 0, nullptr, 0, &bytesReturned, nullptr))

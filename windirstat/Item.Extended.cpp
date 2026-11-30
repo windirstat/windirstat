@@ -1062,35 +1062,28 @@ std::vector<BYTE> CItem::GetFileHash(const ULONGLONG hashSizeLimit, BlockingQueu
         }
         XXH3_64bits_reset(xxHasher);
     }
-    else if (initializedHashAlgorithm != hashAlgorithm || !hashAlgHandle.IsValid() || !hashHandle.IsValid())
+    else
     {
-        hashHandle.Release();
-        hashAlgHandle.Release();
-        hashBuffer.clear();
-        initializedHashAlgorithm = static_cast<HashAlgorithm>(-1);
-
-        BCRYPT_ALG_HANDLE hAlg = nullptr;
-        if (BCryptOpenAlgorithmProvider(&hAlg, hashAlgorithmInfo.id, MS_PRIMITIVE_PROVIDER, 0) == 0)
+        // Keep the algorithm provider open across files, including on systems with single-use hashes.
+        static const DWORD hashFlags = IsWindows8OrGreater() ? BCRYPT_HASH_REUSABLE_FLAG : 0;
+        if (initializedHashAlgorithm != hashAlgorithm)
         {
-            hashAlgHandle = hAlg;
-            DWORD ResultLength = 0;
-            DWORD iHashLength = 0;
-            BCRYPT_HASH_HANDLE hHash = nullptr;
-            if (BCryptGetProperty(hashAlgHandle, BCRYPT_HASH_LENGTH,
-                reinterpret_cast<PBYTE>(&iHashLength), sizeof(iHashLength), &ResultLength, 0) == 0 &&
-                BCryptCreateHash(hashAlgHandle, &hHash, nullptr, 0, nullptr, 0, BCRYPT_HASH_REUSABLE_FLAG) == 0)
-            {
-                hashHandle = hHash;
-                hashBuffer.resize(iHashLength);
-                initializedHashAlgorithm = hashAlgorithm;
-            }
-        }
-    }
+            hashHandle.Release();
+            hashAlgHandle.Release();
+            initializedHashAlgorithm = static_cast<HashAlgorithm>(-1);
 
-    // Check if initialization succeeded
-    if (!useXxHash && hashBuffer.empty())
-    {
-        return {};
+            DWORD length = 0, returned = 0;
+            if (BCryptOpenAlgorithmProvider(&hashAlgHandle, hashAlgorithmInfo.id, MS_PRIMITIVE_PROVIDER, 0) != 0 ||
+                BCryptGetProperty(hashAlgHandle, BCRYPT_HASH_LENGTH, reinterpret_cast<PUCHAR>(&length),
+                    sizeof(length), &returned, 0) != 0) return {};
+            hashBuffer.resize(length);
+            initializedHashAlgorithm = hashAlgorithm;
+        }
+
+        // Create a fresh hash object for each digest when the provider uses single-use handles.
+        if (hashFlags == 0) hashHandle.Release();
+        if (!hashHandle.IsValid() && BCryptCreateHash(hashAlgHandle, &hashHandle, nullptr, 0,
+            nullptr, 0, hashFlags) != 0) return {};
     }
 
     // Open content for reading - avoid filesystem files that are actively being written to

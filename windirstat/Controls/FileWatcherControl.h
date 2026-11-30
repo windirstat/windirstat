@@ -76,7 +76,7 @@ public:
 
     void StartMonitoring();
     void StopMonitoring();
-    bool IsMonitoring() const { return !m_watchThreads.empty(); }
+    bool IsMonitoring() const { return m_activeWatches != 0; }
     void ClearResults();
     bool HasResults() const { return !m_history.empty() || !m_pendingItems.empty(); }
     bool SetQuickFilter(const std::wstring& pattern);
@@ -85,6 +85,7 @@ protected:
     inline static CFileWatcherControl* m_singleton = nullptr;
 
     std::vector<std::jthread> m_watchThreads;
+    std::atomic<size_t> m_activeWatches = 0;
     SingleConsumerQueue<CWatcherItem*> m_pendingItems;
     std::atomic<bool> m_changePending = false;
     std::vector<std::unique_ptr<CWatcherItem>> m_history;

@@ -105,7 +105,13 @@ public:
             if (m_session != nullptr) break;
         }
         RemoteCheck(m_session != nullptr, GetLastError());
-        WinHttpSetOption(m_session, WINHTTP_OPTION_DISABLE_GLOBAL_POOLING, nullptr, 0);
+
+        // A finite connection limit keeps the pool local to this session when global pooling cannot be disabled directly.
+        if (!WinHttpSetOption(m_session, WINHTTP_OPTION_DISABLE_GLOBAL_POOLING, nullptr, 0))
+        {
+            DWORD limit = MAX_SCANNING_THREADS;
+            WinHttpSetOption(m_session, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &limit, sizeof(limit));
+        }
         for (DWORD protocols : { WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3,
             WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 })
             if (WinHttpSetOption(m_session, WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols))) break;
