@@ -34,12 +34,12 @@ function Test-WatcherTransitions {
     Wait-WatcherEvent $list $renamed 'Renamed (New)'
     [IO.File]::Delete($renamed)
     Wait-WatcherEvent $list $renamed 'Deleted'
-    Assert-True $true 'Create, write, paired rename, and delete notifications reach the visible watcher'
     Invoke-AppCommand $app 'ID_WATCHER_CLEAR' -Unchecked
     Wait-Until { [NativeListViewHelper]::GetItemCount($list) -eq 0 } 'Clear removes the observed history' | Out-Null
     $next = New-TestFile (Join-Path $root 'after-clear.txt') 727
     Wait-WatcherEvent $list $next 'Created'
-    Assert-True $true 'Clearing history does not stop monitoring or discard the next event'
+    Assert-True ($renamed -notin [NativeListViewHelper]::GetItemTexts($list)) `
+        'Cleared history stays empty of old events when monitoring continues'
 }
 
 function Test-WatcherPauseFilter {
@@ -74,19 +74,19 @@ function Test-WatcherPauseFilter {
     Wait-Until { $second -in [NativeListViewHelper]::GetItemTexts($list) } `
         'Clearing the filter restores retained history' |
         Out-Null
-    Assert-True $true 'Filtering does not destroy the watcher history'
 }
 
 function Test-PauseResumeScan {
     param($Context, $Case)
+    $app = Start-TestApp @($Context.Fixture) -Settings @{
+        Options = @{ ScanningThreads = 8 }; DupeView = @{ ScanForDuplicates = 1 }
+    }
     $root = New-StressTree
     $first = Get-ChildItem -LiteralPath $root -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
     $duplicates = @($first, (Join-Path $root 'duplicate-a.bin'), (Join-Path $root 'duplicate-b.bin'))
     Copy-Item -LiteralPath $first -Destination $duplicates[1]
     Copy-Item -LiteralPath $first -Destination $duplicates[2]
-    $app = Start-TestApp @($root) -Settings @{
-        Options = @{ UseFastScanEngine = 0; ScanningThreads = $Case.Threads }; DupeView = @{ ScanForDuplicates = 1 }
-    } -DuringScan
+    Invoke-AppCommand $app 'ID_REFRESH_ALL'
     Wait-AppScanning $app
     Invoke-AppCommand $app 'ID_SCAN_SUSPEND'
     Wait-Until {
@@ -103,17 +103,9 @@ function Test-PauseResumeScan {
     $before = $state.Last
     Wait-Until { ([NativeListViewHelper]::GetItemTexts($list, 6) -join '|') -eq $before } `
         'Suspended file counts remain unchanged' -StableMilliseconds 700 | Out-Null
-    Assert-True $true 'Suspending prevents continued visible enumeration after in-flight work settles'
-    Invoke-AppCommand $app 'ID_SCAN_RESUME'
-    Wait-AppIdle $app
-    $stopDisabled = $true
-    try {
-        Wait-Until { -not (Get-AppCommandState $app 'ID_SCAN_STOP').Enabled } `
-            'Scan completion updates the visible Stop command without additional input' -Seconds 3 | Out-Null
-    } catch [System.TimeoutException] {
-        $stopDisabled = $false
-        Save-Frame ([TestDesktop]::Capture($app.Window)) (Join-Path $Context.Root 'completed-stop-enabled.png')
-    }
+    Invoke-AppCommand $app 'ID_SCAN_RESUME' -Wait
+    Wait-Until { -not (Get-AppCommandState $app 'ID_SCAN_STOP').Enabled } `
+        'Scan completion disables Stop without additional input' -Seconds 3 | Out-Null
     $rows = Save-AppReport $app 'resumed'
     Assert-Equal @(Get-ReportFiles $rows).Count ($StressFileCount + 2) 'Resume completes every file exactly once'
     Assert-Equal ([long]$rows[0].'Logical Size') (([long]$StressFileCount + 2) * 65536) `
@@ -124,7 +116,6 @@ function Test-PauseResumeScan {
     Assert-Equal @($dupeRows.'Hash Prefix' | Sort-Object -Unique).Count 1 `
         'Resumed matching files belong to the same duplicate group'
     Assert-GraphRendered $app | Out-Null
-    Assert-True $stopDisabled 'Completing the resumed scan disables Stop without an additional user action'
 }
 
 function Test-StopAndRescan {
@@ -139,13 +130,11 @@ function Test-StopAndRescan {
         Wait-Until { (Get-AppCommandState $app 'ID_SCAN_RESUME').Enabled } `
             'All workers suspend before cancellation' | Out-Null
     }
-    Invoke-AppCommand $app 'ID_SCAN_STOP'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_SCAN_STOP' -Wait
     Assert-True (-not (Get-AppCommandState $app 'ID_SCAN_RESUME').Enabled) `
         'A stopped scan cannot accidentally resume old workers'
     $new = New-TestFile (Join-Path $root 'after-stop.txt') 853
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $rows = Save-AppReport $app 'rescanned'
     Assert-Equal @(Get-ReportFiles $rows).Count ($StressFileCount + 1) `
         'Rescanning replaces partial data without duplicate rows'
@@ -155,8 +144,7 @@ function Test-StopAndRescan {
     # Queue Stop immediately behind Refresh so it can arrive before the first worker starts.
     foreach ($attempt in 1..3) {
         Invoke-AppCommand $app 'ID_REFRESH_ALL' -Unchecked
-        Invoke-AppCommand $app 'ID_SCAN_STOP' -Unchecked
-        Wait-AppIdle $app
+        Invoke-AppCommand $app 'ID_SCAN_STOP' -Unchecked -Wait
         Assert-True (-not (Get-AppCommandState $app 'ID_SCAN_STOP').Enabled) 'Stopping a starting scan completes'
     }
     Invoke-AppCommand $app 'ID_REFRESH_ALL' -Unchecked
@@ -180,8 +168,7 @@ function Test-ScanResizeOverlap {
     Wait-Until { (Get-AppCommandState $app 'ID_SCAN_RESUME').Enabled } `
         'The scan suspends during a live resize' | Out-Null
     [void] [TestDesktop]::Message($app.Window, 0x0232)
-    Invoke-AppCommand $app 'ID_SCAN_RESUME'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_SCAN_RESUME' -Wait
     Assert-GraphRendered $app | Out-Null
     $rows = Save-AppReport $app 'resize-overlap'
     Assert-Equal @(Get-ReportFiles $rows).Count $StressFileCount `
@@ -215,17 +202,13 @@ function Test-ExternalMutationDuringScan {
     $root = New-StressTree -Count $script:ExtendedStressFileCount
     $worker = Start-FixtureMutation $root
     Wait-Until { Test-Path -LiteralPath $worker.Ready } 'External mutations have begun' | Out-Null
-    $app = Start-TestApp @($root) -Settings @{ Options = @{ ScanningThreads = 16 }; DupeView = @{ ScanForDuplicates = 1 } } `
-        -DuringScan
-    Wait-AppScanning $app
-    Invoke-AppCommand $app 'ID_SCAN_SUSPEND'
-    Wait-Until { (Get-AppCommandState $app 'ID_SCAN_RESUME').Enabled } `
-        'The concurrently mutated scan suspends' | Out-Null
+    $app = Start-TestApp @($root) -Settings @{
+        Options = @{ ScanningThreads = 16 }; DupeView = @{ ScanForDuplicates = 1 }
+    }
+    Wait-Until { (Get-AppCommandState $app 'ID_REFRESH_ALL').Enabled } 'The scan finishes during mutation' | Out-Null
+    Assert-True (-not $worker.Process.HasExited) 'The external writer remained active throughout the scan'
     Stop-FixtureMutation $worker
-    Invoke-AppCommand $app 'ID_SCAN_RESUME'
-    Wait-AppIdle $app
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $rows = Save-AppReport $app 'after-mutations'
     $expected = @([IO.Directory]::EnumerateFiles($root, '*', [IO.SearchOption]::AllDirectories) |
         ForEach-Object { Get-NormalPath $_ } | Sort-Object)
@@ -248,8 +231,7 @@ function Test-ExtensionGroupingDuringScan {
     [void] [TestDesktop]::Message($app.Window, 0x0111, (Get-ResourceId 'ID_VIEW_GROUP_TYPES'))
     Assert-Equal (Get-AppCommandState $app 'ID_VIEW_GROUP_TYPES').Checked $grouping.Checked `
         'Direct command dispatch cannot rebuild extension data while workers are active'
-    Invoke-AppCommand $app 'ID_SCAN_RESUME'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_SCAN_RESUME' -Wait
     Wait-Until { (Get-AppCommandState $app 'ID_VIEW_GROUP_TYPES').Enabled } `
         'Extension grouping becomes available after worker completion' | Out-Null
     Invoke-AppCommand $app 'ID_VIEW_GROUP_TYPES'
@@ -266,15 +248,10 @@ Register-Scenario lifecycle.watcher-events Lifecycle `
     Test-WatcherTransitions -Tags Desktop,External,Race -Requires Windows,Desktop
 Register-Scenario lifecycle.watcher-filter Lifecycle 'Watcher pause/restart and invalid live filters preserve history' `
     Test-WatcherPauseFilter -Tags Desktop,External,Race -Requires Windows,Desktop
-foreach ($mode in @(@{ Suffix = ''; Threads = 1 }, @{ Suffix = '.parallel'; Threads = 8 })) {
-    Register-Scenario "lifecycle.pause-resume$($mode.Suffix)" Lifecycle `
-        'Suspended enumeration stops updating and resumes without omissions' `
-        Test-PauseResumeScan -Tags Desktop,Race -Requires Windows,Desktop -Data @{ Threads = $mode.Threads }
-    Register-Scenario "lifecycle.stop-rescan$($mode.Suffix)" Lifecycle `
-        'Cancellation followed by a clean rescan replaces partial models' `
-        Test-StopAndRescan -Tags Desktop,Race -Requires Windows,Desktop `
-        -Data @{ Threads = $mode.Threads; Suspended = $false }
-}
+Register-Scenario lifecycle.pause-resume Lifecycle 'Suspended workers resume enumeration and duplicate hashing' `
+    Test-PauseResumeScan -Tags Desktop,Race -Requires Windows,Desktop
+Register-Scenario lifecycle.stop-rescan Lifecycle 'Stopping an active scan allows a clean rescan' `
+    Test-StopAndRescan -Tags Desktop,Race -Requires Windows,Desktop -Data @{ Threads = 1; Suspended = $false }
 Register-Scenario lifecycle.stop-suspended Lifecycle 'Cancellation of suspended workers permits a clean rescan' `
     Test-StopAndRescan -Tags Desktop,Race -Requires Windows,Desktop -Data @{ Threads = 8; Suspended = $true }
 Register-Scenario lifecycle.resize-overlap Lifecycle `

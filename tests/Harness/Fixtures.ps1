@@ -128,8 +128,9 @@ function Get-WslTestDistro {
     finally { $env:WSL_UTF8 = $previous }
     if ($LASTEXITCODE -ne 0) { return '' }
     $requested = $env:WDS_TEST_WSL_DISTRO
-    $script:WslTestDistro = if ($requested) { @($running | Where-Object { $_ -ieq $requested })[0] }
-        else { @($running | Where-Object { $_ -notlike 'docker-desktop*' })[0] }
+    $script:WslTestDistro = $running | Where-Object {
+        if ($requested) { $_ -ieq $requested } else { $_ -notlike 'docker-desktop*' }
+    } | Select-Object -First 1
     if (-not $script:WslTestDistro) { $script:WslTestDistro = '' }
     return $script:WslTestDistro
 }
@@ -172,7 +173,7 @@ function Set-StorageTestCredential {
     }
     $name = 'WinDirStat/' + $Target
     Add-Cleanup 'Remove fixture-only storage credential' {
-        param($name); & cmdkey.exe "/delete:$name" | Out-Null
+        param($name); [WdsNativeCredentials]::Remove($name)
     } @($name)
     if ($Token) { $Secret += "`n$Token" }
     [WdsNativeCredentials]::Save($name, $User, $Secret)
@@ -281,6 +282,16 @@ function Read-ScanReport {
     return ,@($rows)
 }
 
+function Get-ReportSignature {
+    param([object[]] $Rows, [string[]] $Fields)
+    $signatures = foreach ($row in $Rows) {
+        $values = [ordered]@{}
+        foreach ($field in $Fields) { $values[$field] = [string]$row.$field }
+        ConvertTo-Json $values -Compress
+    }
+    return @($signatures | Sort-Object)
+}
+
 function Test-ReportIncomplete {
     param($Row)
     return ([Convert]::ToUInt32($Row.'WinDirStat Attributes', 16) -band 0x4000) -ne 0
@@ -298,21 +309,21 @@ function Assert-ScanSnapshot {
     $realRows = @($Rows | Where-Object {
         ([Convert]::ToUInt32($_.'WinDirStat Attributes', 16) -band 15) -ne 0
     })
+    $byPath = @{}
+    foreach ($entry in $Snapshot) { $byPath.Add($entry.Path, $entry) }
     $paths = @($realRows | ForEach-Object { Get-NormalPath $_.Name } | Sort-Object)
-    $expectedPaths = @(@($rootPath) + @($Snapshot | ForEach-Object Path) | Sort-Object)
+    $expectedPaths = @(@($rootPath) + @($byPath.Keys) | Sort-Object)
     Assert-Sequence $paths $expectedPaths 'Every physical path is represented exactly once, including empty directories'
     foreach ($row in $realRows) {
         $path = Get-NormalPath $row.Name
-        $disk = @($Snapshot | Where-Object Path -eq $path)
-        $missing = @('Files', 'Folders', 'Logical Size') | Where-Object {
-            [string]::IsNullOrEmpty([string]$row.$_)
-        }
-        Assert-Equal @($missing).Count 0 "Local counts and logical bytes are present, including zero values, for $path"
+        $disk = $byPath[$path]
+        Assert-True ("$($row.Files)" -ne '' -and "$($row.Folders)" -ne '' -and "$($row.'Logical Size')" -ne '') `
+            "Local counts and logical bytes are present, including zero values, for $path"
         if ($Physical) {
             Assert-True (-not [string]::IsNullOrEmpty([string]$row.'Physical Size')) `
                 "Local allocation is known, including zero bytes, for $path"
         }
-        if ($path -eq $rootPath -or ($disk.Count -and $disk[0].Directory)) {
+        if ($path -eq $rootPath -or $disk.Directory) {
             if ($path -ne $rootPath) {
                 Assert-Equal ([Convert]::ToUInt32($row.'WinDirStat Attributes', 16) -band 15) 4 `
                     "A directory retains its item type for $path"
@@ -335,12 +346,12 @@ function Assert-ScanSnapshot {
         }
         Assert-Equal ([Convert]::ToUInt32($row.'WinDirStat Attributes', 16) -band 15) 8 `
             "A file retains its item type for $path"
-        Assert-Equal ([long]$row.'Logical Size') $disk[0].Logical "Logical bytes match disk for $path"
-        if (-not $disk[0].Link) {
-            Assert-Equal $row.'Last Change' $disk[0].LastChange "File modification time matches disk for $path"
+        Assert-Equal ([long]$row.'Logical Size') $disk.Logical "Logical bytes match disk for $path"
+        if (-not $disk.Link) {
+            Assert-Equal $row.'Last Change' $disk.LastChange "File modification time matches disk for $path"
         }
-        if ($Physical -and -not $disk[0].Link) {
-            Assert-Equal ([long]$row.'Physical Size') $disk[0].Physical `
+        if ($Physical -and -not $disk.Link) {
+            Assert-Equal ([long]$row.'Physical Size') $disk.Physical `
                 "Allocated bytes match the file handle for $path"
         }
     }

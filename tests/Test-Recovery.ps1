@@ -4,6 +4,9 @@ param(
     [string] $DisposableVolumeRoot,
     [Parameter(ParameterSetName = 'Build')]
     [switch] $BuildOnly,
+    # A new folder on a separate disposable volume with less space than the copy-boundary fixture.
+    [Parameter(ParameterSetName = 'Run')]
+    [string] $DiskFullOutputFolder,
     [string] $OutputFolder,
     [ValidateSet('x64', 'Win32')]
     [string] $Platform = 'x64'
@@ -34,5 +37,7 @@ if (-not $OutputFolder) {
     $OutputFolder = Join-Path $repoRoot ('intermediate\recovery-tests\run-' + [guid]::NewGuid().ToString('N'))
 }
 Write-Host "Creating and deleting recovery fixtures on $DisposableVolumeRoot"
-& $exe $DisposableVolumeRoot $OutputFolder
+$destinations = @($OutputFolder)
+if ($DiskFullOutputFolder) { $destinations += $DiskFullOutputFolder }
+& $exe $DisposableVolumeRoot @destinations
 exit $LASTEXITCODE

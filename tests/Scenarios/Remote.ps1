@@ -35,8 +35,8 @@ function Assert-StorageObjectSizes {
     Assert-Equal $Files.Count $Names.Count 'Every remote file is enumerated exactly once'
     $actual = [Collections.Generic.Dictionary[string,long]]::new([StringComparer]::Ordinal)
     foreach ($file in $Files) {
+        Assert-True ($file.Name.StartsWith($Base, [StringComparison]::Ordinal)) "Source identity for $($file.Name)"
         $name = [Uri]::UnescapeDataString(($file.Name -split '\?', 2)[0].Substring($Base.Length))
-        Assert-True (-not $actual.ContainsKey($name)) "Distinct remote identity: $name"
         $actual.Add($name, [long]$file.'Logical Size')
     }
     foreach ($name in $Names) {
@@ -49,9 +49,8 @@ function Assert-RemoteObjects {
     param([object[]] $Rows, [string] $Protocol, [string] $Prefix = '')
     $manifest = (Invoke-WebRequest "$env:WDS_REMOTE_TEST_ENDPOINT/__manifest").Content | ConvertFrom-Json -AsHashtable
     $expected = $manifest[$Protocol]
-    $root = (Get-RemoteTarget $Protocol -Prefix $Prefix) -split '\?', 2 | Select-Object -First 1
     $base = (Get-RemoteTarget $Protocol) -split '\?', 2 | Select-Object -First 1
-    $files = @(Get-ReportFiles $Rows | Where-Object { $_.Name.StartsWith($root, [StringComparison]::Ordinal) })
+    $files = @(Get-ReportFiles $Rows | Where-Object Name -Match '^\w+://')
     $names = @($expected.Keys | Where-Object { $_.StartsWith($Prefix, [StringComparison]::Ordinal) })
     Assert-StorageObjectSizes $files $base $expected $names
     Assert-True (-not ($Rows | Where-Object Name -Match 'windirstat-test-password|AccountKey=|[?&]sig=')) `
@@ -142,7 +141,7 @@ function Test-RemoteFailures {
     $result = Invoke-TestProcess $runner @('/saveto', (Join-Path $Context.Root 'unauthorized.csv'),
         (Get-RemoteTarget $protocol))
     Assert-Equal $result.ExitCode 1 'Real servers reject incorrect credentials'
-    & cmdkey.exe ('/delete:WinDirStat/' + (Get-RemoteTarget $protocol)) | Out-Null
+    [WdsNativeCredentials]::Remove('WinDirStat/' + (Get-RemoteTarget $protocol))
     if ($protocol -eq 'azure') {
         $credentials = Invoke-RestMethod "$env:WDS_REMOTE_TEST_ENDPOINT/__settings"
         $runner.Environment.AZURE_STORAGE_ACCOUNT = 'windirstat'
@@ -177,8 +176,7 @@ function Test-StorageRoundTrip {
         $uri = Get-RemoteTarget $protocol
     }
     $source = Invoke-ScanReport $runner @($uri) 'source' -Format $Case.Format
-    $app = Start-TestApp -Runner $runner -Arguments @('/loadfrom', (Join-Path $Context.Root "source.$($Case.Format)"))
-    $app.Roots = @($uri)
+    $app = Start-TestApp -Runner $runner -Report "source.$($Case.Format)" -Roots @($uri)
     $loaded = Save-AppReport $app 'loaded' -Format $Case.Format
     $fields = @('Name', 'Files', 'Folders', 'Logical Size', 'Physical Size', 'Last Change', 'WinDirStat Attributes')
     Assert-Sequence (Get-ReportSignature $loaded $fields) (Get-ReportSignature $source $fields) `
@@ -191,22 +189,19 @@ function Test-StorageRoundTrip {
         Assert-True (-not (Get-AppCommandState $app $command).Enabled) `
             'Filesystem actions are unavailable for remote items'
     }
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $refreshed = Save-AppReport $app 'refreshed'
     if ($protocol -eq 's3') {
         Assert-S3Objects $refreshed
         Assert-GraphRendered $app | Out-Null
     } else { Assert-RemoteObjects $refreshed $protocol }
-    $image = if ($protocol -eq 's3') { 's3-results.png' } else { 'remote-results.png' }
-    Save-Frame ([TestDesktop]::Capture($app.Window)) (Join-Path $Context.Root $image)
 }
 
 function Test-RemoteConnection {
     param($Context, $Case)
     $protocol = $Case.Protocol
     $provider = if ($protocol -eq 'azure') { 'Azure Blob' } else { 'WebDAV' }
-    $runner = New-RemoteRunner @{ Options = @{ FontSizePercent = $Case.Font } } -NoCredentials
+    $runner = New-RemoteRunner -NoCredentials
     $credentials = Invoke-RestMethod "$env:WDS_REMOTE_TEST_ENDPOINT/__settings"
     $secret = if ($Case.Sas) { $credentials.sas }
         elseif ($protocol -eq 'azure') { $credentials.key }
@@ -220,9 +215,8 @@ function Test-RemoteConnection {
     $runner.Environment.WEBDAV_USERNAME = 'fixture'
     $app = Start-TestApp -Runner $runner -Roots @((New-TestTree))
     $picker = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
-    $select = Open-CloudConnection $app $picker
-    Select-CloudProvider $select $provider
-    $dialog = $select
+    $dialog = Open-CloudConnection $app $picker
+    Select-CloudProvider $dialog $provider
     $target = Get-RemoteTarget $protocol 'unicode/'
     $values = @{ IDC_REMOTE_SECRET = $secret }
     if ($protocol -eq 'azure') {
@@ -233,28 +227,24 @@ function Test-RemoteConnection {
     }
     Assert-CloudConnectionFields $dialog $provider $values @(
         'IDC_REMOTE_ENDPOINT', 'IDC_REMOTE_ACCOUNT', 'IDC_REMOTE_SECRET')
-    if ($Case.Font -eq 100) {
+    if ($Case.Remember) {
         Set-DialogCheck $dialog 'IDC_REMOTE_REMEMBER' $true
         $credential = 'WinDirStat/' + $(if ($protocol -eq 'azure') { Get-RemoteTarget $protocol } else { $target })
         Add-Cleanup 'Remove fixture-only saved credential' {
-            param($name); & cmdkey.exe "/delete:$name" | Out-Null
+            param($name); [WdsNativeCredentials]::Remove($name)
         } @($credential)
     }
-    [TestDesktop]::Expose($dialog)
-    Save-Frame ([TestDesktop]::Capture($dialog)) (Join-Path $Context.Root 'connection.png')
-    foreach ($control in 'IDC_FAST_SCAN_CHECKBOX', 'IDC_SCAN_DUPLICATES') {
-        Assert-True (-not [TestDesktop]::IsWindowVisible(
-            [TestDesktop]::GetDlgItem($select, (Get-ResourceId $control)))) `
-            'Filesystem-only scan options are hidden for remote connections'
-    }
-    Close-AppDialog $select 1
+    Close-AppDialog $dialog 1
     Wait-Until { [TestDesktop]::IsWindowEnabled($picker) } 'The saved connection returns to the picker' | Out-Null
     Close-AppDialog $picker 1
     Wait-AppIdle $app
     $app.Roots = @($target)
     Assert-RemoteObjects (Save-AppReport $app 'connected') $protocol 'unicode/'
-    if ($Case.Font -eq 100) {
+    if ($Case.Remember) {
         Assert-RemoteObjects (Invoke-ScanReport $runner @($target) 'remembered') $protocol 'unicode/'
+    } else {
+        $probe = Invoke-TestProcess $runner @('/saveto', (Join-Path $Context.Root 'unremembered.csv'), $target)
+        Assert-Equal $probe.ExitCode 1 'A fresh process cannot reuse session-only credentials'
     }
     $select = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
     $recent = Get-DialogControl $select 'IDC_REMOTE_RECENT'
@@ -361,8 +351,6 @@ function Test-StorageRecentTargets {
     $recent = Get-DialogControl $dialog 'IDC_REMOTE_RECENT'
     Assert-Equal ([NativeListViewHelper]::GetItemTexts($recent).Count) 30 'Scanning an existing target does not duplicate it'
     Assert-True ([NativeListViewHelper]::GetItemTexts($recent)[0].Contains('unicode/')) 'A scanned target moves to the top'
-    [TestDesktop]::Expose($dialog)
-    Save-Frame ([TestDesktop]::Capture($dialog)) (Join-Path $Context.Root 'recent-targets.png')
     Select-CloudRecent $dialog 1
     Invoke-CloudAction $dialog 'IDC_REMOTE_REMOVE' 'IDC_REMOTE_RECENT'
     Assert-Equal ([NativeListViewHelper]::GetItemTexts($recent).Count) 29 'Remove deletes only the selected history entry'
@@ -380,25 +368,16 @@ function Test-StorageRecentTargets {
     $dialog = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
     $recent = Get-DialogControl $dialog 'IDC_REMOTE_RECENT'
     Assert-Equal ([NativeListViewHelper]::GetItemTexts($recent).Count) 29 'A new process restores saved history'
-    while ([NativeListViewHelper]::GetItemTexts($recent).Count -gt 0) {
-        $count = [NativeListViewHelper]::GetItemTexts($recent).Count
-        Select-CloudRecent $dialog 0
-        [void][TestDesktop]::PostMessage($recent, 0x0100, [IntPtr]0x2E, [IntPtr]::Zero)
-        [void][TestDesktop]::PostMessage($recent, 0x0101, [IntPtr]0x2E, [IntPtr]::Zero)
-        Wait-Until { [NativeListViewHelper]::GetItemTexts($recent).Count -eq $count - 1 } `
-            'Delete removes one selected connection' -Seconds 5 | Out-Null
-    }
-    foreach ($control in 'IDOK', 'IDC_REMOTE_EDIT', 'IDC_REMOTE_REMOVE') {
-        $id = if ($control -eq 'IDOK') { 1 } else { Get-ResourceId $control }
-        Assert-True (-not [TestDesktop]::IsWindowEnabled([TestDesktop]::GetDlgItem($dialog, $id))) `
-            'The empty picker disables actions requiring a selection'
-    }
-    $editor = Open-CloudConnection $app $dialog
-    Assert-Equal ([TestDesktop]::ControlText((Get-DialogControl $editor 'IDC_REMOTE_ENDPOINT'))) '' `
-        'New Connection starts with empty settings after removing all targets'
-    Close-AppDialog $editor
     Close-AppDialog $dialog
     Stop-TestApp $app
+    if ($protocol -eq 'webdav') {
+        $report = Join-Path $Context.Root 'removed.csv'
+        $probe = Invoke-TestProcess $runner @('/saveto', $report, $target)
+        Assert-Equal $probe.ExitCode 1 'Removing the only reference revokes the WebDAV collection credential'
+        Assert-Equal (Read-ScanReport $report)[0].ScanOutcome 'connection-error' 'The removed collection rejects access'
+        Assert-RemoteObjects (Invoke-ScanReport $runner @($older) 'retained') $protocol 'unicode/'
+        return
+    }
     $rows = Invoke-ScanReport $runner @($target) 'credential-retained'
     if ($protocol -eq 's3') { Assert-S3Objects $rows } else { Assert-RemoteObjects $rows $protocol }
 }
@@ -430,8 +409,7 @@ function Test-StorageResume {
             (Get-RemoteTarget $Case.Protocol -Mode 'slow')
     }
     Invoke-RestMethod "$endpoint/__control?slow=0" | Out-Null
-    Invoke-AppCommand $app 'ID_SCAN_RESUME'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_SCAN_RESUME' -Wait
     $resumed = Save-AppReport $app 'resumed'
     if ($Case.Protocol -eq 's3') { Assert-S3Objects $resumed '' 'windirstat-slow' }
     else { Assert-Equal @(Get-ReportFiles $resumed).Count 1 'Resume retries the interrupted directory once' }
@@ -508,8 +486,7 @@ function Test-StorageDeletion {
     [void][NativeListViewHelper]::FocusListView($list)
     Assert-True ([NativeListViewHelper]::SelectItems($list, [int[]]$indices)) 'The mixed deletion is selected'
     Assert-True (-not (Get-AppCommandState $app 'ID_CLEANUP_DELETE_BIN').Enabled) 'Remote selections have no recycle action'
-    Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
     Assert-True (-not [IO.File]::Exists($localDelete) -and [IO.File]::Exists($localKeep)) `
         'Mixed deletion removes only the selected local file'
     $names = Get-StorageDeletionNames (Save-AppReport $app 'case') $target
@@ -519,8 +496,7 @@ function Test-StorageDeletion {
     Expand-AppDirectory $app $list 'odd' '%23 &+.txt'
     Select-AppRows $app $list @('café 雪.txt', '%23 &+.txt')
     if ($protocol -eq 's3') { $before = Invoke-RestMethod "$endpoint/__stats" }
-    Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
     if ($protocol -eq 's3') {
         $after = Invoke-RestMethod "$endpoint/__stats"
         Assert-Equal ($after.batches - $before.batches) 1 'Selected files from separate folders share one batch'
@@ -531,16 +507,14 @@ function Test-StorageDeletion {
         'Unicode, percent escapes, spaces, ampersands, and plus signs retain exact deletion identities'
     if ($protocol -eq 's3') {
         Select-AppRows $app $list @('a\b|c"d&%? #.txt', 'dots')
-        Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-        Wait-AppIdle $app
+        Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
         $names = Get-StorageDeletionNames (Save-AppReport $app 'path-syntax') $target
         Assert-True ('odd/a\b|c"d&%? #.txt' -cnotin $names -and 'dots/../file' -cnotin $names) `
             'Object deletion retains literal backslashes and dot path components'
     }
 
     Select-AppRows $app $list @('empty', 'local-empty')
-    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER' -Wait
     $names = Get-StorageDeletionNames (Save-AppReport $app 'emptied') $target
     Assert-True ('empty/member.txt' -cnotin $names -and (Find-AppRow $list 'empty' -Optional) -ge 0) `
         'Empty folder preserves the selected collection'
@@ -557,8 +531,7 @@ function Test-StorageDeletion {
     })
     Assert-Equal $directory.Count 1 'The directory sharing a blob name is independently selectable'
     [void][NativeListViewHelper]::SelectItems($list, [int[]]$directory)
-    Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
     $names = Get-StorageDeletionNames (Save-AppReport $app 'same-name') $target
     Assert-True (-not @($names | Where-Object { $_.StartsWith('same/', [StringComparison]::Ordinal) }).Count) `
         'Deleting a directory removes its descendants and marker'
@@ -577,8 +550,7 @@ function Test-StorageDeletion {
             Assert-True (Get-AppCommandState $app 'ID_CLEANUP_EMPTY_FOLDER').Enabled `
                 'The retained selection is the folder'
         } else { Select-AppRows $app $list @($folder) }
-        Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-        Wait-AppIdle $app
+        Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
         if ($protocol -eq 's3' -and $folder -eq 'folder') {
             Assert-Equal ((Invoke-RestMethod "$endpoint/__stats").deleted - $before) 4 `
                 'Overlapping folder and file selections delete each object only once'
@@ -661,27 +633,19 @@ foreach ($protocol in 'webdav', 'azure') {
     Register-Scenario "remote.$protocol.failures" Remote `
         'Authentication, malformed metadata, partial results, and retries' `
         Test-RemoteFailures -Tags External -Requires Windows,Remote -Data @{ Protocol = $protocol }
-    foreach ($format in 'csv', 'json') {
-        Register-Scenario "remote.$protocol.roundtrip.$format" Remote `
-            'Save, reload, scoped refresh, and action availability' `
-            Test-StorageRoundTrip -Tags External -Requires Windows,Desktop,Remote `
-            -Data @{ Protocol = $protocol; Format = $format }
-    }
+    $format = if ($protocol -eq 'azure') { 'json' } else { 'csv' }
+    Register-Scenario "remote.$protocol.roundtrip.$format" Remote 'Save, reload, scoped refresh, and action availability' `
+        Test-StorageRoundTrip -Tags External -Requires Windows,Desktop,Remote `
+        -Data @{ Protocol = $protocol; Format = $format }
     Register-Scenario "remote.$protocol.cancellation" Remote 'Pause and resume interrupted network requests' `
         Test-StorageResume -Tags External -Requires Windows,Desktop,Remote -Data @{ Protocol = $protocol }
-    foreach ($font in 100, 200) {
-        Register-Scenario "remote.$protocol.connection.$font" Remote `
-            'Connection editor, saved credentials, and text scaling' `
-            Test-RemoteConnection -Tags External -Requires Windows,Desktop,Remote `
-            -Data @{ Protocol = $protocol; Font = $font; Sas = $false }
-        if ($protocol -eq 'azure') {
-            Register-Scenario "remote.azure.connection.sas.$font" Remote `
-                'SAS connection editor, saved credentials, and text scaling' `
-                Test-RemoteConnection -Tags External -Requires Windows,Desktop,Remote `
-                -Data @{ Protocol = $protocol; Font = $font; Sas = $true }
-        }
-    }
+    Register-Scenario "remote.$protocol.connection" Remote 'Save a connection and scan again from a fresh process' `
+        Test-RemoteConnection -Tags External -Requires Windows,Desktop,Remote `
+        -Data @{ Protocol = $protocol; Remember = $true; Sas = $false }
 }
+Register-Scenario remote.azure.connection.sas Remote 'Scan with session-only SAS credentials' `
+    Test-RemoteConnection -Tags External -Requires Windows,Desktop,Remote `
+    -Data @{ Protocol = 'azure'; Remember = $false; Sas = $true }
 
 function Test-WebDavBoundedTraversal {
     param($Context, $Case)

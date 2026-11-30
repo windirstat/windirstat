@@ -115,9 +115,7 @@ function Test-WslRefresh {
         Options = @{ UseFastScanEngine = 1; ExcludeSymbolicLinksFile = 0 }
     } -Hidden
     $list = Get-AppListWithRow $app 'tree' 'The scanned WSL tree is listed'
-    [void][NativeListViewHelper]::FocusListView($list)
-    Assert-True ([NativeListViewHelper]::SelectItems($list, [int[]]@((Find-AppRow $list 'bound')))) `
-        'The bind mount is selected'
+    Select-AppRows $app $list 'bound'
     Assert-True (-not (Get-AppCommandState $app 'ID_CLEANUP_EMPTY_FOLDER').Enabled) `
         'Empty Folder is disabled on a native bind mount'
     Assert-Equal ([NativeListViewHelper]::GetItemTexts($list, 6)[(Find-AppRow $list 'tree')]) '12' `
@@ -125,34 +123,28 @@ function Test-WslRefresh {
 
     # A refreshed folder deep inside the distribution is listed again by the helper from that folder
     Invoke-WslRoot $distro 'head -c 777 /dev/zero > "$1/tree/added.bin"' @($fixture.Linux) | Out-Null
-    Assert-True ([NativeListViewHelper]::FocusListView($list) -and
-        [NativeListViewHelper]::SelectItems($list, [int[]]@((Find-AppRow $list 'tree')))) 'The tree folder is selected'
+    Select-AppRows $app $list 'tree'
     Wait-Until { (Get-AppCommandState $app 'ID_REFRESH_SELECTED').Enabled } 'The folder can be refreshed' | Out-Null
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Assert-Equal ([NativeListViewHelper]::GetItemTexts($list, 6)[(Find-AppRow $list 'tree')]) '13' `
         'Refreshing the folder adds the new file but does not enter the tmpfs mounted inside it'
 
     # Shell cleanup must reject a mounted subtree while ordinary directories still use their live contents.
-    [void][NativeListViewHelper]::SelectItems($list, [int[]]@((Find-AppRow $list 'tree')))
-    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER'
-    Wait-AppIdle $app
+    Select-AppRows $app $list 'tree'
+    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER' -Wait
     Assert-True ([IO.File]::Exists($fixture.Windows + '\tree\inner-mnt\inside')) 'The nested mount retains its file'
     Assert-True ([IO.File]::Exists($fixture.Windows + '\tree\added.bin')) 'The mounted subtree stays intact'
     [void][NativeListViewHelper]::PostRight($list)
     Wait-Until { (Find-AppRow $list 'empty-dir' -Optional) -ge 0 } 'The ordinary guest directory is listed' | Out-Null
     Invoke-WslRoot $distro 'chmod 777 "$1/tree/empty-dir"; touch "$1/tree/empty-dir/after-scan"' @($fixture.Linux) |
         Out-Null
-    [void][NativeListViewHelper]::SelectItems($list, [int[]]@((Find-AppRow $list 'empty-dir')))
-    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER'
-    Wait-AppIdle $app
+    Select-AppRows $app $list 'empty-dir'
+    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER' -Wait
     Assert-True (-not [IO.File]::Exists($fixture.Windows + '\tree\empty-dir\after-scan')) 'A guest folder can be emptied'
 
     # A mount point refreshed on its own stays unentered, as in the first listing
-    Assert-True ([NativeListViewHelper]::FocusListView($list) -and
-        [NativeListViewHelper]::SelectItems($list, [int[]]@((Find-AppRow $list 'mnt')))) 'The mount point is selected'
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Select-AppRows $app $list 'mnt'
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Assert-Equal ([NativeListViewHelper]::GetItemTexts($list, 6)[(Find-AppRow $list 'mnt')]) '0' `
         'Refreshing a mount point keeps it unentered'
 }
@@ -177,20 +169,16 @@ ln "$1/links/a/a.bin" "$1/links/b/b.bin"
 
     $app = Start-TestApp -Roots @($root) -Settings @{ Options = @{ UseFastScanEngine = 1 } }
     $list = Get-AppList $app -AllFiles
-    Select-AppRows $app $list @('a')
-    [void][NativeListViewHelper]::PostRight($list)
-    Wait-Until { 'a.bin' -in [NativeListViewHelper]::GetItemTexts($list) } 'The linked file is visible' | Out-Null
+    Expand-AppDirectory $app $list 'a' 'a.bin'
     Select-AppRows $app $list @('a.bin')
     Invoke-WslRoot $distro 'truncate -s 0 "$1/links/a/a.bin"' @($fixture.Linux) | Out-Null
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $shrunk = Save-AppReport $app 'shrunk'
     Assert-Equal ([long]$shrunk[0].'Physical Size') 0L 'Refreshing one file replaces stale allocation on its other link'
 
     Invoke-WslRoot $distro 'head -c 8192 /dev/zero > "$1/links/b/b.bin"' @($fixture.Linux) | Out-Null
     Select-AppRows $app $list @('b')
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $grown = Save-AppReport $app 'grown'
     Assert-Equal ([long]$grown[0].'Physical Size') 8192L 'A partial refresh counts shared blocks once'
 
@@ -198,8 +186,7 @@ ln "$1/links/a/a.bin" "$1/links/b/b.bin"
     $branch = if ($counted.Name.EndsWith('\a.bin')) { 'a' } else { 'b' }
     Invoke-WslRoot $distro 'rm "$1/links/$2/$2.bin"' @($fixture.Linux, $branch) | Out-Null
     Select-AppRows $app $list @($branch)
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $deleted = Save-AppReport $app 'deleted'
     Assert-Equal ([long]$deleted[0].'Physical Size') 8192L 'Removing the counted link transfers allocation to its survivor'
     Stop-TestApp $app
@@ -211,12 +198,10 @@ ln "$1/links/a/a.bin" "$1/links/b/b.bin"
     $snapshot = 'grown'
     foreach ($engine in 0, 1) {
         $switched = Start-TestApp -Settings @{ Options = @{ UseFastScanEngine = $engine } } `
-            -Arguments @('/loadfrom', (Join-Path $Context.Root "$snapshot.csv"))
-        $switched.Roots = @($root)
+            -Report "$snapshot.csv" -Roots @($root)
         $switchedList = Get-AppList $switched -AllFiles
         Select-AppRows $switched $switchedList @('a')
-        Invoke-AppCommand $switched 'ID_REFRESH_SELECTED'
-        Wait-AppIdle $switched
+        Invoke-AppCommand $switched 'ID_REFRESH_SELECTED' -Wait
         $snapshot = "engine-$engine"
         $rows = Save-AppReport $switched $snapshot
         Assert-Equal @($rows | Where-Object {
@@ -318,8 +303,7 @@ touch "$1/native"
         $linkedList = Get-AppList $linked -AllFiles
         Invoke-WslRoot $distro 'PATH=/usr/bin:/bin rm "$1/native"' @($fixture.Linux) | Out-Null
         Select-AppRows $linked $linkedList @('a')
-        Invoke-AppCommand $linked 'ID_REFRESH_SELECTED'
-        Wait-AppIdle $linked
+        Invoke-AppCommand $linked 'ID_REFRESH_SELECTED' -Wait
         $failed = Save-AppReport $linked 'failed-links'
         Assert-Equal ([long]$failed[0].'Physical Size') 65536L 'A failed refresh does not count shared blocks twice'
         Assert-True (Test-ReportIncomplete $failed[0]) `
@@ -328,8 +312,7 @@ touch "$1/native"
             'enumeration-error' 'The native branch reports its helper failure'
 
         Invoke-WslRoot $distro 'PATH=/usr/bin:/bin touch "$1/native"' @($fixture.Linux) | Out-Null
-        Invoke-AppCommand $linked 'ID_REFRESH_SELECTED'
-        Wait-AppIdle $linked
+        Invoke-AppCommand $linked 'ID_REFRESH_SELECTED' -Wait
         $recovered = Save-AppReport $linked 'recovered-links'
         Assert-Equal ([long]$recovered[0].'Physical Size') 65536L 'Retrying restores the link without double counting'
         Assert-Equal ([long]$recovered[0].Files) 2L 'Retrying restores both hardlinks'
@@ -390,13 +373,14 @@ function Test-WslHostCleanup {
     }
     $snapshot = Join-Path $Context.Root 'wsl-host.csv'
     $rows | Export-Csv -LiteralPath $snapshot -NoTypeInformation -Encoding utf8
-    $app = Start-TestApp -Runner $runner -Arguments @('/loadfrom', $snapshot)
-    $app.Roots = @($root)
+    $app = Start-TestApp -Runner $runner -Report $snapshot -Roots @($root)
     $list = Get-AppList $app -AllFiles
     Expand-AppDirectory $app $list $share 'guest-empty'
     Select-AppRows $app $list @($root)
     Invoke-AppCommand $app 'ID_CLEANUP_REMOVE_EMPTY'
     Wait-AppIdle $app -Seconds 5
+    Assert-True ((Find-AppRow $list 'guest-empty' -Optional) -ge 0) `
+        'Host cleanup leaves virtual directories in the loaded model'
 }
 
 Register-Scenario wsl.host-cleanup Wsl 'Host cleanup offers no directories inside a virtual disk' `
@@ -433,8 +417,7 @@ function Test-WslDiskScan {
     $report = Join-Path $Context.Root 'moved.csv'
     $text = [IO.File]::ReadAllText((Join-Path $Context.Root 'disk.csv'))
     [IO.File]::WriteAllText($report, $text.Replace("`"$folder", '"C:\WdsMovedDisk'), [Text.UTF8Encoding]::new($false))
-    $app = Start-TestApp -Runner $runner -Arguments @('/loadfrom', $report)
-    $app.Roots = @('C:\WdsMovedDisk')
+    $app = Start-TestApp -Runner $runner -Report $report -Roots @('C:\WdsMovedDisk')
     $list = Get-AppList $app -AllFiles
     $row = Find-AppRow $list $share
     $files = [NativeListViewHelper]::GetItemTexts($list, 6)[$row]
@@ -442,18 +425,13 @@ function Test-WslDiskScan {
 
     # Search and watcher snapshots must resolve share paths inside a virtual-disk branch after refresh.
     Wait-Until { (Get-AppCommandState $app 'ID_SEARCH').Enabled } 'The reopened report can be searched' | Out-Null
-    $dialog = Open-AppDialog $app 'ID_SEARCH' 'IDC_SEARCH_TERM'
-    [TestDesktop]::SetText((Get-DialogControl $dialog 'IDC_SEARCH_TERM'), $searchName)
-    Set-DialogCheck $dialog 'IDC_SEARCH_FOLDERS' $false
-    Close-AppDialog $dialog 1
     $searchPath = $fixture.Windows + '\tree\' + $searchName
-    $list = Get-AppList $app -TabName 'Search Results'
+    $list = Invoke-AppSearch $app $searchName -Folders $false
     Wait-Until { $searchPath -in [NativeListViewHelper]::GetItemTexts($list) } `
         'The virtual-disk file is listed in search results' | Out-Null
     Select-AppRows $app $list @($searchPath)
     Invoke-WslRoot $distro 'printf refreshed > "$1/tree/$2"' @($fixture.Linux, $searchName) | Out-Null
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
 
     # The result is restored once the refresh finishes, showing the file's new logical size
     Wait-Until {
@@ -504,13 +482,11 @@ function Test-WslDiskCleanup {
     $row.'WinDirStat Attributes' = '0x00002004'
     $snapshot = Join-Path $Context.Root 'virtual-disk.csv'
     $rows | Export-Csv -LiteralPath $snapshot -NoTypeInformation -Encoding utf8
-    $app = Start-TestApp -Runner $runner -Arguments @('/loadfrom', $snapshot)
-    $app.Roots = @($root)
+    $app = Start-TestApp -Runner $runner -Report $snapshot -Roots @($root)
     $list = Get-AppList $app -AllFiles
     Expand-AppDirectory $app $list 'holder' $share
     Select-AppRows $app $list @('holder')
-    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER' -Wait
     Assert-True ([IO.Directory]::Exists([IO.Path]::GetDirectoryName($disk)) -and -not [IO.File]::Exists($disk)) `
         'Empty Folder removes the physical virtual disk represented by the saved distribution'
 }
@@ -518,15 +494,15 @@ function Test-WslDiskCleanup {
 Register-Scenario wsl.scan Wsl 'The WSL helper retries noexec storage and lists share names without entering mounts' `
     Test-WslScan -Tags Wsl,External -Requires Windows,Wsl
 Register-Scenario wsl.refresh Wsl 'Refreshing a WSL folder lists it again through the helper' `
-    Test-WslRefresh -Tags Wsl,Persistence -Requires Windows,Wsl
+    Test-WslRefresh -Tags Wsl,Persistence -Requires Windows,Wsl,NativeLists
 Register-Scenario wsl.hardlinks Wsl 'Filtering and partial refresh count WSL hardlinks once' `
-    Test-WslHardlinks -Tags Wsl,Persistence -Requires Windows,Wsl
+    Test-WslHardlinks -Tags Wsl,Desktop,Persistence -Requires Windows,Wsl,Desktop
 Register-Scenario wsl.interruption Wsl 'Silent WSL helpers and error output do not block pause or stop' `
-    Test-WslInterruption -Tags Wsl,Race -Requires Windows,Wsl
+    Test-WslInterruption -Tags Wsl,Desktop,Race -Requires Windows,Wsl,Desktop
 Register-Scenario wsl.disk-cleanup Wsl 'Emptying a virtual disk folder uses its physical children' `
     Test-WslDiskCleanup -Tags Desktop,Filesystem -Requires Windows,Desktop
 Register-Scenario wsl.disk Wsl 'A running distribution''s disk is listed as its files and reopens from a report' `
-    Test-WslDiskScan -Tags Wsl,Persistence,External -Requires Windows,Wsl
+    Test-WslDiskScan -Tags Wsl,Desktop,Persistence,External -Requires Windows,Wsl,Desktop
 Register-Scenario wsl.runner Wsl 'The WSL runners preserve concurrent streams, deep paths, and cleanup' `
     Test-WslRunnerChecks -Tags Wsl,External -Requires Windows,Wsl
 
@@ -557,8 +533,7 @@ head -c 31 /dev/zero > "$1/paths/a/same.bin"
     }
 
     # Loading and searching must retain both roots before paths are rebound after a refresh.
-    $app = Start-TestApp -Runner $runner -Arguments @('/loadfrom', (Join-Path $Context.Root 'case.csv'))
-    $app.Roots = @($upper, $lower)
+    $app = Start-TestApp -Runner $runner -Report 'case.csv' -Roots @($upper, $lower)
     $loaded = Save-AppReport $app 'loaded'
     $fields = @('Name', 'Files', 'Folders', 'Logical Size', 'Physical Size', 'Index')
     Assert-Sequence (Get-ReportSignature $loaded $fields) (Get-ReportSignature $source $fields) `
@@ -579,8 +554,7 @@ head -c 31 /dev/zero > "$1/paths/a/same.bin"
     })
     Assert-True ([NativeListViewHelper]::FocusListView($list) -and
         [NativeListViewHelper]::SelectItems($list, [int[]]$indices)) 'Both exact search paths are selected'
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Wait-Until {
         $names = [NativeListViewHelper]::GetItemTexts($list)
         @($expected | Where-Object { $_ -cnotin $names }).Count -eq 0

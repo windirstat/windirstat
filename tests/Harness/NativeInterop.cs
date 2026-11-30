@@ -22,6 +22,17 @@ public static class WdsNativeCredentials
     [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CredWrite(ref Credential credential, uint flags);
 
+    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CredDelete(string name, uint type, uint flags);
+
+    public static void Remove(string name)
+    {
+        // Repeated cleanup is valid when a scenario already removed the fixture credential.
+        if (CredDelete(name, 1, 0)) return;
+        int error = Marshal.GetLastWin32Error();
+        if (error != 1168) throw new Win32Exception(error);
+    }
+
     public static void Save(string name, string user, string secret)
     {
         // Store fixture credentials through the native API, including opaque session token blobs.

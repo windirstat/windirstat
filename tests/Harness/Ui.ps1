@@ -6,11 +6,12 @@
 function Start-TestApp {
     param(
         [string[]] $Roots = @(), [object] $Runner, [hashtable] $Settings = @{},
-        [string[]] $Arguments = @(), [switch] $DuringScan, [string[]] $LanguageLines = @(),
+        [string] $Report, [switch] $DuringScan, [string[]] $LanguageLines = @(),
         [int] $Width = 1100, [int] $Height = 760, [switch] $Hidden
     )
     if (-not $Runner) { $Runner = New-TestRunner $Settings $LanguageLines }
-    $process = Start-TestProcess $Runner (@($Arguments) + $Roots) -Hidden:$Hidden
+    $arguments = if ($Report) { '/loadfrom', [IO.Path]::Combine($script:Context.Root, $Report) } else { $Roots }
+    $process = Start-TestProcess $Runner $arguments -Hidden:$Hidden
     $app = [pscustomobject]@{
         Process = $process; Runner = $Runner; Window = [IntPtr]::Zero; Roots = $Roots
         ExpectExit = $false; TreeList = [IntPtr]::Zero; ExtensionList = [IntPtr]::Zero
@@ -28,9 +29,9 @@ function Start-TestApp {
         [TestDesktop]::Position($app.Window, $screen.Left + 20, $screen.Top + 20,
             [Math]::Min($Width, $screen.Width - 40), [Math]::Min($Height, $screen.Height - 40))
         [TestDesktop]::KeepVisible($app.Window)
-        [TestDesktop]::Activate($app.Window)
+        [TestDesktop]::Activate($app.Window, $true)
     }
-    if (-not $DuringScan -and ($Roots.Count -or $Arguments.Count)) { Wait-AppIdle $app }
+    if (-not $DuringScan -and ($Roots.Count -or $Report)) { Wait-AppIdle $app }
     return $app
 }
 
@@ -87,7 +88,7 @@ function Get-AppCommandState {
 }
 
 function Invoke-AppCommand {
-    param([object] $App, [string] $Symbol, [switch] $Unchecked)
+    param([object] $App, [string] $Symbol, [switch] $Unchecked, [switch] $Wait)
     $id = Get-ResourceId $Symbol
     $tabs = @('ID_VIEW_ALL_FILES', 'ID_VIEW_LARGEST_FILES', 'ID_VIEW_DUPLICATE_FILES', 'ID_VIEW_SEARCH_RESULTS')
     if (-not $Unchecked -and $Symbol -notin $tabs -and -not (Get-AppCommandState $App $Symbol).Enabled) {
@@ -105,6 +106,7 @@ function Invoke-AppCommand {
         ID_VIEW_SEARCH_RESULTS { 'Search Results' }
     }
     if ($tabName) { Wait-AppTab $App $tabName }
+    if ($Wait) { Wait-AppIdle $App }
 }
 
 function Wait-AppIdle {
@@ -117,10 +119,7 @@ function Wait-AppIdle {
 
 function Wait-AppScanning {
     param([object] $App)
-    Wait-Until {
-        [TestDesktop]::Text($App.Window) -match '(?:^| - )(Scanning|\d+([.,]\d+)?%)(?: |$)' -and
-        (Get-AppCommandState $App 'ID_SCAN_SUSPEND').Enabled
-    } 'The scan reaches an observable active phase' | Out-Null
+    Wait-Until { (Get-AppCommandState $App 'ID_SCAN_SUSPEND').Enabled } 'The active scan can be suspended' | Out-Null
 }
 
 function Get-AppDialog {
@@ -187,18 +186,20 @@ function Invoke-AppSearch {
 function Measure-AppRefresh {
     param($App, [scriptblock] $Complete, [string] $Because)
     $targetWindow = $App.Window
-    $timing = @{ LastResponse = 0L; Longest = 0L }
+    $timing = [pscustomobject]@{ Total = 0L; Longest = 0L }
     $refreshTimer = [Diagnostics.Stopwatch]::StartNew()
+    $responseTimer = [Diagnostics.Stopwatch]::new()
     Invoke-AppCommand $App 'ID_REFRESH_SELECTED'
     Wait-Until {
-        try { [void][TestDesktop]::Message($targetWindow, 0) }
-        catch [System.TimeoutException] { return $false }
-        $now = $refreshTimer.ElapsedMilliseconds
-        $timing.Longest = [Math]::Max($timing.Longest, $now - $timing.LastResponse)
-        $timing.LastResponse = $now
-        (& $Complete) -and [TestDesktop]::Text($targetWindow) -notmatch '(?:^| - )(Scanning|\d+([.,]\d+)?%)(?: |$)'
+        $responseTimer.Restart()
+        [void][TestDesktop]::Message($targetWindow, 0)
+        $done = (& $Complete) -and
+            [TestDesktop]::Text($targetWindow) -notmatch '(?:^| - )(Scanning|\d+([.,]\d+)?%)(?: |$)'
+        $timing.Longest = [Math]::Max($timing.Longest, $responseTimer.ElapsedMilliseconds)
+        $done
     } $Because -StableMilliseconds 500 | Out-Null
-    return [pscustomobject]@{ Total = $refreshTimer.ElapsedMilliseconds; Longest = $timing.Longest }
+    $timing.Total = $refreshTimer.ElapsedMilliseconds
+    return $timing
 }
 
 function Get-AppListWithRow {
@@ -255,7 +256,7 @@ function Find-AppRow {
 function Select-AppRows {
     param([object] $App, [IntPtr] $List, [string[]] $Names)
     $indices = @(foreach ($name in $Names) { Find-AppRow $List $name })
-    [TestDesktop]::Activate($App.Window)
+    if ([TestDesktop]::IsWindowVisible($App.Window)) { [TestDesktop]::Activate($App.Window) }
     if (-not [NativeListViewHelper]::FocusListView($List) -or
         -not [NativeListViewHelper]::SelectItems($List, [int[]]$indices)) {
         throw "Could not select the requested rows: $($Names -join '; ')"

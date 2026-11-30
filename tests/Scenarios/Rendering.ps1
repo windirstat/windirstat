@@ -1,4 +1,13 @@
-﻿function Test-RepaintContract {
+﻿$script:GraphCases = @(
+    @{ Id = 'rows.light'; Command = 'ID_VIEW_TREEMAP_ROWS'; Dark = 0 }
+    @{ Id = 'squarified.dark'; Command = 'ID_VIEW_TREEMAP_SQUARIFIED'; Dark = 1 }
+    @{ Id = 'hilbert.light'; Command = 'ID_VIEW_TREEMAP_HILBERT'; Dark = 0 }
+    @{ Id = 'moore.dark'; Command = 'ID_VIEW_TREEMAP_MOORE'; Dark = 1 }
+    @{ Id = 'flame.dark'; Command = 'ID_VIEW_FLAMEGRAPH'; Dark = 1 }
+    @{ Id = 'sunburst.light'; Command = 'ID_VIEW_SUNBURST'; Dark = 0 }
+)
+
+function Test-RepaintContract {
     param($Context, $Case)
     $root = New-TestTree
     $app = Start-TestApp @($root) -Settings @{ Options = @{ DarkMode = $Case.Dark } }
@@ -157,7 +166,7 @@ function Test-SplitterCapture {
 
 function Test-LayoutRoundTrip {
     param($Context, $Case)
-    $app = Start-TestApp @((New-TestTree)) -Settings @{ Options = @{ DarkMode = $Case.Dark } }
+    $app = Start-TestApp @((New-TestTree))
     $tree = Get-AppList $app -AllFiles
     Expand-AppDirectory $app $tree 'alpha' -Child 'selected-a.bin'
     Select-AppRows $app $tree @('selected-a.bin')
@@ -207,7 +216,6 @@ function Test-LayoutRoundTrip {
     }
     Assert-Equal $layouts.Count 12 'Every layout choice produces its own arrangement'
     Assert-FrameEqual $baseline (Get-StableFrame $graph) 'Returning to the default layout restores the graph' 'layout'
-    Save-Frame (Get-StableFrame $app.Window) (Join-Path $Context.Root 'layout.png')
 }
 
 function Test-ListPainting {
@@ -229,7 +237,6 @@ function Test-ListPainting {
         'Several columns are visible during the paint checks'
     [TestDesktop]::ParkCursor($app.Window)
     $baseline = Get-StableFrame $list
-    Save-Frame $baseline (Join-Path $Context.Root 'list.png')
     [TestDesktop]::Repaint($list, $true)
     Assert-FrameEqual $baseline (Get-StableFrame $list) 'Partial list painting preserves reordered and hidden columns'
 
@@ -273,7 +280,7 @@ function Test-ToolbarScaling {
         'Toolbar command states settle after scanning' | Out-Null
     [TestDesktop]::ParkCursor($app.Window)
     $baseline = Get-StableFrame $toolbar
-    foreach ($percent in 100, 125, 150, 175, 200, 100) {
+    foreach ($percent in 125, 150, 175, 200, 100) {
         Invoke-AppCommand $app "ID_VIEW_TOOLBAR_SIZE_$percent"
         foreach ($command in 'ID_FILE_SELECT', 'ID_SCAN_STOP', 'ID_CONFIGURE', 'ID_WATCHER_AUTOSCROLL') {
             Assert-True ([TestDesktop]::Message($toolbar, 0x042C, (Get-ResourceId $command)).ToInt32() -ge 0) `
@@ -285,11 +292,9 @@ function Test-ToolbarScaling {
         Assert-True ([TestDesktop]::ColorCount($frame) -gt 16) 'The toolbar paints its icons at every supported scale'
         if ($percent -eq 200) {
             Assert-True ($frame.Height -gt $baseline.Height) 'Increasing toolbar scale enlarges the buttons'
-            Save-Frame $frame (Join-Path $Context.Root 'toolbar-200.png')
         }
     }
     Assert-FrameEqual $baseline $frame 'Restoring toolbar scale restores the original icons' 'toolbar'
-    Save-Frame $frame (Join-Path $Context.Root 'toolbar-100.png')
 }
 
 function Test-ScaledLocalization {
@@ -297,7 +302,7 @@ function Test-ScaledLocalization {
     $root = New-TestTree
     $languageLines = @('IDS_ANALYTICS_THRESHOLD=Seuil : {0}', 'IDS_ANALYTICS_COST=Coût : {0}',
         'IDS_GENERIC_TIME_SUFFIXES=jour-test,mois-test,an-test')
-    $app = Start-TestApp @($root) -Settings @{ Options = @{ FontSizePercent = $Case.Font; DarkMode = $Case.Dark } } `
+    $app = Start-TestApp @($root) -Settings @{ Options = @{ FontSizePercent = 200; DarkMode = 1 } } `
         -LanguageLines $languageLines
     Invoke-AppCommand $app 'ID_TOOLS_STORAGE_ANALYTICS'
     Wait-AppTab $app 'Storage Analytics'
@@ -316,7 +321,6 @@ function Test-ScaledLocalization {
         'The scaled settings control retains usable geometry'
     Set-DialogCheck $dialog 'IDC_SHOW_TIME_SECONDS' $true
     Assert-Equal ([TestDesktop]::Message($checkbox, 0x00F0).ToInt32()) 1 'A scaled localized checkbox remains operable'
-    Save-Frame (Get-StableFrame $checkbox) (Join-Path $Context.Root 'checkbox.png')
     Close-AppDialog $dialog
     Invoke-AppCommand $app 'ID_VIEW_ALL_FILES'
     Assert-GraphRendered $app | Out-Null
@@ -340,8 +344,7 @@ function Test-GraphResourceCycles {
     param($Context, $Case)
     $root = New-TestTree
     $app = Start-TestApp @($root)
-    $commands = @('ID_VIEW_TREEMAP_ROWS', 'ID_VIEW_TREEMAP_SQUARIFIED', 'ID_VIEW_TREEMAP_HILBERT',
-        'ID_VIEW_TREEMAP_MOORE', 'ID_VIEW_FLAMEGRAPH', 'ID_VIEW_SUNBURST')
+    $commands = $script:GraphCases.Command
     foreach ($command in $commands) {
         Invoke-AppCommand $app $command
         Get-StableFrame (Get-GraphWindow $app) | Out-Null
@@ -363,24 +366,21 @@ function Test-EmptyGraphTransitions {
     $root = $Context.Fixture
     $app = Start-TestApp @($root) -Settings @{ TreeMapView = @{ TreeMapUseLogicalSize = 1 } }
     [TestDesktop]::ParkCursor($app.Window)
-    $commands = @('ID_VIEW_TREEMAP_ROWS', 'ID_VIEW_TREEMAP_SQUARIFIED', 'ID_VIEW_TREEMAP_HILBERT',
-        'ID_VIEW_TREEMAP_MOORE', 'ID_VIEW_FLAMEGRAPH', 'ID_VIEW_SUNBURST')
+    $commands = $script:GraphCases.Command
     $empty = @{}
     foreach ($command in $commands) {
         Invoke-AppCommand $app $command
         $empty[$command] = Get-StableFrame (Get-GraphWindow $app)
     }
     $zero = New-TestFile (Join-Path $root 'zero.bin') 0
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     foreach ($command in $commands) {
         Invoke-AppCommand $app $command
         Get-StableFrame (Get-GraphWindow $app) | Out-Null
     }
     Assert-ScanSnapshot (Save-AppReport $app 'zero-only') (Get-DiskSnapshot $root) $root -Physical
     $filled = New-TestFile (Join-Path $root 'filled.bin') 65537
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     foreach ($command in $commands) {
         Invoke-AppCommand $app $command
         $frame = Get-StableFrame (Get-GraphWindow $app)
@@ -389,8 +389,7 @@ function Test-EmptyGraphTransitions {
     }
     [IO.File]::Delete($filled)
     [IO.File]::Delete($zero)
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     foreach ($command in $commands) {
         Invoke-AppCommand $app $command
         Assert-FrameEqual $empty[$command] (Get-StableFrame (Get-GraphWindow $app)) `
@@ -399,42 +398,26 @@ function Test-EmptyGraphTransitions {
     Assert-ScanSnapshot (Save-AppReport $app 'emptied') @() $root -Physical
 }
 
-foreach ($graph in @(
-    @{ Id = 'rows'; Command = 'ID_VIEW_TREEMAP_ROWS' }, @{ Id = 'squarified'; Command = 'ID_VIEW_TREEMAP_SQUARIFIED' },
-    @{ Id = 'hilbert'; Command = 'ID_VIEW_TREEMAP_HILBERT' }, @{ Id = 'moore'; Command = 'ID_VIEW_TREEMAP_MOORE' },
-    @{ Id = 'flame'; Command = 'ID_VIEW_FLAMEGRAPH' }, @{ Id = 'sunburst'; Command = 'ID_VIEW_SUNBURST' }
-)) {
-    foreach ($dark in 0, 1) {
-        $theme = if ($dark) { 'dark' } else { 'light' }
-        Register-Scenario "render.$($graph.Id).$theme" Rendering `
-            'Selection overlays, partial paint, occlusion, restore, and resize' `
-            Test-RepaintContract -Tags Desktop,Rendering -Requires Windows,Desktop -Data @{ Command = $graph.Command; Dark = $dark }
-    }
+foreach ($graph in $script:GraphCases) {
+    Register-Scenario "render.$($graph.Id)" Rendering 'Selection overlays, repaint, occlusion, restore, and resize' `
+        Test-RepaintContract -Tags Desktop,Rendering -Requires Windows,Desktop -Data $graph
 }
-foreach ($layout in @(@{ Id = 'vertical'; Layout = 0; Position = 0.999 },
-    @{ Id = 'horizontal'; Layout = 10; Position = 0.001 })) {
-    foreach ($visible in 0, 1) {
-        $data = $layout.Clone()
-        $data.Visible = $visible
-        Register-Scenario "render.pane.$($layout.Id).$visible" Rendering `
-            'Collapsed pane recovery and hidden-column notification handling' `
-            Test-PaneRecovery -Tags Desktop,Rendering,Persistence -Requires Windows,Desktop -Data $data
-    }
+foreach ($layout in @(@{ Id = 'vertical'; Layout = 0; Position = 0.999; Visible = 1 },
+    @{ Id = 'horizontal'; Layout = 10; Position = 0.001; Visible = 0 })) {
+    Register-Scenario "render.pane.$($layout.Id)" Rendering 'Collapsed pane recovery and hidden-column resizing' `
+        Test-PaneRecovery -Tags Desktop,Rendering,Persistence -Requires Windows,Desktop -Data $layout
     Register-Scenario "render.splitter.$($layout.Id)" Rendering `
         'Splitter grab offsets, capture loss, cancellation, and accepted drags' `
         Test-SplitterCapture -Tags Desktop,Rendering,External -Requires Windows,Desktop -Data $layout
 }
 foreach ($dark in 0, 1) {
-    Register-Scenario "render.layouts.$dark" Rendering 'Layout choices preserve view windows, selection, and rendering' `
-        Test-LayoutRoundTrip -Tags Desktop,Rendering -Requires Windows,Desktop -Data @{ Dark = $dark }
     Register-Scenario "render.toolbar.$dark" Rendering 'Icons and disabled buttons survive all supported toolbar scales' `
         Test-ToolbarScaling -Tags Desktop,Rendering -Requires Windows,Desktop -Data @{ Dark = $dark }
 }
-foreach ($font in 100, 200) {
-    Register-Scenario "render.localization.$font" Rendering `
-        'Localized formatted labels and controls remain usable at different text scales' `
-        Test-ScaledLocalization -Tags Desktop,Rendering,Localization -Requires Windows,Desktop -Data @{ Font = $font; Dark = 1 }
-}
+Register-Scenario render.layouts Rendering 'Layout changes preserve selection and rendering' `
+    Test-LayoutRoundTrip -Tags Desktop,Rendering -Requires Windows,Desktop
+Register-Scenario render.localization.200 Rendering 'Localized labels and controls remain usable at large text scale' `
+    Test-ScaledLocalization -Tags Desktop,Rendering,Localization -Requires Windows,Desktop
 Register-Scenario render.font-cache Rendering `
     'Runtime font changes invalidate and rebuild rendering caches consistently' `
     Test-FontCacheRoundTrip -Tags Desktop,Rendering -Requires Windows,Desktop

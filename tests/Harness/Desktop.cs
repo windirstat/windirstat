@@ -349,14 +349,26 @@ public static class TestDesktop
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
 
-    public static void Activate(IntPtr window)
+    public static void Activate(IntPtr window, bool clickCaption = false)
     {
+        if (GetForegroundWindow() == window || !IsWindowEnabled(window)) return;
+
         // Join the current foreground input queue only for the activation request.
         uint current = GetCurrentThreadId();
         uint foreground = GetWindowThreadProcessId(GetForegroundWindow(), out _);
         bool attached = foreground != 0 && foreground != current && AttachThreadInput(current, foreground, true);
         try { SetForegroundWindow(window); }
         finally { if (attached) AttachThreadInput(current, foreground, false); }
+
+        // A scheduled runner can lack foreground permission. Click an exposed caption before the scenario starts.
+        if (!clickCaption) return;
+        Message(window, 0);
+        if (GetForegroundWindow() == window) return;
+        int[] bounds = Rectangle(window);
+        var point = new POINT { X = bounds[0] + 48, Y = (bounds[1] + ClientRectangle(window)[1]) / 2 };
+        long coordinates = (point.Y << 16) | (point.X & 0xffff);
+        if (WindowFromPoint(point) == window && Message(window, 0x0084, 0, coordinates).ToInt32() == 2)
+            Click(window, point, false);
     }
 
     private static readonly Dictionary<string, ushort> NamedKeys =
@@ -432,6 +444,36 @@ public static class TestDesktop
             if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             System.Threading.Thread.Sleep(1);
+        }
+    }
+
+    public static void CtrlClickCenter(IntPtr window)
+    {
+        var bounds = ClientRectangle(window);
+        var point = new POINT { X = (bounds[0] + bounds[2]) / 2, Y = (bounds[1] + bounds[3]) / 2 };
+        if (GetForegroundWindow() != GetAncestor(window, 2))
+            throw new InvalidOperationException("The target does not own foreground input.");
+        Click(window, point, true);
+    }
+
+    private static void Click(IntPtr window, POINT point, bool control)
+    {
+        // Verify the recipient before injecting the click and its optional modifier in input-queue order.
+        MoveCursor(point.X, point.Y);
+        if (WindowFromPoint(point) != window)
+            throw new InvalidOperationException("The target does not own the click point.");
+        var mouseDown = new INPUT { Data = new INPUTDATA { Mouse = new MOUSEINPUT { Flags = 2 } } };
+        var mouseUp = new INPUT { Data = new INPUTDATA { Mouse = new MOUSEINPUT { Flags = 4 } } };
+        var releaseControl = KeyInput(0x11, '\0', true);
+        var inputs = control ? new[] { KeyInput(0x11, '\0', false), mouseDown, mouseUp, releaseControl } :
+            new[] { mouseDown, mouseUp };
+        int size = Marshal.SizeOf(typeof(INPUT));
+        if (SendInput((uint)inputs.Length, inputs, size) != inputs.Length)
+        {
+            int error = Marshal.GetLastWin32Error();
+            var release = control ? new[] { mouseUp, releaseControl } : new[] { mouseUp };
+            SendInput((uint)release.Length, release, size);
+            throw new Win32Exception(error);
         }
     }
 

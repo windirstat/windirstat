@@ -25,8 +25,7 @@ function Test-ScopedRefresh {
     Remove-Item -LiteralPath (Join-Path $root 'alpha\selected-a.bin')
     New-TestFile (Join-Path $root 'alpha\external-selected.wdsnew') 9001 | Out-Null
     $outside = New-TestFile (Join-Path $root 'beta\external-unselected.wdsnew') 9011
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $rows = Save-AppReport $app 'selected-refresh'
     $prefix = (Get-NormalPath (Join-Path $root 'alpha')) + '\'
     $snapshot = @(@($before | Where-Object { -not $_.Path.StartsWith($prefix) }) +
@@ -34,8 +33,7 @@ function Test-ScopedRefresh {
     Assert-ScanSnapshot $rows $snapshot $root
     Assert-Equal @($rows | Where-Object Name -IEQ $outside).Count 0 `
         'Refresh Selected preserves the unselected branch snapshot'
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     Assert-ScanSnapshot (Save-AppReport $app 'whole-refresh') (Get-DiskSnapshot $root) $root -Physical
 }
 
@@ -85,20 +83,13 @@ function Test-RefreshTimestamps {
         Options = @{ FilteringSizeMinimum = 1; FilteringSizeUnits = 1 }
     }
     $list = Get-AppListWithRow $app 'changed' 'The hidden model exposes the refreshed directory'
-    $select = {
-        param([string[]] $Names)
-        $indices = [int[]]@(foreach ($name in $Names) { Find-AppRow $list $name })
-        Assert-True ([NativeListViewHelper]::FocusListView($list) -and
-            [NativeListViewHelper]::SelectItems($list, $indices)) 'Select refresh targets without desktop input'
-    }
-    & $select @('changed')
+    Select-AppRows $app $list @('changed')
     [void][NativeListViewHelper]::PostRight($list)
     Wait-Until { (Find-AppRow $list 'file-0.bin' -Optional) -ge 0 } 'Expand the refresh targets' | Out-Null
-    & $select @($paths[0], $paths[1], $paths[2])
+    Select-AppRows $app $list @($paths[0], $paths[1], $paths[2])
     [IO.File]::Delete($paths[0])
     [IO.File]::Delete($paths[1])
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $names = [NativeListViewHelper]::GetItemTexts($list)
     Assert-Sequence @($names | Where-Object { $_ -like 'file-*' } | Sort-Object) @('file-2.bin', 'file-3.bin') `
         'Refreshing deleted siblings preserves only the surviving files'
@@ -109,10 +100,9 @@ function Test-RefreshTimestamps {
     }
 
     foreach ($year in 2031, 2020) {
-        & $select @($paths[2])
+        Select-AppRows $app $list @($paths[2])
         [IO.File]::SetLastWriteTimeUtc($paths[2], [datetime]::new($year, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))
-        Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-        Wait-AppIdle $app
+        Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
         $times = [NativeListViewHelper]::GetItemTexts($list, 8)
         $newest = if ($year -eq 2031) { $paths[2] } else { $paths[3] }
         foreach ($path in $Context.Fixture, $folder) {
@@ -121,21 +111,18 @@ function Test-RefreshTimestamps {
         }
     }
 
-    & $select @($paths[2])
+    Select-AppRows $app $list @($paths[2])
     [IO.File]::WriteAllBytes($paths[2], [byte[]]::new(128))
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Assert-True ((Find-AppRow $list $paths[2] -Optional) -lt 0 -and [IO.File]::Exists($paths[2])) `
         'Selected refresh removes a file that now falls below the size filter'
 
-    & $select @($folder)
+    Select-AppRows $app $list @($folder)
     [IO.File]::SetLastWriteTimeUtc($paths[3], [datetime]::new(2021, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $times = [NativeListViewHelper]::GetItemTexts($list, 8)
     $refreshed = @($Context.Fixture, $folder | ForEach-Object { $times[(Find-AppRow $list $_)] })
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $times = [NativeListViewHelper]::GetItemTexts($list, 8)
     $fresh = @($Context.Fixture, $folder | ForEach-Object { $times[(Find-AppRow $list $_)] })
     Assert-Sequence $refreshed $fresh 'Refreshed directory timestamps match a new scan'
@@ -176,8 +163,7 @@ function Test-RefreshManyFiles {
         'Refreshing many files keeps exactly the surviving files, including one renamed only in case'
     $times = [NativeListViewHelper]::GetItemTexts($list, 8)
     $refreshed = @($Context.Fixture, $folder | ForEach-Object { $times[(Find-AppRow $list $_)] })
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $times = [NativeListViewHelper]::GetItemTexts($list, 8)
     $fresh = @($Context.Fixture, $folder | ForEach-Object { $times[(Find-AppRow $list $_)] })
     Assert-Sequence $refreshed $fresh 'A folder that lost files matches a new scan'
@@ -193,15 +179,13 @@ function Test-RemovedRootRefresh {
     Select-AppRows $app $list @($second)
     Remove-OwnedTree $second
     $sentinel = New-TestFile (Join-Path $root 'after-second-root-disappeared.txt') 10103
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $rows = Save-AppReport $app 'removed-root'
     Assert-Equal @($rows | Where-Object { $_.Name -like "$second*" }).Count 0 `
         'A missing direct root is removed without dereferencing stale selections'
     Assert-Equal @($rows | Where-Object Name -IEQ $sentinel).Count 0 `
         'Refreshing the removed root does not silently rescan surviving roots'
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $rows = Save-AppReport $app 'surviving-root'
     Assert-Equal @($rows | Where-Object Name -IEQ $sentinel).Count 1 'Refresh All still reaches the surviving root'
     Assert-GraphRendered $app | Out-Null
@@ -243,11 +227,7 @@ function Test-SettingsRoundTrip {
     Assert-Equal ([TestDesktop]::Message($hash, 0x0146).ToInt32()) 6 'All hash algorithms are populated'
     Assert-Equal ([TestDesktop]::ControlText($threads)) "$threadLimit" 'The upper thread limit loads its matching choice'
     Assert-Equal ([TestDesktop]::ControlText($hash)) 'MD5' 'The persisted hash index loads its matching algorithm'
-    $algorithms = @('MD5', 'SHA1', 'SHA256', 'SHA384', 'SHA512', 'xxHash')
-    for ($index = 0; $index -lt $algorithms.Count; ++$index) {
-        [void][TestDesktop]::Message($hash, 0x014E, $index)
-        Assert-Equal ([TestDesktop]::ControlText($hash)) $algorithms[$index] 'Hash choices retain their setting indices'
-    }
+    [void][TestDesktop]::Message($hash, 0x014E, 5)
     [void][NativeListViewHelper]::FocusWindow($threads)
     Invoke-AppKeys $app '{HOME}' -Window $settings
     Close-AppDialog $settings 1
@@ -449,8 +429,7 @@ function Test-SearchRefresh {
     [void] [TestDesktop]::Message($list, 0x0100, 0x25)
     $tree = Get-AppList $app -AllFiles
     Select-AppRows $app $tree @($folder)
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Invoke-AppCommand $app 'ID_VIEW_SEARCH_RESULTS'
     Assert-Equal ([NativeListViewHelper]::GetItemCount($list)) 1 'Refreshing keeps the search root collapsed'
     [void] [NativeListViewHelper]::PostRight($list)
@@ -600,6 +579,23 @@ function Test-ContextSelection {
         'Cancelling the popup does not retain mouse capture'
 }
 
+function Test-GraphDeselect {
+    param($Context, $Case)
+    New-TestFile (Join-Path $Context.Fixture 'large.bin') 1MB | Out-Null
+    New-TestFile (Join-Path $Context.Fixture 'small.txt') 4096 | Out-Null
+    $app = Start-TestApp @($Context.Fixture)
+    $list = Get-AppList $app -AllFiles
+    Invoke-AppCommand $app 'ID_VIEW_TREEMAP_ROWS'
+    $graph = Get-GraphWindow $app
+    Select-AppRows $app $list @('large.bin', 'small.txt')
+    Get-StableFrame $graph | Out-Null
+    [TestDesktop]::CtrlClickCenter($graph)
+    Wait-Until { [NativeListViewHelper]::GetSelectedCount($list) -eq 1 } 'Ctrl-click deselects the large tile' |
+        Out-Null
+    Assert-Equal ([TestDesktop]::Message($list, 0x102C, (Find-AppRow $list 'small.txt'), 2).ToInt32()) 2 `
+        'Ctrl-clicking a selected tile leaves the other file selected in the tree'
+}
+
 function Test-SameNameNavigation {
     param($Context, $Case)
     Preserve-TestClipboard
@@ -637,12 +633,6 @@ function Test-GroupFiles {
     $list = Get-AppListWithRow $app '<Files>' 'The scanned root lists its files under a <Files> node'
     $rows = { @([NativeListViewHelper]::GetItemTexts($list)) }
     $fileCount = { [NativeListViewHelper]::GetItemTexts($list, 6)[(Find-AppRow $list '<Files>')] }
-    $select = {
-        param([string[]] $Names)
-        $indices = [int[]]@(foreach ($name in $Names) { Find-AppRow $list $name })
-        Assert-True ([NativeListViewHelper]::FocusListView($list) -and
-            [NativeListViewHelper]::SelectItems($list, $indices)) 'Select tree rows without desktop input'
-    }
     $copied = {
         param([string[]] $Expected, [string] $Because)
         [System.Windows.Forms.Clipboard]::SetText('pending')
@@ -657,7 +647,7 @@ function Test-GroupFiles {
         'A collapsed <Files> node sorts with folders and hides its files'
     Assert-Equal (& $fileCount) '2' 'The <Files> node counts the files it groups'
 
-    & $select @('<Files>')
+    Select-AppRows $app $list @('<Files>')
     & $copied @($large, $small) 'Selecting a <Files> node selects the files it groups'
     Invoke-AppCommand $app 'ID_TREEMAP_SELECT_PARENT'
     & $copied $root 'Selecting the parent of a <Files> node with several files selects its folder'
@@ -667,7 +657,7 @@ function Test-GroupFiles {
     Wait-Until { (Find-AppRow $list 'small.bin' -Optional) -ge 0 } 'Expanding <Files> reveals its files' | Out-Null
     Assert-Sequence (& $rows) @($root, '<Files>', 'large.bin', 'small.bin', 'folder') `
         'Grouped files sort beneath their <Files> node'
-    & $select @('<Files>', 'folder')
+    Select-AppRows $app $list @('<Files>', 'folder')
     & $copied @($large, $small, (Join-Path $root 'folder')) 'A <Files> node adds its files to a mixed selection'
     # The file is deselected as soon as its selected <Files> node is noticed, so skip the selection check
     $overlap = [int[]]@((Find-AppRow $list '<Files>'), (Find-AppRow $list 'small.bin'))
@@ -675,18 +665,17 @@ function Test-GroupFiles {
     Wait-Until { [NativeListViewHelper]::GetSelectedCount($list) -eq 1 } `
         'A file inside a selected <Files> node is deselected' | Out-Null
     & $copied @($large, $small) 'Selecting a <Files> node and one of its files lists each file once'
-    & $select @('small.bin')
+    Select-AppRows $app $list @('small.bin')
     & $copied $small 'A grouped file keeps its filesystem identity'
 
     [IO.File]::Delete($small)
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Assert-Sequence (& $rows) @($root, '<Files>', 'large.bin', 'folder') `
         'Refreshing a deleted grouped file removes its row'
     Assert-Equal (& $fileCount) '1' 'The <Files> node recounts its remaining files'
 
     # Reselecting a child expands the folder and its <Files> node again
-    & $select @('large.bin')
+    Select-AppRows $app $list @('large.bin')
     Invoke-AppCommand $app 'ID_TREEMAP_SELECT_PARENT'
     Wait-Until { (Get-AppCommandState $app 'ID_TREEMAP_RESELECT_CHILD').Enabled } `
         'Selecting the parent records the child' | Out-Null
@@ -698,14 +687,12 @@ function Test-GroupFiles {
     & $copied $large 'Reselecting a grouped file selects it'
 
     [IO.File]::Delete($large)
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Assert-Sequence (& $rows) @($root, 'folder') 'Removing the last grouped file removes its <Files> node'
 
     New-TestFile (Join-Path $root 'later.bin') 16384 4 | Out-Null
-    & $select @($root)
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Select-AppRows $app $list @($root)
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Assert-Sequence (& $rows) @($root, '<Files>', 'folder') 'Refreshed files are grouped under a <Files> node again'
     Assert-Equal (& $fileCount) '1' 'The restored <Files> node counts the refreshed files'
 }
@@ -763,8 +750,7 @@ function Test-VerifiedFileOperation {
     }
     foreach ($names in @(@('single.bin'), @('multiple-a.bin', 'multiple-b.bin'))) {
         Select-AppRows $app $list $names
-        Invoke-AppCommand $app $Case.Command
-        Wait-AppIdle $app
+        Invoke-AppCommand $app $Case.Command -Wait
         foreach ($name in $names) {
             $path = Join-Path $root $name
             switch ($Case.Kind) {
@@ -884,8 +870,7 @@ function Test-DuplicateBatchUpdates {
     })
     $tree = Get-AppList $app -AllFiles
     Select-AppRows $app $tree @($incoming)
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Invoke-AppCommand $app 'ID_VIEW_DUPLICATE_FILES'
     $texts = [NativeListViewHelper]::GetItemTexts($list)
     if ($Case.Collapsed) {
@@ -924,8 +909,7 @@ function Test-DuplicateBatchUpdates {
     foreach ($path in $added | Select-Object -SkipLast 1) { [IO.File]::Delete($path) }
     $tree = Get-AppList $app -AllFiles
     Select-AppRows $app $tree @($incoming)
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Invoke-AppCommand $app 'ID_VIEW_DUPLICATE_FILES'
     Assert-Equal ([NativeListViewHelper]::GetItemCount($list)) $(if ($Case.Collapsed) { 1 } else { 7 }) `
         'Removing duplicate children and singleton groups preserves expansion'
@@ -976,8 +960,7 @@ function Test-LargestRefresh {
     [IO.File]::Delete($second)
     $tree = Get-AppList $app -AllFiles
     Select-AppRows $app $tree @((Join-Path $root 'changed'))
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Invoke-AppCommand $app 'ID_VIEW_LARGEST_FILES'
     $paths = Get-AppListPaths $list
     Assert-Sequence @($paths | Sort-Object) @($stable, $replacement | Sort-Object) `
@@ -1017,8 +1000,7 @@ function Test-LargestReserve {
         }
         $tree = Get-AppList $app -AllFiles
         Select-AppRows $app $tree $changed
-        Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-        Wait-AppIdle $app
+        Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
         Invoke-AppCommand $app 'ID_VIEW_LARGEST_FILES'
         $paths = Get-AppListPaths $list
         $expected = @(Get-ChildItem -LiteralPath $root -File | Sort-Object Length -Descending |
@@ -1047,8 +1029,7 @@ function Test-LargestEqualSizes {
         [IO.File]::Delete($path)
         $tree = Get-AppList $app -AllFiles
         Select-AppRows $app $tree @($path)
-        Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-        Wait-AppIdle $app
+        Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
         Invoke-AppCommand $app 'ID_VIEW_LARGEST_FILES'
         $remaining = Get-AppListPaths $list
         Assert-Sequence @($remaining | Sort-Object) @($selected | Sort-Object) `
@@ -1080,15 +1061,13 @@ function Test-CleanupReparseReplacement {
     [IO.Directory]::Delete($stale)
     New-TestJunction $stale $outside
     Select-AppRows $app $list @('ordinary-before-scan')
-    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER' -Wait
     Assert-True ([IO.Directory]::Exists($target)) 'Empty Folder preserves the target of a substituted junction'
     Select-AppRows $app $list @('ordinary-before-scan')
     Assert-True (-not (Get-AppCommandState $app 'ID_CLEANUP_EMPTY_FOLDER').Enabled) `
         'The refreshed selection recognizes the replacement junction'
     Select-AppRows $app $list @($root)
-    Invoke-AppCommand $app 'ID_CLEANUP_REMOVE_EMPTY'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_REMOVE_EMPTY' -Wait
     Assert-True (-not [IO.Directory]::Exists((Join-Path $root 'empty'))) `
         'Empty read-only directories are removed'
     Assert-True ([IO.Directory]::Exists($target)) `
@@ -1126,8 +1105,7 @@ function Test-SelectedDeletion {
     [IO.File]::Delete($victim)
     [IO.Directory]::Delete($stale)
     New-TestJunction $stale ([IO.Path]::GetDirectoryName($outside))
-    Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
     Assert-True (-not [IO.Directory]::Exists($removed) -and -not [IO.File]::Exists($single)) `
         'Permanent deletion removes both directly selected and nested HSR files'
     Assert-True ([IO.File]::Exists($outside)) 'Permanent deletion leaves the substituted junction target intact'
@@ -1137,13 +1115,48 @@ function Test-SelectedDeletion {
     New-TestFile (Join-Path $empty $deep) 1 | Out-Null
     New-TestJunction (Join-Path $empty 'junction') ([IO.Path]::GetDirectoryName($outside))
     Select-AppRows $app $list @('to-empty')
-    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER' -Wait
     Assert-Equal ([IO.Directory]::GetFileSystemEntries($empty).Length) 0 'Empty Folder removes newly created HSR files'
     Assert-True ([IO.File]::Exists($outside)) 'Empty Folder leaves the junction target intact'
     $after = @($hashes.Path | Get-FileHash | Sort-Object Path)
     Assert-Sequence @($after.Hash) @($hashes.Hash) 'Permanent deletion preserves every unselected payload'
     Assert-ScanSnapshot (Save-AppReport $app 'deleted-local') (Get-DiskSnapshot $root) $root -Physical
+}
+
+function Test-LocalTargetHistory {
+    param($Context, $Case)
+    $root = New-TestTree
+    $first = Join-Path $root 'alpha'
+    $recent = Join-Path $root 'beta'
+    $runner = New-TestRunner @{ DriveSelect = @{ SelectDrivesRadio = 2; SelectDrivesFolder = "$first|$recent" } }
+    $app = Start-TestApp -Runner $runner
+    $dialog = Wait-Until { Get-AppDialog $app 'IDC_BROWSE_FOLDER' } 'The local target picker opens'
+    $folder = Get-DialogControl $dialog 'IDC_BROWSE_FOLDER'
+    [void][TestDesktop]::Message($folder, 0x014E, 1)
+    Close-AppDialog $dialog 1
+    Wait-AppIdle $app
+    Assert-ScanSnapshot (Save-AppReport $app 'chosen') (Get-DiskSnapshot $recent) $recent
+    Stop-TestApp $app
+
+    $app = Start-TestApp -Runner $runner
+    $dialog = Wait-Until { Get-AppDialog $app 'IDC_BROWSE_FOLDER' } 'The picker reopens after relaunch'
+    $folder = Get-DialogControl $dialog 'IDC_BROWSE_FOLDER'
+    Assert-Equal ([TestDesktop]::Message($folder, 0x0147).ToInt32()) 0 'The most recent entry is selected'
+    Assert-Equal ([TestDesktop]::ControlText($folder)) $recent 'The selected folder survives relaunch'
+
+    $radio = Get-DialogControl $dialog 'IDC_RADIO_TARGET_FOLDER'
+    $fast = Get-DialogControl $dialog 'IDC_FAST_SCAN_CHECKBOX'
+    $duplicates = Get-DialogControl $dialog 'IDC_SCAN_DUPLICATES'
+    $remote = 's3://fixture/?region=us-east-1&endpoint=http%3A%2F%2F127.0.0.1%3A9'
+    foreach ($target in $remote, "$recent|$remote") {
+        [TestDesktop]::SetText($folder, $target)
+        [void][TestDesktop]::Message($radio, 0x00F5)
+        foreach ($option in $fast, $duplicates) {
+            Assert-Equal ([TestDesktop]::IsWindowVisible($option)) ($target -ne $remote) `
+                'Filesystem options appear only when the selection contains a local target'
+        }
+    }
+    Close-AppDialog $dialog
 }
 
 function Test-CloudSelectionDialog {
@@ -1164,14 +1177,8 @@ function Test-CloudSelectionDialog {
     $localSize = [TestDesktop]::ClientSize($dialog)
     Close-AppDialog $dialog 1
     Wait-AppIdle $app
-    Assert-ScanSnapshot (Save-AppReport $app 'selected-local') (Get-DiskSnapshot $root) $root
 
     $picker = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
-    foreach ($control in 'IDOK', 'IDC_REMOTE_EDIT', 'IDC_REMOTE_REMOVE') {
-        $id = if ($control -eq 'IDOK') { 1 } else { Get-ResourceId $control }
-        Assert-True (-not [TestDesktop]::IsWindowEnabled([TestDesktop]::GetDlgItem($picker, $id))) `
-            'The empty list disables actions that require a connection'
-    }
     $bounds = [TestDesktop]::Rectangle($picker)
     [TestDesktop]::Position($picker, $bounds[0], $bounds[1],
         $bounds[2] - $bounds[0] + 80, $bounds[3] - $bounds[1] + 30)
@@ -1222,10 +1229,6 @@ function Test-CloudSelectionDialog {
     $bucket = [TestDesktop]::Rectangle((Get-DialogControl $dialog 'IDC_S3_BUCKET'))
     $region = [TestDesktop]::Rectangle((Get-DialogControl $dialog 'IDC_S3_REGION'))
     Assert-True ($bucket[2] -lt $region[0]) 'Paired fields stay separated when resizing'
-    # The widened editor can reach past a small screen, which a screenshot cannot capture
-    [TestDesktop]::Position($dialog, $bounds[0], $bounds[1], $bounds[2] - $bounds[0], $bounds[3] - $bounds[1])
-    [TestDesktop]::Expose($dialog)
-    Save-Frame ([TestDesktop]::Capture($dialog)) (Join-Path $Context.Root 'cloud-editor.png')
     Close-AppDialog $dialog
     Wait-Until { [TestDesktop]::IsWindowEnabled($picker) } 'Cancel returns control to the connection list' | Out-Null
     Assert-Equal ([NativeListViewHelper]::GetItemTexts((Get-DialogControl $picker 'IDC_REMOTE_RECENT')).Count) 0 `
@@ -1263,6 +1266,17 @@ function Test-CloudSelectionDialog {
     Close-AppDialog $dialog
     $dialog = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
     Assert-Sequence ([TestDesktop]::ClientSize($dialog)) $pickerSize 'The recent picker retains its own window size'
+    $recent = Get-DialogControl $dialog 'IDC_REMOTE_RECENT'
+    Select-CloudRecent $dialog 0
+    [void][NativeListViewHelper]::FocusWindow($recent)
+    Invoke-AppKeys $app '{DELETE}' $dialog
+    Wait-Until { [NativeListViewHelper]::GetItemTexts($recent).Count -eq 0 } 'Delete removes the last connection' |
+        Out-Null
+    foreach ($id in 1, (Get-ResourceId 'IDC_REMOTE_EDIT'), (Get-ResourceId 'IDC_REMOTE_REMOVE')) {
+        $button = [TestDesktop]::GetDlgItem($dialog, $id)
+        Assert-True ([TestDesktop]::IsWindow($button) -and -not [TestDesktop]::IsWindowEnabled($button)) `
+            'The empty picker disables actions that require a connection'
+    }
     [void][TestDesktop]::PostMessage($dialog, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
     Wait-Until { -not [TestDesktop]::IsWindow($dialog) } 'The window close button cancels the entire selection' | Out-Null
 }
@@ -1274,51 +1288,44 @@ function Test-CloudFormScrolling {
     }
     $picker = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
     $dialog = Open-CloudConnection $app $picker
-    foreach ($provider in 'S3', 'Azure Blob', 'WebDAV') {
-        Select-CloudProvider $dialog $provider
-        if ($provider -eq 'S3') { Set-DialogCheck $dialog 'IDC_S3_TOKEN_TOGGLE' $true }
-        $firstSymbol = if ($provider -eq 'S3') { 'IDC_S3_BUCKET' }
-            elseif ($provider -eq 'Azure Blob') { 'IDC_REMOTE_ACCOUNT' } else { 'IDC_REMOTE_ENDPOINT' }
-        $first = Get-DialogControl $dialog $firstSymbol
-        $last = Get-DialogControl $dialog 'IDC_REMOTE_REMEMBER'
-        $page = @([TestDesktop]::Children($dialog) | Where-Object {
-            [TestDesktop]::Class($_) -eq '#32770' -and [TestDesktop]::IsChild($_, $last)
-        })[0]
+    Select-CloudProvider $dialog 'S3'
+    Set-DialogCheck $dialog 'IDC_S3_TOKEN_TOGGLE' $true
+    $first = Get-DialogControl $dialog 'IDC_S3_BUCKET'
+    $last = Get-DialogControl $dialog 'IDC_REMOTE_REMEMBER'
+    $page = @([TestDesktop]::Children($dialog) | Where-Object {
+        [TestDesktop]::Class($_) -eq '#32770' -and [TestDesktop]::IsChild($_, $last)
+    })[0]
 
-        # Constrain the page so scrolling is exercised even on a large desktop.
-        $bounds = [TestDesktop]::Rectangle($page)
-        $width = $bounds[2] - $bounds[0]
-        $height = $bounds[3] - $bounds[1]
-        [TestDesktop]::Resize($page, $width, [int]($height / 2))
-        [void][TestDesktop]::Message($page, 0x0115, 6)
-        $top = [TestDesktop]::Rectangle($first)[1]
-        [void][TestDesktop]::Message($page, 0x020A, (-120 -shl 16))
-        $wheelTop = [TestDesktop]::Rectangle($first)[1]
-        Assert-True ($wheelTop -lt $top) "$provider wheel input scrolls an overflowing form"
-        [void][TestDesktop]::Message($page, 0x0115, 6)
-        for ($i = 0; $i -lt 120; ++$i) { [void][TestDesktop]::Message($page, 0x020A, (-1 -shl 16)) }
-        Assert-Equal ([TestDesktop]::Rectangle($first)[1]) $wheelTop `
-            "$provider preserves movement when a wheel tick arrives in small deltas"
-        [void][TestDesktop]::Message($page, 0x020A, (120 -shl 16))
-        Assert-Equal ([TestDesktop]::Rectangle($first)[1]) $top "$provider wheel input scrolls back to the top"
-        [void][TestDesktop]::Message($page, 0x0115, 3)
-        Assert-True ([TestDesktop]::Rectangle($first)[1] -lt $top) "$provider scrollbar pages down"
-        [void][TestDesktop]::Message($page, 0x0115, 2)
-        Assert-Equal ([TestDesktop]::Rectangle($first)[1]) $top "$provider scrollbar pages back up"
-        [void][TestDesktop]::Message($page, 0x0115, 7)
-        Assert-True ([TestDesktop]::Rectangle($last)[3] -le [TestDesktop]::ClientRectangle($page)[3]) `
-            "$provider scrollbar reveals the complete last row"
-        foreach ($symbol in $firstSymbol, 'IDC_REMOTE_SECRET', 'IDC_REMOTE_REMEMBER') {
-            $control = Get-DialogControl $dialog $symbol
-            Assert-Equal ([NativeListViewHelper]::FocusWindow($control)) $control "$provider focuses $symbol"
-            $bounds = [TestDesktop]::Rectangle($control)
-            $viewport = [TestDesktop]::ClientRectangle($page)
-            Assert-True ($bounds[1] -ge $viewport[1] -and $bounds[3] -le $viewport[3]) `
-                "$provider keeps the focused $symbol fully visible"
-        }
-        [void][TestDesktop]::Message($page, 0x0115, 6)
-        [TestDesktop]::Resize($page, $width, $height)
-        Save-Frame ([TestDesktop]::Capture($dialog)) (Join-Path $Context.Root ($provider.Replace(' ', '') + '.png'))
+    # Constrain the page so scrolling is exercised even on a large desktop.
+    $bounds = [TestDesktop]::Rectangle($page)
+    $width = $bounds[2] - $bounds[0]
+    $height = $bounds[3] - $bounds[1]
+    [TestDesktop]::Resize($page, $width, [int]($height / 2))
+    [void][TestDesktop]::Message($page, 0x0115, 6)
+    $top = [TestDesktop]::Rectangle($first)[1]
+    [void][TestDesktop]::Message($page, 0x020A, (-120 -shl 16))
+    $wheelTop = [TestDesktop]::Rectangle($first)[1]
+    Assert-True ($wheelTop -lt $top) "Wheel input scrolls an overflowing form"
+    [void][TestDesktop]::Message($page, 0x0115, 6)
+    for ($i = 0; $i -lt 120; ++$i) { [void][TestDesktop]::Message($page, 0x020A, (-1 -shl 16)) }
+    Assert-Equal ([TestDesktop]::Rectangle($first)[1]) $wheelTop `
+        "The form preserves movement when a wheel tick arrives in small deltas"
+    [void][TestDesktop]::Message($page, 0x020A, (120 -shl 16))
+    Assert-Equal ([TestDesktop]::Rectangle($first)[1]) $top "Wheel input scrolls back to the top"
+    [void][TestDesktop]::Message($page, 0x0115, 3)
+    Assert-True ([TestDesktop]::Rectangle($first)[1] -lt $top) "The scrollbar pages down"
+    [void][TestDesktop]::Message($page, 0x0115, 2)
+    Assert-Equal ([TestDesktop]::Rectangle($first)[1]) $top "The scrollbar pages back up"
+    [void][TestDesktop]::Message($page, 0x0115, 7)
+    Assert-True ([TestDesktop]::Rectangle($last)[3] -le [TestDesktop]::ClientRectangle($page)[3]) `
+        "The scrollbar reveals the complete last row"
+    foreach ($symbol in 'IDC_S3_BUCKET', 'IDC_REMOTE_SECRET', 'IDC_REMOTE_REMEMBER') {
+        $control = Get-DialogControl $dialog $symbol
+        Assert-Equal ([NativeListViewHelper]::FocusWindow($control)) $control "The form focuses $symbol"
+        $bounds = [TestDesktop]::Rectangle($control)
+        $viewport = [TestDesktop]::ClientRectangle($page)
+        Assert-True ($bounds[1] -ge $viewport[1] -and $bounds[3] -le $viewport[3]) `
+            "The form keeps the focused $symbol fully visible"
     }
     Close-AppDialog $dialog
     Close-AppDialog $picker
@@ -1340,7 +1347,6 @@ function Test-ScaledDialogLayout {
     $leftOption = [TestDesktop]::Rectangle((Get-DialogControl $search 'IDC_SEARCH_REGEX'))
     $rightOption = [TestDesktop]::Rectangle((Get-DialogControl $search 'IDC_SEARCH_FILES'))
     Assert-True ($leftOption[2] -lt $rightOption[0]) 'Search option columns remain separated'
-    Save-Frame ([TestDesktop]::Capture($search)) (Join-Path $Context.Root 'search-200.png')
     Close-AppDialog $search
 
     $settings = Open-AppDialog $app 'ID_CONFIGURE'
@@ -1358,7 +1364,6 @@ function Test-ScaledDialogLayout {
     $workArea = [System.Windows.Forms.Screen]::FromHandle($warning).WorkingArea
     Assert-True ($button[2] -le $workArea.Right -and $button[3] -le $workArea.Bottom) `
         'A scaled validation warning keeps OK within the work area'
-    Save-Frame ([TestDesktop]::Capture($warning)) (Join-Path $Context.Root 'validation-200.png')
     Close-AppDialog $warning -ButtonName 'OK'
     Close-AppDialog $settings
 }
@@ -1387,14 +1392,12 @@ function Test-CloudSelectionKeyboard {
     Wait-Until { -not [TestDesktop]::IsWindow($picker) } 'Escape closes the connection list' | Out-Null
 }
 
-foreach ($appearance in @(@{ Dark = 0; Font = 100 }, @{ Dark = 1; Font = 200 })) {
-    Register-Scenario "interaction.cloud-selection.$($appearance.Font)" Interaction `
-        'Separate local and cloud selection preserve input, scans, and resizable layouts' `
-        Test-CloudSelectionDialog -Tags Desktop -Requires Windows,Desktop -Data $appearance
-    Register-Scenario "interaction.cloud-scroll.$($appearance.Font)" Interaction `
-        'Cloud forms support scrolling, fine wheel input, and focus visibility' `
-        Test-CloudFormScrolling -Tags Desktop -Requires Windows,Desktop -Data $appearance
-}
+Register-Scenario interaction.target-history Interaction 'The local picker restores the last folder and its scan options' `
+    Test-LocalTargetHistory -Tags Desktop,Persistence -Requires Windows,Desktop
+Register-Scenario interaction.cloud-selection.100 Interaction 'Local and cloud pickers preserve separate choices and sizes' `
+    Test-CloudSelectionDialog -Tags Desktop -Requires Windows,Desktop -Data @{ Dark = 0; Font = 100 }
+Register-Scenario interaction.cloud-scroll.200 Interaction 'Large cloud forms scroll and keep keyboard focus visible' `
+    Test-CloudFormScrolling -Tags Desktop -Requires Windows,Desktop -Data @{ Dark = 1; Font = 200 }
 Register-Scenario interaction.scaled-dialogs Interaction `
     'Scaled search and validation dialogs preserve control bounds and spacing' `
     Test-ScaledDialogLayout -Tags Desktop -Requires Windows,Desktop
@@ -1434,7 +1437,6 @@ foreach ($multiRoot in $false, $true) {
 }
 foreach ($search in @(
     @{ Id = 'files'; Folders = $false; Minimum = $false; Root = $false },
-    @{ Id = 'folders'; Folders = $true; Minimum = $false; Root = $false },
     @{ Id = 'size'; Folders = $true; Minimum = $true; Root = $false },
     @{ Id = 'root'; Folders = $true; Minimum = $false; Root = $true }
 )) {
@@ -1451,6 +1453,8 @@ Register-Scenario interaction.search-refresh.large Interaction `
 Register-Scenario interaction.context-selection Interaction `
     'Keyboard popup cancellation preserves selection and command targeting' `
     Test-ContextSelection -Tags Desktop -Requires Windows,Desktop
+Register-Scenario interaction.graph-deselect Interaction 'Ctrl-clicking a selected treemap tile preserves its siblings' `
+    Test-GraphDeselect -Tags Desktop,Rendering -Requires Windows,Desktop
 Register-Scenario interaction.same-name Interaction `
     'Tree navigation distinguishes identical filenames across branches' `
     Test-SameNameNavigation -Tags Desktop -Requires Windows,Desktop

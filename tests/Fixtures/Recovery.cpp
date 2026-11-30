@@ -167,33 +167,9 @@ LONGLONG FreeCluster(const HANDLE volume, const DWORD totalClusters)
 
 int wmain(const int argc, wchar_t** argv)
 {
-    if (argc == 4 && std::wstring_view(argv[1]) == L"--disk-full")
+    if (argc != 3 && argc != 4)
     {
-        Test("disk-full", [&]
-        {
-            // Use a new directory on the small destination volume to verify failure leaves no output.
-            Require(GetFileAttributesW(argv[3]) == INVALID_FILE_ATTRIBUTES, "disk-full output folder must be new");
-            MakeDirectory(argv[3]);
-            RecoveryShared::Progress progress;
-            auto reader = RecoveryShared::Open(argv[2], &progress);
-            RecoveryShared::ScanResult scan;
-            reader->Scan(progress, scan);
-            ULARGE_INTEGER available{};
-            WinCheck(GetDiskFreeSpaceExW(argv[3], &available, nullptr, nullptr), "destination free space");
-            const auto candidate = std::ranges::find_if(scan.records, [&](const RecoveryShared::Record& record)
-            {
-                return record.data.size > available.QuadPart;
-            });
-            Require(candidate != scan.records.end(), "deleted candidate exceeds the small destination volume");
-            Require(RecoveryFails([&] { reader->Recover(*candidate, argv[3], progress); },
-                { .error = ERROR_DISK_FULL }), "insufficient space is reported as a disk-full failure");
-            Require(std::filesystem::is_empty(argv[3]), "disk-full recovery leaves no temporary or final output");
-        });
-        return failures == 0 ? 0 : 1;
-    }
-    if (argc != 3)
-    {
-        std::cout << "Usage: RecoveryTests.exe <disposable-volume-root> <new-output-folder>" << std::endl;
+        std::cout << "Usage: RecoveryTests.exe <disposable-volume-root> <new-output-folder> [disk-full-folder]\n";
         return 2;
     }
     try
@@ -447,6 +423,18 @@ int wmain(const int argc, wchar_t** argv)
                 Require(CompareFileTime(&times[0], &fixture.times[0]) == 0, "original creation timestamp is preserved");
                 Require(CompareFileTime(&times[1], &fixture.times[1]) == 0,
                     "original modification timestamp is preserved");
+
+                // Retry the verified copy on the caller's space-constrained disposable volume.
+                if (argc == 4 && fixture.label == "copy-boundary")
+                {
+                    WinCheck(CreateDirectoryW(argv[3], nullptr) != 0, "create new disk-full destination");
+                    ULARGE_INTEGER available{};
+                    WinCheck(GetDiskFreeSpaceExW(argv[3], &available, nullptr, nullptr), "destination free space");
+                    Require(available.QuadPart < record->data.size, "the fixture must exceed the destination space");
+                    Require(RecoveryFails([&] { reader->Recover(*record, argv[3], progress); },
+                        { .error = ERROR_DISK_FULL }), "insufficient destination space is reported");
+                    Require(std::filesystem::is_empty(argv[3]), "disk-full recovery leaves no output");
+                }
             });
         }
 
@@ -517,9 +505,8 @@ int wmain(const int argc, wchar_t** argv)
                 Require(RecoveryFails([&] { reader->Recover(*candidate, folder, progress); }),
                     "existing output must not be overwritten");
                 Require(ReadBytes(file) == bytes, "existing file bytes are preserved");
-                Require(!std::filesystem::exists(folder + L"\\" +
-                    std::format(L"{}-{}.partial", candidate->number, candidate->sequence)),
-                    "failed copy leaves no partial");
+                Require(std::ranges::distance(std::filesystem::directory_iterator(folder)) == 1,
+                    "a failed copy leaves only the existing file");
             });
             Test("pause-cancel", [&]
             {

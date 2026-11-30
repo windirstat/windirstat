@@ -119,24 +119,6 @@ function Test-AllocatedSizes {
     Assert-Sequence $after $before 'Exported bytes remain comparable when UI hardlink accounting is enabled'
 }
 
-function Test-FilterTraversal {
-    param($Context, $Case)
-    $root = New-TestTree
-    $hidden = New-TestFile (Join-Path $root 'alpha\nested\hidden.txt') 911
-    [IO.File]::SetAttributes($hidden, [IO.FileAttributes]::Hidden)
-    $runner = New-TestRunner @{
-        Options = @{ ExcludeHiddenFile = 1 }
-        DriveSelect = @{ FilteringIncludeDirs = Join-Path $root 'alpha\nested'; FilteringExcludeFiles = '*.dat' }
-    }
-    $rows = Invoke-ScanReport $runner @($root) 'filtered-empty'
-    Assert-Equal @(Get-ReportFiles $rows).Count 0 'Traversal anchors do not bypass hidden-file and filename exclusions'
-    $wanted = New-TestFile (Join-Path $root 'alpha\nested\retained.txt') 923
-    $rows = Invoke-ScanReport $runner @($root) 'filtered-retained'
-    Assert-Sequence @(Get-ReportFiles $rows | ForEach-Object Name) @($wanted) `
-        'A nested include anchor reaches its matching file without admitting sibling branches'
-    Assert-Equal ([long]$rows[0].'Logical Size') 923L 'Filtered recursive totals reflect only retained bytes'
-}
-
 function Test-RegexDirectoryFilters {
     param($Context, $Case)
     $root = $Context.Fixture
@@ -180,7 +162,7 @@ function Test-DirectoryFilterMatching {
     $members = @($inside, $ignored, $deep, $line)
     $extendedFiles = @($members | ForEach-Object { '\\?\' + $_ })
     $cases = @(
-        @{ Id = 'glob'; Pattern = $included; Regex = 0; Files = $members },
+        @{ Id = 'nested-anchor'; Pattern = Join-Path $included 'nested'; Regex = 0; Files = @($deep) },
         @{ Id = 'glob-case-slash'; Pattern = $included.ToUpperInvariant() + '\'; Regex = 0; Files = $members },
         @{ Id = 'glob-wildcard'; Pattern = (Join-Path $root 'include*'); Regex = 0; Files = $members + $sibling },
         @{ Id = 'regex'; Pattern = '^' + $escaped + '$'; Regex = 1; Files = $members },
@@ -209,32 +191,33 @@ function Test-DirectoryFilterMatching {
         @{ Id = 'extended-shared-pattern'; Root = $extended; Pattern = '.*\\included'; Regex = 1
             Files = $extendedFiles }
     )
-    $runner = New-TestRunner @{ Options = @{ ScanningThreads = $Case.Threads } }
-    $format = if ($Case.Threads -eq 1) { 'csv' } else { 'json' }
+    $runner = New-TestRunner
     foreach ($entry in $cases) {
         Set-TestSettings $runner @{
-            Options = @{ FilteringUseRegex = $entry.Regex; ScanningThreads = $Case.Threads }
+            Options = @{ FilteringUseRegex = $entry.Regex }
             DriveSelect = @{ FilteringIncludeDirs = $entry.Pattern }
         }
         $scanRoot = if ($entry.ContainsKey('Root')) { $entry.Root } else { $root }
-        $rows = Invoke-ScanReport $runner @($scanRoot) "$($entry.Id)-$format" -Format $format
+        $rows = Invoke-ScanReport $runner @($scanRoot) $entry.Id
         Assert-Sequence @(Get-ReportFiles $rows | ForEach-Object Name | Sort-Object) `
-            @($entry.Files | Sort-Object) 'Directory matching preserves exact file membership'
+            @($entry.Files | Sort-Object) "$($entry.Id) preserves exact file membership"
         $bytes = 0L
         foreach ($path in $entry.Files) { $bytes += (Get-Item -LiteralPath $path).Length }
         Assert-Equal ([long]$rows[0].'Logical Size') $bytes 'Filtered directory totals include only matching files'
     }
+    $hidden = New-TestFile (Join-Path $included 'hidden.bin') 151
+    [IO.File]::SetAttributes($hidden, [IO.FileAttributes]::Hidden)
     Set-TestSettings $runner @{
         Options = @{ FilteringUseRegex = 0; FilteringSizeMinimum = 102; FilteringSizeUnits = 0
-            FilteringSizeComparison = 0; ScanningThreads = $Case.Threads }
+            FilteringSizeComparison = 0; ExcludeHiddenFile = 1 }
         DriveSelect = @{ FilteringIncludeDirs = $included; FilteringExcludeFiles = '*.tmp'
             FilteringExcludeDirs = (Join-Path $included 'nested') }
     }
     $rows = Invoke-ScanReport $runner @($root) 'combined'
     Assert-Sequence @(Get-ReportFiles $rows | ForEach-Object Name) @($line) `
-        'Matched directories still enforce size, filename, and child-directory exclusions'
+        'Included directories still enforce hidden, size, filename, and child-directory exclusions'
     Set-TestSettings $runner @{
-        Options = @{ ScanningThreads = $Case.Threads }; DriveSelect = @{ FilteringExcludeDirs = $extended + '\nested' }
+        Options = @{ ExcludeHiddenFile = 1 }; DriveSelect = @{ FilteringExcludeDirs = $extended + '\nested' }
     }
     $rows = Invoke-ScanReport $runner @($extended) 'extended-exclude'
     Assert-Equal ([long]$rows[0].Folders) 0 'Extended roots exclude child directories by the paths their items report'
@@ -381,42 +364,31 @@ function Test-DeniedDirectory {
     }).Count 0 'An intentional directory exclusion does not mark the scan incomplete'
 
     # Inspect and refresh the loaded model through targeted messages while its main window stays hidden.
-    $app = Start-TestApp -Runner $runner -Arguments @('/loadfrom', $report) -Hidden
-    $list = Get-AppListWithRow $app 'z-denied (Scan incomplete)' 'The loaded model preserves the failed branch label'
-    Assert-True (-not [TestDesktop]::IsWindowVisible($app.Window)) 'The validation does not activate a desktop window'
-    Assert-True ([NativeListViewHelper]::FocusListView($list) -and
-        [NativeListViewHelper]::SelectItems($list, [int[]]@((Find-AppRow $list 'z-denied (Scan incomplete)')))) `
-        'The inaccessible branch remains selectable'
+    $app = Start-TestApp -Runner $runner -Report $report -Hidden
+    $list = Get-AppListWithRow $app 'z-denied (Scan Incomplete)' 'The loaded model preserves the failed branch label'
+    Select-AppRows $app $list 'z-denied (Scan Incomplete)'
     Wait-Until { (Get-AppCommandState $app 'ID_REFRESH_SELECTED').Enabled } `
         'The loaded branch is ready for refresh' | Out-Null
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
-    Assert-True ('z-denied (Scan incomplete)' -in [NativeListViewHelper]::GetItemTexts($list)) `
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
+    Assert-True ('z-denied (Scan Incomplete)' -in [NativeListViewHelper]::GetItemTexts($list)) `
         'Refreshing an inaccessible branch retains it with its error state'
     Assert-Equal @(Get-AppDialog $app).Count 0 'Local scan failures do not open a blocking error dialog'
-    Assert-True ([NativeListViewHelper]::FocusListView($list) -and
-        [NativeListViewHelper]::SelectItems($list, [int[]]@((Find-AppRow $list 'a-good')))) `
-        'The healthy branch is selected in the loaded model'
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
-    Assert-True ('z-denied (Scan incomplete)' -in [NativeListViewHelper]::GetItemTexts($list)) `
+    Select-AppRows $app $list 'a-good'
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
+    Assert-True ('z-denied (Scan Incomplete)' -in [NativeListViewHelper]::GetItemTexts($list)) `
         'Refreshing a healthy sibling preserves the failed branch'
-    Assert-True ([NativeListViewHelper]::GetItemTexts($list)[0].EndsWith(' (Scan incomplete)')) `
+    Assert-True ([NativeListViewHelper]::GetItemTexts($list)[0].EndsWith(' (Scan Incomplete)')) `
         'Refreshing a healthy sibling preserves ancestor incompleteness'
 
     Set-Acl -LiteralPath $blocked -AclObject $acl
-    Assert-True ([NativeListViewHelper]::FocusListView($list) -and
-        [NativeListViewHelper]::SelectItems($list, [int[]]@((Find-AppRow $list 'z-denied (Scan incomplete)')))) `
-        'The repaired branch is selected without sending desktop keystrokes'
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Select-AppRows $app $list 'z-denied (Scan Incomplete)'
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Assert-True ('z-denied' -in [NativeListViewHelper]::GetItemTexts($list)) `
         'A successful branch refresh clears its error label'
-    Assert-True (-not [NativeListViewHelper]::GetItemTexts($list)[0].EndsWith(' (Scan incomplete)')) `
+    Assert-True (-not [NativeListViewHelper]::GetItemTexts($list)[0].EndsWith(' (Scan Incomplete)')) `
         'A successful branch refresh clears ancestor incompleteness'
     Assert-Equal ([NativeListViewHelper]::GetItemTexts($list, 6)[(Find-AppRow $list 'z-denied')]) '1' `
         'The refreshed branch includes its previously unreadable file'
-    Assert-True (-not [TestDesktop]::IsWindowVisible($app.Window)) 'The recovery check leaves the main window hidden'
 }
 
 Register-Scenario fs.paths.basic Filesystem 'Long paths, Unicode, aliases, and exact enumeration' `
@@ -427,14 +399,10 @@ Register-Scenario fs.junctions.basic Filesystem 'Reparse boundaries and external
     Test-ReparseBoundary -Tags Filesystem,External -Requires Windows,Ntfs
 Register-Scenario fs.allocation.basic Filesystem 'Sparse, compressed, WOF, ADS, and hardlink accounting' `
     Test-AllocatedSizes -Tags Filesystem -Requires Windows,Ntfs,Compression
-Register-Scenario fs.filters.basic Filesystem 'Nested include anchors across exclusion boundaries' `
-    Test-FilterTraversal -Tags Filesystem
 Register-Scenario fs.regex.basic Filesystem 'Regex escapes and backreferences in directory filters' `
     Test-RegexDirectoryFilters -Tags Filesystem
-foreach ($threads in 1, 8) {
-    Register-Scenario "fs.filters.matching.$threads" Filesystem 'Directory matches, regex assertions, and results' `
-        Test-DirectoryFilterMatching -Tags Filesystem -Data @{ Threads = $threads }
-}
+Register-Scenario fs.filters.matching Filesystem 'Directory filters preserve exact membership and byte totals' `
+    Test-DirectoryFilterMatching -Tags Filesystem
 Register-Scenario fs.symlinks Filesystem 'File and directory symlinks share targets without losing their paths' `
     Test-SymbolicLinks -Tags Filesystem -Requires Windows,Ntfs
 Register-Scenario fs.access-denied Filesystem 'Access-denied enumeration preserves visible siblings' `

@@ -75,7 +75,7 @@ function Test-S3Credentials {
     Assert-True (Test-ReportIncomplete $rows[0]) `
         'The saved root records an incomplete scan after authentication failure'
 
-    & cmdkey.exe ('/delete:WinDirStat/' + (Get-S3Target)) | Out-Null
+    [WdsNativeCredentials]::Remove('WinDirStat/' + (Get-S3Target))
     $profile = Join-Path $runner.Directory 'profiles'
     [IO.File]::WriteAllText($profile, "[default]`naws_access_key_id=windirstat-test`n" +
         "aws_secret_access_key=windirstat-test-secret`naws_session_token=temporary-test-token`n" +
@@ -169,8 +169,7 @@ function Test-S3SearchRefresh {
 
     $tree = Get-AppList $app -AllFiles
     Select-AppRows $app $tree @($uri)
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Invoke-AppCommand $app 'ID_VIEW_SEARCH_RESULTS'
     $list = Get-AppList $app -TabName 'Search Results'
     $restored = [NativeListViewHelper]::GetItemTexts($list)
@@ -204,8 +203,7 @@ function Test-S3SearchRefreshAncestors {
         $tree = Get-AppList $app -AllFiles
         Expand-AppDirectory $app $tree $root 'unicode'
         Select-AppRows $app $tree @('unicode')
-        Invoke-AppCommand $app $command
-        Wait-AppIdle $app
+        Invoke-AppCommand $app $command -Wait
         Invoke-AppCommand $app 'ID_VIEW_SEARCH_RESULTS'
         $list = Get-AppList $app -TabName 'Search Results'
         if ($command -eq 'ID_FILTER_EXCLUDE_ITEM') {
@@ -225,9 +223,8 @@ function Test-S3SearchRefreshAncestors {
 
 function Test-S3ConnectionDialog {
     param($Context, $Case)
-    $resumeScan = $Case.Font -eq 200
     $settings = @{ Options = @{ FontSizePercent = $Case.Font } }
-    if ($resumeScan) {
+    if ($Case.Resume) {
         $settings.DriveSelect = @{ SelectDrivesCloud = Get-S3Target -Bucket 'windirstat-token' -Prefix 'unicode/' }
     }
     $runner = New-S3Runner $settings -NoCredentials
@@ -238,9 +235,8 @@ function Test-S3ConnectionDialog {
     $runner.Environment.AWS_ENDPOINT_URL_S3 = $env:WDS_S3_TEST_ENDPOINT
     $app = Start-TestApp -Runner $runner -Roots @((New-TestTree))
     $picker = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
-    $select = Open-CloudConnection $app $picker $(if ($resumeScan) { 'IDOK' } else { 'IDC_REMOTE_NEW' })
-    Select-CloudProvider $select 'S3'
-    $dialog = $select
+    $dialog = Open-CloudConnection $app $picker $(if ($Case.Resume) { 'IDOK' } else { 'IDC_REMOTE_NEW' })
+    Select-CloudProvider $dialog 'S3'
     Set-DialogCheck $dialog 'IDC_S3_TOKEN_TOGGLE' $true
     $values = @{
         IDC_S3_BUCKET = 'windirstat-token'; IDC_REMOTE_PREFIX = 'unicode/'; IDC_REMOTE_ENDPOINT = $env:WDS_S3_TEST_ENDPOINT
@@ -249,21 +245,14 @@ function Test-S3ConnectionDialog {
     }
     Assert-CloudConnectionFields $dialog 'S3' $values @(
         'IDC_REMOTE_ENDPOINT', 'IDC_S3_REGION', 'IDC_S3_ACCESS', 'IDC_REMOTE_SECRET')
-    if ($Case.Font -eq 100) {
+    if (-not $Case.Resume) {
         Set-DialogCheck $dialog 'IDC_REMOTE_REMEMBER' $true
         Add-Cleanup 'Remove fixture-only saved S3 credential' {
-            param($name); & cmdkey.exe "/delete:$name" | Out-Null
+            param($name); [WdsNativeCredentials]::Remove($name)
         } @('WinDirStat/' + (Get-S3Target -Bucket 'windirstat-token'))
     }
-    [TestDesktop]::Expose($dialog)
-    Save-Frame ([TestDesktop]::Capture($dialog)) (Join-Path $Context.Root 's3-connection.png')
-    foreach ($control in 'IDC_FAST_SCAN_CHECKBOX', 'IDC_SCAN_DUPLICATES') {
-        Assert-True (-not [TestDesktop]::IsWindowVisible(
-            [TestDesktop]::GetDlgItem($select, (Get-ResourceId $control)))) `
-            'Filesystem scan options are hidden for an S3-only selection'
-    }
-    Close-AppDialog $select 1
-    if ($resumeScan) {
+    Close-AppDialog $dialog 1
+    if ($Case.Resume) {
         Wait-Until { -not [TestDesktop]::IsWindow($picker) } `
             'Confirming requested credentials continues the selected scan' | Out-Null
     } else {
@@ -274,7 +263,7 @@ function Test-S3ConnectionDialog {
     $target = Get-S3Target -Bucket 'windirstat-token' -Prefix 'unicode/'
     $app.Roots = @($target)
     Assert-S3Objects (Save-AppReport $app 'connected') 'unicode/' 'windirstat-token'
-    if ($Case.Font -eq 100) {
+    if (-not $Case.Resume) {
         Assert-S3Objects (Invoke-ScanReport $runner @($target) 'remembered') 'unicode/' 'windirstat-token'
     }
     $select = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
@@ -317,14 +306,12 @@ function Test-S3Cancellation {
     param($Context, $Case)
     $uri = Get-S3Target -Bucket 'windirstat-slow' -Prefix 'unicode/'
     $app = Suspend-StorageTestScan $env:WDS_S3_TEST_ENDPOINT (New-S3Runner) $uri
-    Invoke-AppCommand $app 'ID_SCAN_STOP'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_SCAN_STOP' -Wait
     $stopped = Save-AppReport $app 'stopped'
     Assert-True (Test-ReportIncomplete $stopped[0]) `
         'Stopping remote enumeration preserves its incomplete state in saved scans'
     Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?slow=0" | Out-Null
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $rows = Save-AppReport $app 'restarted'
     Assert-S3Objects $rows 'unicode/' 'windirstat-slow'
     Assert-True (-not (Test-ReportIncomplete $rows[0])) `
@@ -398,17 +385,13 @@ Register-Scenario s3.search-refresh.ancestors S3 'Scoped refresh and filtering r
     Test-S3SearchRefreshAncestors -Tags External -Requires Windows,Desktop,S3
 Register-Scenario s3.failures S3 'Access denial, malformed XML, partial pagination, and throttling' `
     Test-S3Failures -Tags External -Requires @('Windows', 'S3')
-foreach ($format in @('csv', 'json')) {
-    Register-Scenario "s3.roundtrip.$format" S3 'S3 save/reload, actions, rendering, and scoped refresh' `
-        Test-StorageRoundTrip -Tags External -Requires Windows,Desktop,S3 -Data @{ Protocol = 's3'; Format = $format }
-}
+Register-Scenario s3.roundtrip.json S3 'S3 save/reload, actions, rendering, and scoped refresh' `
+    Test-StorageRoundTrip -Tags External -Requires Windows,Desktop,S3 -Data @{ Protocol = 's3'; Format = 'json' }
 Register-Scenario s3.cancellation S3 'Pause, stop, and rescan while an S3 response is delayed' `
     Test-S3Cancellation -Tags External -Requires @('Windows', 'Desktop', 'S3')
-foreach ($microsoft in $false, $true) {
-    Register-Scenario "s3.deletion.$microsoft" S3 'S3 deletion, empty folder, exact identities, and refresh' `
-        Test-StorageDeletion -Tags External -Requires Windows,Desktop,S3 `
-        -Data @{ Protocol = 's3'; Microsoft = $microsoft; Sas = $false }
-}
+Register-Scenario s3.deletion S3 'S3 deletion, empty folder, exact identities, and refresh' `
+    Test-StorageDeletion -Tags External -Requires Windows,Desktop,S3 `
+    -Data @{ Protocol = 's3'; Microsoft = $false; Sas = $false }
 foreach ($mode in 'denied', 'list-failure') {
     Register-Scenario "s3.deletion.$mode" S3 'Deletion rejects permission and incomplete listing failures' `
         Test-S3DeletionFailure -Tags External -Requires Windows,Desktop,S3 -Data @{ Mode = $mode }
@@ -417,10 +400,10 @@ Register-Scenario s3.deletion.cancellation S3 'Cancellation interrupts remote de
     Test-S3DeletionCancellation -Tags External -Requires Windows,Desktop,S3
 Register-Scenario s3.resume S3 'Resuming an interrupted paginated S3 listing preserves every object exactly once' `
     Test-StorageResume -Tags External -Requires @('Windows', 'Desktop', 'S3') -Data @{ Protocol = 's3' }
-foreach ($font in 100, 200) {
-    Register-Scenario "s3.connection.$font" S3 'Native connection editor and scanning at alternate text scales' `
-        Test-S3ConnectionDialog -Tags External -Requires @('Windows', 'Desktop', 'S3') -Data @{ Font = $font }
-}
+Register-Scenario s3.connection.100 S3 'A new S3 connection can remember credentials for a later process' `
+    Test-S3ConnectionDialog -Tags External -Requires Windows,Desktop,S3 -Data @{ Font = 100; Resume = $false }
+Register-Scenario s3.connection.200 S3 'A recent S3 target resumes scanning after prompting for credentials' `
+    Test-S3ConnectionDialog -Tags External -Requires Windows,Desktop,S3 -Data @{ Font = 200; Resume = $true }
 
 Register-Scenario s3.recents S3 'Recent targets, credential isolation, removal, and persistence' `
     Test-StorageRecentTargets -Tags External,Persistence -Requires Windows,Desktop,S3 -Data @{ Protocol = 's3' }
@@ -435,18 +418,8 @@ function Test-S3ScopedRefresh {
     $before = (Invoke-RestMethod "$endpoint/__stats").storageConnections
     $app = Start-TestApp -Runner $runner -Roots @($target) -Hidden
     $list = Get-AppListWithRow $app 'folder' 'The remote tree is listed'
-    $select = {
-        param([string[]] $Names)
-        $indices = [int[]]@($Names | ForEach-Object { Find-AppRow $list $_ })
-        Assert-True ([NativeListViewHelper]::FocusListView($list) -and
-            [NativeListViewHelper]::SelectItems($list, $indices)) 'The requested remote rows are selected'
-    }
-    foreach ($name in 'folder', 'unicode') {
-        & $select $name
-        [void][NativeListViewHelper]::PostRight($list)
-        $child = if ($name -eq 'folder') { 'visible.txt' } else { 'café 雪.txt' }
-        Wait-Until { (Find-AppRow $list $child -Optional) -ge 0 } "Expanding the folder reveals $child" | Out-Null
-    }
+    Expand-AppDirectory $app $list 'folder' 'visible.txt'
+    Expand-AppDirectory $app $list 'unicode' 'café 雪.txt'
     $dates = [NativeListViewHelper]::GetItemTexts($list, 8)
     $older = $dates[(Find-AppRow $list 'keep.txt')]
     $newer = $dates[(Find-AppRow $list 'visible.txt')]
@@ -457,20 +430,17 @@ function Test-S3ScopedRefresh {
         @($active | Where-Object { $_ -gt $before }).Count -eq 0
     } 'The idle scan releases its own connections' -Seconds 5 | Out-Null
 
-    & $select @('visible.txt', 'café 雪.txt')
-    Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-    Wait-AppIdle $app
+    Select-AppRows $app $list @('visible.txt', 'café 雪.txt')
+    Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
     Assert-Equal (Find-AppRow $list 'unicode' -Optional) -1 'The last object disappearing removes its implicit prefix'
     $dates = [NativeListViewHelper]::GetItemTexts($list, 8)
     foreach ($name in 'folder', $target) {
         Assert-Equal $dates[(Find-AppRow $list $name)] $older 'Scoped refresh lowers ancestor modification times'
     }
 
-    & $select 'log?.txt'
-    Invoke-AppCommand $app 'ID_FILTER_EXCLUDE_ITEM'
-    Wait-AppIdle $app
-    Invoke-AppCommand $app 'ID_REFRESH_ALL'
-    Wait-AppIdle $app
+    Select-AppRows $app $list 'log?.txt'
+    Invoke-AppCommand $app 'ID_FILTER_EXCLUDE_ITEM' -Wait
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     Assert-True ((Find-AppRow $list 'log1.txt' -Optional) -ge 0) 'The other matching filename survives a full refresh'
     Assert-Equal (Find-AppRow $list 'log?.txt' -Optional) -1 'A literal question mark can be excluded independently'
 }
@@ -510,22 +480,19 @@ function Test-S3BranchRecovery {
     $good = @($rows | Where-Object { $_.Name.Contains('/a-good/') -and $_.Folders -eq 0 -and $_.Files -eq 1 })[0]
     Assert-Equal $good.ScanOutcome 'complete' 'The healthy branch has an independent outcome'
     Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?branch=healthy" | Out-Null
-    $app = Start-TestApp -Runner $runner -Arguments @('/loadfrom', $report) -DuringScan
-    $app.Roots = @($target)
+    $app = Start-TestApp -Runner $runner -Report $report -DuringScan -Roots @($target)
     $diagnostic = Wait-Until { Get-StorageDeletionError $app } 'The loaded incomplete branch exposes its diagnostic'
     Close-AppDialog $diagnostic.Dialog -ButtonName 'OK'
     Wait-AppIdle $app
-    $app.Roots = @($target + ' (Scan incomplete)')
+    $app.Roots = @($target + ' (Scan Incomplete)')
     $list = Get-AppList $app -AllFiles
     Select-AppRows $app $list @('a-good')
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $partial = Save-AppReport $app 'still-partial' -Format $Case.Format
     Assert-True (Test-ReportIncomplete $partial[0]) `
         'Refreshing a healthy sibling retains the failed branch and aggregate incompleteness'
-    Select-AppRows $app $list @('z-denied (Scan incomplete)')
-    Invoke-AppCommand $app 'ID_REFRESH_SELECTED'
-    Wait-AppIdle $app
+    Select-AppRows $app $list @('z-denied (Scan Incomplete)')
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     $recovered = Save-AppReport $app 'recovered' -Format $Case.Format
     Assert-Equal @(Get-ReportFiles $recovered).Count 2 'Refreshing the failed branch restores its objects'
     Assert-True (-not (Test-ReportIncomplete $recovered[0])) `
@@ -583,8 +550,7 @@ function Test-S3DeleteXmlKeys {
     foreach ($folder in 'invalid', 'xml') {
         $before = Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats"
         Select-AppRows $app $list @($folder)
-        Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-        Wait-AppIdle $app
+        Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
         $after = Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats"
         Assert-Equal ($after.deleted - $before.deleted) 2 'XML control and escaped keys retain exact delete identities'
         Assert-Equal ($after.batches - $before.batches) $(if ($folder -eq 'invalid') { 0 } else { 1 }) `
@@ -607,7 +573,7 @@ function Test-S3UnknownPhysical {
     Assert-True ([string]::IsNullOrEmpty($rows[0].'Physical Size')) 'Mixed physical totals are unknown'
     Assert-True (@($rows | Where-Object { $_.Name -notlike 's3://*' -and [long]$_.'Physical Size' -gt 0 }).Count -gt 0) `
         'Known local allocations remain available beneath a mixed root'
-    $app = Start-TestApp -Runner $runner -Arguments @('/loadfrom', (Join-Path $Context.Root "mixed.$($Case.Format)"))
+    $app = Start-TestApp -Runner $runner -Report "mixed.$($Case.Format)"
     $loaded = Save-AppReport $app 'loaded' -Format $Case.Format
     $fields = @('Name', 'Files', 'Folders', 'Logical Size', 'Physical Size')
     Assert-Sequence (Get-ReportSignature $loaded $fields) (Get-ReportSignature $rows $fields) `

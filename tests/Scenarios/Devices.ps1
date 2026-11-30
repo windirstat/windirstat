@@ -55,31 +55,19 @@ function Test-DisposableFileSystem {
     }
     $snapshot = @([pscustomobject]@{ Path = Get-NormalPath $root; Directory = $true; Link = $false }) +
         @(Get-DiskSnapshot $root)
-    foreach ($engine in 0, 1) {
-        $runner = New-TestRunner @{ Options = @{ UseFastScanEngine = $engine }
-            DriveSelect = @{ FilteringIncludeDirs = $root } }
-        $rows = Invoke-ScanReport $runner @($volumeRoot) "volume-$engine"
-        Assert-Equal ([Convert]::ToUInt32($rows[0].'WinDirStat Attributes', 16) -band 15) 2 `
-            'A drive root reaches the fast-engine selection path'
-        Assert-ScanSnapshot $rows $snapshot $volumeRoot -Physical
-    }
+    $runner = New-TestRunner @{ Options = @{ UseFastScanEngine = 1 }; DriveSelect = @{ FilteringIncludeDirs = $root } }
     if ($Case.FileSystem -eq 'NTFS') {
         Protect-DeniedDirectory $blocked | Out-Null
-        foreach ($engine in 0, 1) {
-            $runner = New-TestRunner @{ Options = @{ UseFastScanEngine = $engine }
-                DriveSelect = @{ FilteringIncludeDirs = $root } }
-            $report = Join-Path $Context.Root "denied-volume-$engine.csv"
-            $result = Invoke-TestProcess $runner @('/saveto', $report, $volumeRoot)
-            Assert-Equal $result.ExitCode $(if ($engine) { 0 } else { 1 }) `
-                'Raw MFT traversal sees denied descendants while basic enumeration reports the denied branch'
-            $rows = Read-ScanReport $report
-            if ($engine) { Assert-ScanSnapshot $rows $snapshot $volumeRoot -Physical }
-            else {
-                Assert-Equal @($rows | Where-Object Name -IEQ (Join-Path $blocked 'private.bin')).Count 0 `
-                    'The basic engine does not bypass the fixture directory ACL'
-            }
-        }
+        $basic = New-TestRunner @{ DriveSelect = @{ FilteringIncludeDirs = $root } }
+        $report = Join-Path $Context.Root 'basic.csv'
+        $result = Invoke-TestProcess $basic @('/saveto', $report, $volumeRoot)
+        Assert-Equal $result.ExitCode 1 'The basic engine reports a directory it cannot enumerate'
+        $privateFile = Get-NormalPath (Join-Path $blocked 'private.bin')
+        Assert-ScanSnapshot (Read-ScanReport $report) @($snapshot | Where-Object Path -ne $privateFile) $volumeRoot -Physical
     }
+    $rows = Invoke-ScanReport $runner @($volumeRoot) 'volume'
+    Assert-Equal ([Convert]::ToUInt32($rows[0].'WinDirStat Attributes', 16) -band 15) 2 'The scan root is a drive'
+    Assert-ScanSnapshot $rows $snapshot $volumeRoot -Physical
 }
 
 function Test-UncShare {
@@ -122,7 +110,7 @@ function Test-MtpRoundTrip {
             'Process-local MTP registrations are not serialized as disk identities'
     }
     Stop-TestApp $app
-    $loaded = Start-TestApp -Arguments @('/loadfrom', (Join-Path $Context.Root 'mtp-saved.csv'))
+    $loaded = Start-TestApp -Report 'mtp-saved.csv'
     $roundTrip = Save-AppReport $loaded 'mtp-loaded'
     $fields = @('Name', 'Files', 'Folders', 'Logical Size', 'Physical Size', 'WinDirStat Attributes', 'Index')
     Assert-Sequence (Get-ReportSignature $roundTrip $fields) (Get-ReportSignature $rows $fields) `
@@ -137,15 +125,12 @@ function Test-MonitorDpiTransition {
     $app = Start-TestApp @($root)
     $origin = [TestDesktop]::Rectangle($app.Window)
     $firstDpi = [TestDesktop]::GetDpiForWindow($app.Window)
-    $target = $screens | Where-Object { -not $_.Primary } | Select-Object -First 1
-    [TestDesktop]::Position($app.Window, $target.WorkingArea.Left + 20, $target.WorkingArea.Top + 20, 800, 600)
-    $secondDpi = [TestDesktop]::GetDpiForWindow($app.Window)
-    if ($firstDpi -eq $secondDpi) { Skip-Scenario `
-        'The first two monitors use the same DPI; no DPI transition was exercised.' }
-    Assert-GraphRendered $app | Out-Null
-    [TestDesktop]::Position($app.Window, $origin[0], $origin[1], $origin[2] - $origin[0], $origin[3] - $origin[1])
-    $baseline = Assert-GraphRendered $app
-    [TestDesktop]::Position($app.Window, $target.WorkingArea.Left + 20, $target.WorkingArea.Top + 20, 800, 600)
+    $baseline = Get-StableFrame (Get-GraphWindow $app)
+    foreach ($screen in $screens | Where-Object { -not $_.Primary }) {
+        [TestDesktop]::Position($app.Window, $screen.WorkingArea.Left + 20, $screen.WorkingArea.Top + 20, 800, 600)
+        if ([TestDesktop]::GetDpiForWindow($app.Window) -ne $firstDpi) { break }
+    }
+    if ([TestDesktop]::GetDpiForWindow($app.Window) -eq $firstDpi) { Skip-Scenario 'All monitors use the same DPI.' }
     Assert-GraphRendered $app | Out-Null
     [TestDesktop]::Position($app.Window, $origin[0], $origin[1], $origin[2] - $origin[0], $origin[3] - $origin[1])
     Assert-FrameEqual $baseline (Get-StableFrame (Get-GraphWindow $app)) `

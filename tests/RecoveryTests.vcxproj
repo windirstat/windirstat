@@ -43,6 +43,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
+      <OptimizeReferences>true</OptimizeReferences>
     </Link>
     <Manifest>
       <AdditionalManifestFiles>..\windirstat\res\windirstat.manifest</AdditionalManifestFiles>
@@ -50,6 +51,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Fixtures\Recovery.cpp" />
+    <ClCompile Include="..\windirstat\LegacyOsCompat.cpp">
+      <ForcedIncludeFiles />
+    </ClCompile>
     <ClCompile Include="..\windirstat\RecoveryShared.cpp" />
     <ClCompile Include="..\windirstat\RecoveryNtfs.cpp" />
     <ClCompile Include="..\windirstat\RecoveryExFat.cpp" />
