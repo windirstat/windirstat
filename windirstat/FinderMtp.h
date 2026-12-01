@@ -33,6 +33,7 @@ public:
     std::wstring_view GetFileName() const override { return m_name; }
     std::wstring GetShellPath() const override { return m_shellPath; }
     PCIDLIST_ABSOLUTE GetShellPidl() const override { return m_shellPidl.Get(); }
+    const ScanResult& GetResult() const noexcept override { return m_result; }
 
     static bool IsPath(std::wstring_view path) noexcept;
     static std::wstring StripPrefix(std::wstring_view path);
@@ -83,4 +84,5 @@ private:
     ULONGLONG m_size = 0;
     FILETIME m_lastWrite = {};
     DWORD m_attributes = INVALID_FILE_ATTRIBUTES;
+    ScanResult m_result;
 };

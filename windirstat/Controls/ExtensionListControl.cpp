@@ -334,13 +334,15 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
         point = ToScreen(CPoint(rc.left, rc.bottom));
     }
 
-    // Searching and excluding need a concrete extension; disable them on the aggregate row
-    const UINT aggregateFlags = IsSelectedAggregate() ? MF_GRAYED : 0;
+    // Searching and excluding need a concrete extension; disable them on the aggregate row. Like the main window's
+    // commands, these wait while deletions run.
+    const bool deleting = CWinDirStatModel::Get()->IsDeleting();
+    const UINT aggregateFlags = IsSelectedAggregate() || deleting ? MF_GRAYED : 0;
 
     CMenu menu = CMenu::CreatePopup();
     menu.Append(MF_STRING | aggregateFlags, ID_EXTLIST_SEARCH_EXTENSION, std::format(
         L"{} - {}", Localization::Lookup(IDS_COL_EXTENSION), Localization::Lookup(IDS_SEARCH_TITLE)).c_str());
-    menu.Append(MF_STRING | (CWinDirStatModel::Get()->IsScanSettled() ? MF_ENABLED : MF_GRAYED) |
+    menu.Append(MF_STRING | (CWinDirStatModel::Get()->IsScanSettled() && !deleting ? MF_ENABLED : MF_GRAYED) |
         (COptions::GroupUnregisteredTypes ? MF_CHECKED : 0),
         ID_VIEW_GROUP_TYPES, Localization::Lookup(IDS_MENU_GROUP_TYPES).c_str());
     menu.Append(MF_STRING | aggregateFlags, ID_FILTER_EXCLUDE_ITEM, Localization::Lookup(IDS_MENU_EXCLUDE_ITEM));
@@ -367,7 +369,7 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
 
 void CExtensionListControl::OnSearchExtension() const
 {
-    if (IsSelectedAggregate()) return;
+    if (IsSelectedAggregate() || CWinDirStatModel::Get()->IsDeleting()) return;
 
     const auto searchTerm = GetSelectedExtension().empty() ? std::wstring(LR"(^[^\.]+$)") :
         (GlobToRegex(EscapeGlobLiteral(GetSelectedExtension()), false) + L"$");

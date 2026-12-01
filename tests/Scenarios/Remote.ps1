@@ -552,8 +552,8 @@ function Test-StorageDeletion {
         } else { Select-AppRows $app $list @($folder) }
         Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
         if ($protocol -eq 's3' -and $folder -eq 'folder') {
-            Assert-Equal ((Invoke-RestMethod "$endpoint/__stats").deleted - $before) 4 `
-                'Overlapping folder and file selections delete each object only once'
+            Assert-Equal ((Invoke-RestMethod "$endpoint/__stats").deleted - $before) 2 `
+                'Overlapping selections delete each scanned object only once'
         }
         if ($protocol -eq 's3' -and $folder -eq 'bulk') {
             Assert-Equal ((Invoke-RestMethod "$endpoint/__stats").deleted - $before) 1005 `
@@ -562,15 +562,20 @@ function Test-StorageDeletion {
     }
     $rows = Save-AppReport $app 'deleted'
     $names = Get-StorageDeletionNames $rows $target
-    Assert-True (-not @($names | Where-Object { $_ -clike 'folder/*' -or $_ -clike 'bulk/*' }).Count) `
-        'Folder deletion removes paginated, filtered, nested, and newly added objects'
+    $survivors = @('folder/after-scan.txt')
+    if ($protocol -eq 'webdav') { $survivors += 'folder/replaced.txt' }
+    Assert-Sequence @($names | Where-Object { $_ -clike 'folder/*' -or $_ -clike 'bulk/*' }) $survivors `
+        'The selected folders retain files added or replaced after scanning'
     Assert-True ('folderSibling.txt' -cin $names -and 'keep.txt' -cin $names) 'Unselected sibling objects remain'
-    Assert-Equal @($rows | Where-Object { $_.Name.StartsWith((($target -split '\?', 2)[0] + 'folder/'),
-        [StringComparison]::Ordinal) }).Count 0 'The results remove the vanished folder'
+    if ($protocol -eq 'webdav') {
+        Assert-True ((Find-AppRow $list 'bulk' -Optional) -lt 0 -and (Find-AppRow $list 'folder' -Optional) -ge 0) `
+            'An emptied WebDAV collection is removed while one holding unscanned files remains'
+    }
     Set-TestSettings $runner @{}
-    $fresh = Invoke-ScanReport $runner @($target) 'unfiltered'
-    Assert-Sequence (Get-StorageDeletionNames $fresh $target) $names `
-        'Fresh unfiltered enumeration confirms the UI deletion results against the service'
+    $fresh = Get-StorageDeletionNames (Invoke-ScanReport $runner @($target) 'unfiltered') $target
+    Assert-True ('folder/filtered.bin' -cin $fresh) 'The service retains the filtered file'
+    Assert-Sequence @($fresh | Where-Object { $_ -cne 'folder/filtered.bin' }) $names `
+        'A fresh service scan confirms every other displayed file'
 }
 
 function Test-RemoteDeletionFailure {
@@ -588,24 +593,25 @@ function Test-RemoteDeletionFailure {
     Assert-True ((Find-AppRow $list 'locked' -Optional) -ge 0) 'A collection with undeleted members remains visible'
 }
 
-function Test-AzureDeletionPermission {
+function Test-AzureProtectedDeletion {
     param($Context, $Case)
     Invoke-RestMethod "$env:WDS_REMOTE_TEST_ENDPOINT/__control?seed=delete" | Out-Null
     $target = Get-StorageDeletionTarget azure
     $settings = Invoke-RestMethod "$env:WDS_REMOTE_TEST_ENDPOINT/__settings"
     $runner = New-RemoteRunner -Protocol azure
-    Set-StorageTestCredential $target 'windirstat' $settings.sas
+    $credential = if ($Case.Snapshot) { $settings.key } else { $settings.sas }
+    Set-StorageTestCredential $target 'windirstat' $credential
     $app = Start-TestApp -Runner $runner -Roots @($target)
     $list = Get-AppList $app -AllFiles
     Select-AppRows $app $list @('keep.txt')
     Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
-    $errorDialog = Wait-Until { Get-StorageDeletionError $app } 'Read-only SAS deletion is rejected'
-    Assert-True ($errorDialog.Message.Contains('403')) `
-        'The service reports missing SAS deletion permission'
+    $errorDialog = Wait-Until { Get-StorageDeletionError $app } 'The storage service rejects deletion'
+    $status = if ($Case.Snapshot) { '409' } else { '403' }
+    Assert-True ($errorDialog.Message.Contains($status)) 'The service reports the expected deletion failure'
     Close-AppDialog $errorDialog.Dialog -ButtonName 'OK'
     Wait-AppIdle $app
     Assert-True ('keep.txt' -cin (Get-StorageDeletionNames (Save-AppReport $app 'denied') $target)) `
-        'Permission failure retains the object in the results'
+        'The protected blob remains in the results'
 }
 
 Register-Scenario remote.webdav.collection-metadata Remote 'Empty WebDAV collection metadata' `
@@ -613,7 +619,9 @@ Register-Scenario remote.webdav.collection-metadata Remote 'Empty WebDAV collect
 Register-Scenario remote.webdav.deletion-failure Remote 'WebDAV partial deletion failures preserve surviving collections' `
     Test-RemoteDeletionFailure -Tags External -Requires Windows,Desktop,Remote
 Register-Scenario remote.azure.deletion-permission Remote 'Read-only SAS cannot delete blobs' `
-    Test-AzureDeletionPermission -Tags External -Requires Windows,Desktop,Remote
+    Test-AzureProtectedDeletion -Tags External -Requires Windows,Desktop,Remote -Data @{ Snapshot = $false }
+Register-Scenario remote.azure.deletion-snapshot Remote 'Deleting a blob preserves its unscanned snapshots' `
+    Test-AzureProtectedDeletion -Tags External -Requires Windows,Desktop,Remote -Data @{ Snapshot = $true }
 
 foreach ($protocol in 'webdav', 'azure') {
     Register-Scenario "remote.$protocol.recents" Remote 'Recent targets, credential isolation, removal, and persistence' `

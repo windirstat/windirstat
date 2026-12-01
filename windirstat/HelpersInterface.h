@@ -91,12 +91,17 @@ std::wstring GetLocalizedMenuText(std::wstring_view textId, std::wstring_view de
 
 // Shell item array
 class CItem;
+class CProgressDlg;
 PIDLIST_ABSOLUTE CreateShellPidl(const std::wstring& path);
 PIDLIST_ABSOLUTE CreateShellPidl(const CItem* item);
-CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, bool allOrNothing = false);
+CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, const CProgressDlg* progress = nullptr,
+    bool partial = false);
 
-// Shell file operation
-HRESULT PerformCancellableOperations(IFileOperation* operation, DWORD flags, const std::function<bool()>& isCancelled);
+// Shell file operation; performing one tied to a progress dialog returns ERROR_CANCELLED when either side cancels
+CComPtr<IFileOperation> CreateFileOperation(HWND owner, DWORD flags);
+using ScannedShellFiles = std::unordered_map<std::wstring, const CItem*>; // keyed by lower-case long path
+HRESULT PerformFileOperation(IFileOperation* operation, DWORD flags, const CProgressDlg& progress,
+    const ScannedShellFiles* scannedFiles = nullptr);
 
 // Context menu
 constexpr auto CONTENT_MENU_MINCMD = 0x1ul;

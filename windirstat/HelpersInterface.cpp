@@ -388,6 +388,9 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
             if (path.back() == L':') path += L'\\';
             const SmartPointer fullPath(free, _wfullpath(nullptr, path.c_str(), 0));
             if (fullPath != nullptr) path = fullPath.Get();
+
+            // The shell and change notifications report long names, so a scan never starts from 8.3 aliases
+            path = FinderWsl::ExpandShortNames(std::move(path));
         }
 
         // Compare complete components, treating ordinary and extended paths alike.
@@ -529,6 +532,11 @@ PIDLIST_ABSOLUTE CreateShellPidl(const std::wstring& path)
 PIDLIST_ABSOLUTE CreateShellPidl(const CItem* item)
 {
     if (item == nullptr || item->IsTypeOrFlag(ITF_REMOTE)) return nullptr;
+    if (item->IsTypeOrFlag(IT_MYCOMPUTER))
+    {
+        PIDLIST_ABSOLUTE pidl = nullptr;
+        return SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, nullptr, &pidl)) ? pidl : nullptr;
+    }
     if (!item->IsTypeOrFlag(ITF_MTP)) return CreateShellPidl(item->GetPath());
 
     // Prefer the registered MTP PIDL, then rebuild one from the stored shell path
@@ -537,7 +545,8 @@ PIDLIST_ABSOLUTE CreateShellPidl(const CItem* item)
     return shellPath.empty() ? nullptr : CreateShellPidl(shellPath);
 }
 
-CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, const bool allOrNothing)
+CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, const CProgressDlg* progress,
+    const bool partial)
 {
     // Keep resolved PIDLs alive while collecting the raw pointers required by the shell
     std::vector<SmartPointer<LPITEMIDLIST, decltype(&CoTaskMemFree)>> pidlHolders;
@@ -545,19 +554,38 @@ CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, 
     pidlHolders.reserve(items.size());
     pidls.reserve(items.size());
 
-    // Resolve each application item and optionally fail rather than return a partial selection
+    // Parsing a full path binds every ancestor folder, so consecutive sibling files share one parsed parent; folders
+    // are parsed in full because a known folder resolves to its own namespace identity
+    const CItem* boundParent = nullptr;
+    SmartPointer<LPITEMIDLIST, decltype(&CoTaskMemFree)> parentPidl(CoTaskMemFree);
+    CComPtr<IShellFolder> folder;
+
+    // Resolve each application item, failing rather than returning a partial selection unless asked to skip items
     for (const auto& item : items)
     {
+        if (progress && progress->IsCancelled()) return {};
         PIDLIST_ABSOLUTE pidl = nullptr;
-        if (item->IsTypeOrFlag(IT_MYCOMPUTER))
-            SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, nullptr, &pidl);
-        else
-            pidl = CreateShellPidl(item);
-        if (!pidl)
+        if (const CItem* parent = item->GetParent(); parent != nullptr && item->IsTypeOrFlag(IT_FILE) &&
+            item->SupportsFilesystemApis() && parent->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY))
         {
-            if (allOrNothing) return {};
-            continue;
+            if (boundParent != parent)
+            {
+                boundParent = parent;
+                folder.Release();
+                parentPidl = CreateShellPidl(parent);
+                if (parentPidl) SHBindToObject(nullptr, parentPidl, nullptr, IID_PPV_ARGS(&folder));
+            }
+            PIDLIST_RELATIVE child = nullptr;
+            std::wstring name(item->GetNameView());
+            if (folder && SUCCEEDED(folder->ParseDisplayName(nullptr, nullptr, name.data(), nullptr, &child, nullptr)))
+            {
+                pidl = ILCombine(parentPidl, child);
+                CoTaskMemFree(child);
+            }
         }
+        if (pidl == nullptr) pidl = CreateShellPidl(item);
+        if (!pidl && partial) continue;
+        if (!pidl) return {};
         pidlHolders.emplace_back(CoTaskMemFree, pidl);
         pidls.push_back(pidl);
     }
@@ -570,21 +598,32 @@ CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, 
 }
 
 // Shell file operation
-HRESULT PerformCancellableOperations(IFileOperation* operation, const DWORD flags, const std::function<bool()>& isCancelled)
+CComPtr<IFileOperation> CreateFileOperation(const HWND owner, const DWORD flags)
 {
-    // Stops a shell file operation once the caller reports a cancel request
+    CComPtr<IFileOperation> operation;
+    if (FAILED(operation.CoCreateInstance(CLSID_FileOperation)) || FAILED(operation->SetOwnerWindow(owner)) ||
+        FAILED(operation->SetOperationFlags(flags))) return {};
+    return operation;
+}
+
+HRESULT PerformFileOperation(IFileOperation* operation, const DWORD flags, const CProgressDlg& progress,
+    const ScannedShellFiles* scannedFiles)
+{
+    // Stops a shell file operation once the dialog is cancelled
     class CFileOperationCancelSink final : public IFileOperationProgressSink
     {
-        std::function<bool()> m_isCancelled;
+        const CProgressDlg& m_progress;
+        const ScannedShellFiles* m_files;
         std::atomic<ULONG> m_refs = 1;
 
         HRESULT CancelIfRequested() const
         {
-            return m_isCancelled() ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : S_OK;
+            return m_progress.IsCancelled() ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : S_OK;
         }
 
     public:
-        explicit CFileOperationCancelSink(std::function<bool()> isCancelled) : m_isCancelled(std::move(isCancelled)) {}
+        CFileOperationCancelSink(const CProgressDlg& progress, const ScannedShellFiles* files) :
+            m_progress(progress), m_files(files) {}
 
         STDMETHODIMP QueryInterface(REFIID riid, void** ppv) override
         {
@@ -610,7 +649,29 @@ HRESULT PerformCancellableOperations(IFileOperation* operation, const DWORD flag
         STDMETHODIMP PreRenameItem(DWORD, IShellItem*, LPCWSTR) override { return CancelIfRequested(); }
         STDMETHODIMP PreMoveItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return CancelIfRequested(); }
         STDMETHODIMP PreCopyItem(DWORD, IShellItem*, IShellItem*, LPCWSTR) override { return CancelIfRequested(); }
-        STDMETHODIMP PreDeleteItem(DWORD, IShellItem*) override { return CancelIfRequested(); }
+        STDMETHODIMP PreDeleteItem(DWORD, IShellItem* item) override
+        {
+            // Recheck at the shell callback because a queued entry may have changed during preparation. The scan
+            // root may be spelled in another case than the shell's path, so paths compare without case. A refusal
+            // ends the whole operation, which then reports a missing file rather than a cancellation.
+            if (m_files == nullptr || m_progress.IsCancelled()) return CancelIfRequested();
+            CComHeapPtr<wchar_t> path;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
+            {
+                const std::wstring target = Finder::MakeLongPathCompatible(path.m_pData);
+                const auto found = m_files->find(MakeLower(target));
+                if (found != m_files->end() && OpenScannedEntry(found->second, target, false,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).IsValid()) return S_OK;
+            }
+            else
+            {
+                // A device entry has no file system path; the walk verified it against the device's own listing
+                SFGAOF attributes{};
+                if (SUCCEEDED(item->GetAttributes(SFGAO_FILESYSTEM, &attributes)) &&
+                    !(attributes & SFGAO_FILESYSTEM)) return S_OK;
+            }
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        }
         STDMETHODIMP PreNewItem(DWORD, IShellItem*, LPCWSTR) override { return CancelIfRequested(); }
 
         // The shell walks the whole selection before its first item and only reports progress meanwhile
@@ -628,23 +689,18 @@ HRESULT PerformCancellableOperations(IFileOperation* operation, const DWORD flag
         STDMETHODIMP ResumeTimer() override { return S_OK; }
     };
 
-    // Without its own UI the shell operation can only be stopped through a progress sink
+    if (progress.IsCancelled()) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
     DWORD cookie = 0;
     CComPtr<IFileOperationProgressSink> sink;
-    sink.Attach(new CFileOperationCancelSink(isCancelled));
-    if (FAILED(operation->Advise(sink, &cookie)))
-    {
-        // Let the shell show its own cancellable progress rather than run an operation nobody can stop
-        cookie = 0;
-        if ((flags & FOF_SILENT) != 0)
-        {
-            const HRESULT result = operation->SetOperationFlags(flags & ~FOF_SILENT);
-            if (FAILED(result)) return result;
-        }
-    }
-
+    sink.Attach(new CFileOperationCancelSink(progress, scannedFiles));
+    if (const HRESULT result = operation->Advise(sink, &cookie); FAILED(result)) return result;
     const HRESULT result = operation->PerformOperations();
-    if (cookie != 0) operation->Unadvise(cookie);
+    operation->Unadvise(cookie);
+
+    // Cancelling Microsoft's dialog can still report success
+    BOOL aborted = FALSE;
+    if (result == COPYENGINE_E_USER_CANCELLED || ((flags & FOF_SILENT) == 0 && SUCCEEDED(result) &&
+        SUCCEEDED(operation->GetAnyOperationsAborted(&aborted)) && aborted)) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
     return result;
 }
 
@@ -652,7 +708,7 @@ HRESULT PerformCancellableOperations(IFileOperation* operation, const DWORD flag
 CComPtr<IContextMenu> GetContextMenu(const std::vector<CItem*>& items)
 {
     // Require a complete shell selection before requesting its context-menu handler
-    const CComPtr<IShellItemArray> shellItems = CreateShellItemArray(items, true);
+    const CComPtr<IShellItemArray> shellItems = CreateShellItemArray(items);
     if (shellItems == nullptr) return {};
 
     CComPtr<IContextMenu> contextMenu;

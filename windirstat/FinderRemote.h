@@ -32,6 +32,7 @@ public:
     ULONGLONG GetFileSizePhysical() const override { return Current().size; }
     ULONGLONG GetFileSizeLogical() const override { return Current().size; }
     FILETIME GetLastWriteTime() const override { return Current().modified; }
+    ULONGLONG GetIndex() const override { return Current().index; }
     FILETIME GetDirectoryTime() const { return m_directoryTime; }
     std::wstring GetFilePath() const override;
     std::wstring_view GetFileName() const override { return m_name; }
@@ -47,15 +48,15 @@ public:
 private:
     struct Entry
     {
-        std::wstring key;
-        ULONGLONG size = 0;
+        std::wstring key, tag;
+        ULONGLONG size = 0, index = 0;
         FILETIME modified{};
         bool directory = false;
     };
     struct Page
     {
         std::vector<Entry> entries;
-        std::wstring nextToken;
+        std::wstring nextToken, directoryTag;
         FILETIME directoryTime{};
     };
     const Entry& Current() const { return m_entries[m_position]; }

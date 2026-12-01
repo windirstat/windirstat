@@ -8,6 +8,9 @@
 
 #include "pch.h"
 #include "ProgressDlg.h"
+#include "SmartPointer.h"
+
+class CItem;
 
 constexpr auto signum(auto x) noexcept { return x < 0 ? -1 : x == 0 ? 0 : 1; }
 constexpr auto usignum(auto x, auto y) noexcept { return x < y ? -1 : x == y ? 0 : 1; }
@@ -75,7 +78,11 @@ bool FolderExists(const std::wstring& path) noexcept;
 bool DriveExists(const std::wstring& path, bool checkAccess = true) noexcept;
 bool IsLocalDrive(const std::wstring& path) noexcept;
 std::wstring GetVolumeName(const std::wstring& rootPath);
-bool RemoveDirectoryForce(const std::wstring& path);
+using DeletionHandle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
+using ScannedDirectoryPins = std::unordered_map<const CItem*, DeletionHandle>;
+DeletionHandle OpenScannedEntry(const CItem* item, const std::wstring& path, bool remove, DWORD share);
+bool PinScannedDirectory(CItem* dir, ScannedDirectoryPins& pins, std::vector<CItem*>& refresh);
+bool DeleteEntry(HANDLE handle);
 
 // Path utilities
 std::wstring QueryDosDevicePath(const std::wstring& drive);

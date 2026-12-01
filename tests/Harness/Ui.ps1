@@ -112,9 +112,11 @@ function Invoke-AppCommand {
 function Wait-AppIdle {
     param([object] $App, [int] $Seconds = $TimeoutSeconds)
     Wait-Until {
+        # Deletions keep a progress window open, hidden while Microsoft's dialogs show their progress
         [TestDesktop]::IsWindowEnabled($App.Window) -and
-        [TestDesktop]::Text($App.Window) -notmatch '(?:^| - )(Scanning|\d+([.,]\d+)?%)(?: |$)|\(Suspended\)'
-    } 'Scan and modal operations finish' -Seconds $Seconds -StableMilliseconds 450 | Out-Null
+        [TestDesktop]::Text($App.Window) -notmatch '(?:^| - )(Scanning|\d+([.,]\d+)?%)(?: |$)|\(Suspended\)' -and
+        -not (Get-AppDialog $App 'IDC_PROGRESS_BAR' -IncludeHidden)
+    } 'Scan, deletion, and modal operations finish' -Seconds $Seconds -StableMilliseconds 450 | Out-Null
 }
 
 function Wait-AppScanning {
@@ -123,10 +125,10 @@ function Wait-AppScanning {
 }
 
 function Get-AppDialog {
-    param([object] $App, [string] $Control)
+    param([object] $App, [string] $Control, [switch] $IncludeHidden)
     $id = if ($Control) { Get-ResourceId $Control } else { 0 }
     return @([TestDesktop]::Windows($App.Process.Id) | Where-Object {
-        [TestDesktop]::Class($_) -eq '#32770' -and [TestDesktop]::IsWindowVisible($_) -and
+        [TestDesktop]::Class($_) -eq '#32770' -and ($IncludeHidden -or [TestDesktop]::IsWindowVisible($_)) -and
         (-not $id -or [TestDesktop]::GetDlgItem($_, $id) -ne [IntPtr]::Zero)
     } | Select-Object -First 1)
 }

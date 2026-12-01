@@ -71,7 +71,6 @@ IDS_EDIT_COPY_CLIPBOARD=Kopiraj izbrano pot v odložišče.\nKopiraj pot
 IDS_ELEVATION_QUESTION=Ali želite zagnati WinDirStat z dvignjenimi privilegiji za večjo hitrost in natančnost skeniranja?
 IDS_ELEVATION_REQUIRED=neaktivno - potrebno povišanje pravic
 IDS_EMPTY_FOLDER_WARNING=Ste prepričani, da želite izbrisati vse datoteke v naslednjih mapah?
-IDS_EMPTY_RECYCLEBIN=Izprazni &koš
 IDS_EXCLUDE_DROPBOX_IGNORED=Prezrto s strani Dropboxa
 IDS_EXPAND=Raz&širi
 IDS_EXTENSION_GROUPED=Združene končnice

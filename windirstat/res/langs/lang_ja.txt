@@ -71,7 +71,6 @@ IDS_EDIT_COPY_CLIPBOARD=選択したパスをクリップボードにコピー�
 IDS_ELEVATION_QUESTION=WinDirStat を特権昇格で実行して、スキャンの速度と精度を向上させますか？
 IDS_ELEVATION_REQUIRED=非アクティブ - 管理者権限が必要
 IDS_EMPTY_FOLDER_WARNING=次のフォルダー内のすべてのファイルを削除してもよろしいですか？
-IDS_EMPTY_RECYCLEBIN=ごみ箱を空にする(&B)
 IDS_EXCLUDE_DROPBOX_IGNORED=Dropbox の無視対象
 IDS_EXPAND=展開(&A)
 IDS_EXTENSION_GROUPED=グループ化された拡張子

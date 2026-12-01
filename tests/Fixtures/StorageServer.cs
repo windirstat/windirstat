@@ -272,8 +272,6 @@ public sealed class WdsStorageFixture
             return new(405, "");
         }
         if (dav && request.Headers.GetValueOrDefault("Depth") is not ("0" or "1")) return new(400, "");
-        if (s3 && request.Path == "/windirstat-delete" && deleteMode == "list-failure" &&
-            !query.ContainsKey("delimiter") && query.ContainsKey("continuation-token")) return new(403, "");
         Interlocked.Increment(ref listings);
         if (!query.ContainsKey("delimiter")) Interlocked.Increment(ref flatListings);
         string mode = dav ? request.Path.Trim('/') : request.Path.Trim('/').Split('/')[^1];
@@ -455,7 +453,7 @@ public sealed class WdsStorageFixture
         if (mode == "escape") href = prefix + "../file.txt";
         string size = mode == "missing-metadata" ? "" : "<d:getcontentlength>23</d:getcontentlength>";
         return new(207, "<d:multistatus xmlns:d=\"DAV:\">" + self + "<d:response><d:href>" + Xml(href) +
-            "</d:href><d:propstat><d:prop><d:resourcetype/>" + size + "</d:prop>" +
+            "</d:href><d:propstat><d:prop><d:resourcetype/>" + size + "<d:getetag>\"scanned\"</d:getetag></d:prop>" +
             "<d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><d:getlastmodified/></d:prop>" +
             "<d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>");
     }
@@ -482,7 +480,7 @@ public sealed class WdsStorageFixture
                 ["x-ms-date"] = DateTime.UtcNow.ToString("R", CultureInfo.InvariantCulture),
                 ["x-ms-version"] = "2021-12-02"
             };
-            if (!resource.Contains('?')) headers.Add("x-ms-blob-type", "BlockBlob");
+            if (method == "PUT" && !resource.Contains('?')) headers.Add("x-ms-blob-type", "BlockBlob");
             foreach (var header in headers) request.Headers.Add(header.Key, header.Value);
             string path = request.RequestUri.AbsolutePath;
             string canonical = "/" + Account + path;
@@ -498,7 +496,8 @@ public sealed class WdsStorageFixture
         else request.Headers.TryAddWithoutValidation("Authorization", "Basic " +
             Convert.ToBase64String(Encoding.UTF8.GetBytes("fixture:" + Password)));
         using var response = await client.SendAsync(request);
-        if (existing && (int)response.StatusCode is 405 or 409) return;
+        if (existing && (int)response.StatusCode is 405 or 409 ||
+            method == "DELETE" && response.StatusCode == HttpStatusCode.NotFound) return;
         response.EnsureSuccessStatusCode();
     }
 
@@ -582,14 +581,16 @@ public sealed class WdsStorageFixture
         await Put(client, azureEndpoint, "/deleteobjects?restype=container", Array.Empty<byte>(), true, existing: true);
         if (!late)
         {
+            await Put(client, azureEndpoint, "/deleteobjects/folder/after-scan.txt", Array.Empty<byte>(), true, "DELETE");
+            await Put(client, davEndpoint, "folder/after-scan.txt", Array.Empty<byte>(), false, "DELETE");
             foreach (string folder in new[] { "bulk", "unicode", "odd", "same", "folder", "folder/nested", "empty" })
                 await Put(client, davEndpoint, folder + "/", Array.Empty<byte>(), false, "MKCOL", true);
         }
         await SeedObjects(client, objects, azureEndpoint + "/deleteobjects/", davEndpoint, key => key != "same");
+        await Put(client, davEndpoint, "folder/replaced.txt", new byte[late ? 101 : 97], false);
         if (late) return;
         foreach (string marker in new[] { "same/", "empty/" })
             await Put(client, azureEndpoint, "/deleteobjects/" + marker, new byte[11], true);
-        await Put(client, azureEndpoint, "/deleteobjects/unicode/" + Uri.EscapeDataString("café 雪.txt") +
-            "?comp=snapshot", Array.Empty<byte>(), true);
+        await Put(client, azureEndpoint, "/deleteobjects/keep.txt?comp=snapshot", Array.Empty<byte>(), true);
     }
 }

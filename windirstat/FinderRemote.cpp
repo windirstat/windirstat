@@ -539,11 +539,6 @@ static RemoteAzureSpec RemoteAzureAuthorize(StorageSource& source, const RemoteT
     const std::wstring version = L"2021-12-02";
     std::wstring headers = L"x-ms-date: " + std::wstring(date) + L"\r\n";
     std::wstring canonicalHeaders = L"x-ms-date:" + std::wstring(date) + L"\n";
-    if (deleting)
-    {
-        headers += L"x-ms-delete-snapshots: include\r\n";
-        canonicalHeaders += L"x-ms-delete-snapshots:include\n";
-    }
     if (!subrequest)
     {
         headers += L"x-ms-version: " + version + L"\r\n";
@@ -663,10 +658,10 @@ static DWORD RemoteDavStatus(const RemoteXml* element)
 
 FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
 {
-    // Request just the collection when looking up its date; enumerate one level for a scan.
+    // Entity tags let a deletion require the version that was listed.
     const std::string body = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-        "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getcontentlength/>"
-        "<d:getlastmodified/></d:prop></d:propfind>";
+        "<d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/>"
+        "<d:getetag/></d:prop></d:propfind>";
     const auto& credentials = m_source->credentials;
     RemoteCheck(!credentials.user.empty() && !credentials.secret.empty(), ERROR_LOGON_FAILURE);
     const auto response = RemoteRequest(*m_source, m_target.endpoint,
@@ -706,6 +701,18 @@ FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
                 RemoteCheck(!hasSize); hasSize = true;
                 entry.size = RemoteSize(size);
             }
+            if (const auto* tag = properties->Child(L"getetag", L"DAV:"))
+            {
+                // A weak tag names the same version as its strong form, which a later listing may report instead.
+                // Only a tag of plain printable characters can be sent back to guard a deletion.
+                const std::wstring_view opaque = std::wstring_view(tag->text).starts_with(L"W/") ?
+                    std::wstring_view(tag->text).substr(2) : std::wstring_view(tag->text);
+                entry.index = XXH3_64bits(opaque.data(), opaque.size() * sizeof(wchar_t));
+                if (opaque.size() >= 2 && opaque.front() == L'"' && opaque.back() == L'"' &&
+                    std::ranges::all_of(opaque.substr(1, opaque.size() - 2),
+                        [](const wchar_t c) { return c > 0x20 && c < 0x7F && c != L'"' && c != L']'; }))
+                    entry.tag = tag->text;
+            }
             if (const auto* modified = properties->Child(L"getlastmodified", L"DAV:"))
                 entry.modified = RemoteTime(modified);
         }
@@ -716,7 +723,11 @@ FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
             if (!entry.key.empty() && entry.key.ends_with(L'/')) entry.key.pop_back();
             if (entry.key + L"/" == m_target.prefix || entry.key.empty() && m_target.prefix.empty())
             {
-                RemoteCheck(!self); self = true; page.directoryTime = entry.modified; return;
+                RemoteCheck(!self);
+                self = true;
+                page.directoryTime = entry.modified;
+                page.directoryTag = std::move(entry.tag);
+                return;
             }
         }
         RemoteCheck(entry.key.starts_with(m_target.prefix) && entry.key.size() > m_target.prefix.size() &&
@@ -906,62 +917,6 @@ std::wstring FinderRemote::GetFilePath() const
     return target.ToString();
 }
 
-struct RemoteDeleteObject
-{
-    std::wstring key;
-    bool directory = false;
-};
-
-// Discovered file keys are spooled to disk in listing order; the few directory objects are ordered in memory.
-class RemoteDeletePlan final
-{
-    SmartPointer<HANDLE, decltype(&CloseHandle)> m_spool{ CloseHandle, INVALID_HANDLE_VALUE };
-    std::vector<std::wstring> m_directories;
-    size_t m_directory = 0;
-
-public:
-    RemoteDeletePlan()
-    {
-        wchar_t directory[MAX_PATH]{}, path[MAX_PATH]{};
-        const DWORD length = GetTempPath(MAX_PATH, directory);
-        RemoteCheck(length > 0 && length < MAX_PATH && GetTempFileName(directory, L"wds", 0, path), GetLastError());
-        m_spool = CreateFile(path, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
-            FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-        if (m_spool == INVALID_HANDLE_VALUE) { DeleteFile(path); RemoteCheck(false, GetLastError()); }
-    }
-    void Add(const std::wstring& key, const bool directory)
-    {
-        RemoteCheck(key.size() <= std::numeric_limits<USHORT>::max());
-        if (directory) { m_directories.push_back(key); return; }
-        const DWORD length = static_cast<DWORD>(key.size());
-        DWORD count = 0;
-        RemoteCheck(WriteFile(m_spool, &length, sizeof(length), &count, nullptr) && count == sizeof(length) &&
-            WriteFile(m_spool, key.data(), length * sizeof(wchar_t), &count, nullptr) &&
-            count == length * sizeof(wchar_t), GetLastError());
-    }
-    void Finish()
-    {
-        // Directory objects are removed deepest first, after every file.
-        std::ranges::sort(m_directories, [](const std::wstring& lhs, const std::wstring& rhs)
-        {
-            return lhs.size() != rhs.size() ? lhs.size() > rhs.size() : lhs < rhs;
-        });
-        RemoteCheck(SetFilePointerEx(m_spool, {}, nullptr, FILE_BEGIN), GetLastError());
-    }
-    std::optional<RemoteDeleteObject> Next()
-    {
-        DWORD length = 0, count = 0;
-        RemoteCheck(ReadFile(m_spool, &length, sizeof(length), &count, nullptr), GetLastError());
-        if (count == 0 && m_directory == m_directories.size()) return {};
-        if (count == 0) return RemoteDeleteObject{ m_directories[m_directory++], true };
-        RemoteCheck(count == sizeof(length) && length <= std::numeric_limits<USHORT>::max());
-        RemoteDeleteObject object{ std::wstring(length, L'\0') };
-        RemoteCheck(ReadFile(m_spool, object.key.data(), length * sizeof(wchar_t), &count, nullptr) &&
-            count == length * sizeof(wchar_t));
-        return object;
-    }
-};
-
 static std::optional<std::string> RemoteXmlKey(const std::wstring& key)
 {
     if (key.contains(L'\uFFFE') || key.contains(L'\uFFFF')) return {};
@@ -982,12 +937,12 @@ static std::optional<std::string> RemoteXmlKey(const std::wstring& key)
 }
 
 static bool RemoteS3DeleteBatch(StorageSource& source, const RemoteTarget& target,
-    const std::vector<RemoteDeleteObject>& objects, CProgressDlg* progress)
+    const std::vector<std::wstring>& objects, CProgressDlg* progress)
 {
     std::string body = "<Delete xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">";
     for (const auto& object : objects)
     {
-        const auto key = RemoteXmlKey(object.key);
+        const auto key = RemoteXmlKey(object);
         if (!key) return false;
         body += "<Object><Key>" + *key + "</Key></Object>";
     }
@@ -1000,7 +955,7 @@ static bool RemoteS3DeleteBatch(StorageSource& source, const RemoteTarget& targe
     const auto document = RemoteReadXml(response.body, nullptr, progress);
     RemoteCheck(document.name == L"DeleteResult");
     std::unordered_set<std::wstring> pending;
-    for (const auto& object : objects) pending.insert(object.key);
+    for (const auto& object : objects) pending.insert(object);
     std::wstring errors;
     for (const auto& result : document.children)
     {
@@ -1022,7 +977,7 @@ static bool RemoteS3DeleteBatch(StorageSource& source, const RemoteTarget& targe
 }
 
 static bool RemoteAzureDeleteBatch(StorageSource& source, const RemoteTarget& target,
-    const std::vector<RemoteDeleteObject>& objects, CProgressDlg* progress)
+    const std::vector<std::wstring>& objects, CProgressDlg* progress)
 {
     // A parent batch requires write permission in addition to each blob's delete permission.
     if (const auto sas = RemoteSasToken(source.credentials.secret); !sas.empty())
@@ -1039,7 +994,7 @@ static bool RemoteAzureDeleteBatch(StorageSource& source, const RemoteTarget& ta
     std::string body;
     for (const auto [index, object] : std::views::enumerate(objects))
     {
-        const auto request = RemoteAzureAuthorize(source, target, L"DELETE", object.key, {}, {}, {}, true);
+        const auto request = RemoteAzureAuthorize(source, target, L"DELETE", object, {}, {}, {}, true);
         body += "--" + boundary + "\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n" +
             "Content-ID: " + std::to_string(index) + "\r\n\r\nDELETE " + RemoteUtf8(request.resource) +
             " HTTP/1.1\r\n" + RemoteUtf8(request.headers) + "Content-Length: 0\r\n\r\n";
@@ -1086,7 +1041,7 @@ static bool RemoteAzureDeleteBatch(StorageSource& source, const RemoteTarget& ta
         RemoteCheck(sscanf_s(part.c_str() + headerEnd + 4, "HTTP/%u.%u %u", &major, &minor, &status) == 3);
         if (status != 202 && status != 204 && status != 404)
         {
-            auto identity = target; identity.prefix = objects[index].key;
+            auto identity = target; identity.prefix = objects[index];
             const auto content = part.find("\r\n\r\n", headerEnd + 4);
             const auto detail = content == part.npos ? L"" : RemoteErrorBody(part.substr(content + 4));
             if (errors.size() < 4096) errors += identity.ToString() + std::format(L": HTTP {} {}\n", status, detail);
@@ -1107,7 +1062,7 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
         const CItem* root;
         RemoteTarget target;
         std::shared_ptr<StorageSource> source;
-        std::unique_ptr<RemoteDeletePlan> plan;
+        std::vector<const CItem*> files, folders;
         std::vector<CItem*> selected;
     };
     std::vector<Group> groups;
@@ -1115,7 +1070,7 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
     std::wstring failingPath;
     try
     {
-        // Validate selections and retain each root's credential scope before discovering remote members.
+        // Keep selections and their scanned files within the original credential scope.
         const std::unordered_set<const CItem*> selection(items.begin(), items.end());
         for (auto* item : items)
         {
@@ -1126,129 +1081,212 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
             RemoteCheck(item->IsTypeOrFlag(ITF_REMOTE) && !item->IsScanRoot() && target && root &&
                 target->SameConnection(*root) && !target->prefix.empty() && target->prefix.starts_with(root->prefix) &&
                 (!emptyOnly || directory), ERROR_NOT_SUPPORTED);
-
-            // A selected ancestor already covers every key beneath it.
-            const CItem* parent = item->GetParent();
-            while (parent != nullptr && !selection.contains(parent)) parent = parent->GetParent();
-            if (parent != nullptr) continue;
             auto group = std::ranges::find(groups, item->GetEnumRoot(), &Group::root);
             if (group == groups.end())
             {
                 groups.push_back({ item->GetEnumRoot(), *root, StorageSource::Open(item->GetEnumRoot()->GetNameView()),
-                    std::make_unique<RemoteDeletePlan>(), {} });
+                    {}, {}, {} });
                 group = groups.end() - 1;
             }
             RemoteCheck(group->source != nullptr, ERROR_INVALID_NAME);
             group->selected.push_back(item);
         }
 
-        // Complete every selected prefix's discovery before issuing any destructive request.
+        // Only file nodes represent deletable objects. A prefix or WebDAV collection can contain unseen members, so a
+        // collection is removed only once nothing is left in it.
         for (auto& group : groups)
         {
-            for (const auto* item : group.selected)
+            std::vector<const CItem*> pending(group.selected.begin(), group.selected.end());
+            while (!pending.empty())
             {
-                failingPath = item->GetPath();
-                FinderRemote finder(group.source, nullptr);
-                finder.m_target = *StorageSource::Parse(failingPath);
-                finder.m_progress = progress;
-                const bool directory = item->IsTypeOrFlag(IT_DIRECTORY);
-                const auto& target = finder.m_target;
-                if (target.protocol == RemoteProtocol::WebDav)
+                if (progress->IsCancelled()) throw RemoteInterrupted{};
+                const CItem* item = pending.back();
+                pending.pop_back();
+                if (item->IsTypeOrFlag(IT_DIRECTORY))
                 {
-                    // Collection deletion includes descendants; emptying uses current immediate members.
-                    if (emptyOnly)
-                    {
-                        finder.LoadPage();
-                        for (const auto& object : finder.m_entries)
-                            group.plan->Add(object.key + (object.directory ? L"/" : L""), object.directory);
-                    }
-                    else group.plan->Add(target.prefix, directory);
+                    if (group.target.protocol == RemoteProtocol::WebDav && !(emptyOnly && selection.contains(item)))
+                        group.folders.push_back(item);
+                    pending.append_range(item->GetChildren());
+                    continue;
                 }
-                else if (directory)
-                {
-                    do
-                    {
-                        finder.LoadPage(true);
-                        for (const auto& object : finder.m_entries)
-                        {
-                            if (emptyOnly && (object.key == target.prefix ||
-                                object.directory && object.key + L"/" == target.prefix)) continue;
-                            group.plan->Add(object.key, object.directory);
-                        }
-                    } while (finder.m_more);
-                }
-                else group.plan->Add(target.prefix, false);
+                if (!item->IsTypeOrFlag(IT_FILE)) continue;
+
+                // An empty-name object is the selected prefix's own marker, which Empty Folder preserves.
+                if (emptyOnly && item->GetNameView().empty() && selection.contains(item->GetParent())) continue;
+                group.files.push_back(item);
             }
-            group.plan->Finish();
         }
 
-        // Reconcile completed plans, including stale selections whose remote contents are already absent.
+        // Refresh each attempted selection, including missing objects and folders with surviving members.
         for (auto& group : groups)
         {
             if (progress->IsCancelled()) throw RemoteInterrupted{};
             refresh.append_range(group.selected);
             failingPath = group.selected.front()->GetPath();
+            const auto keyOf = [&group](const CItem* item)
+            {
+                auto target = StorageSource::Parse(item->GetPath());
+                RemoteCheck(target && target->SameConnection(group.target) && !target->prefix.empty() &&
+                    target->prefix.starts_with(group.target.prefix), ERROR_INVALID_NAME);
+                return std::move(target->prefix);
+            };
 
-            // Each discovered identity is sent once; never retry an ambiguous destructive response.
-            for (auto pending = group.plan->Next(); pending;)
+            if (group.target.protocol == RemoteProtocol::WebDav)
+            {
+                // One listing per collection confirms its scanned files, by ETag where the server has one or else by
+                // size and date, and each deletion requires the listed version.
+                const auto list = [&](const CItem* folder) -> std::optional<Page>
+                {
+                    const auto target = StorageSource::Parse(folder->GetPath());
+                    RemoteCheck(target && target->SameConnection(group.target), ERROR_INVALID_NAME);
+                    FinderRemote finder(group.source, nullptr);
+                    finder.m_target = *target;
+                    finder.m_progress = progress;
+                    try { return finder.ReadWebDavPage(); }
+                    catch (const RemoteFailure& failure) { if (!failure.missing) throw; }
+                    return std::nullopt;
+                };
+                // A server may weaken the tag of a version changed within the last second. Once that second passes,
+                // the strong form of the tag names the same version, which a deletion can then require exactly.
+                const auto settle = [&]
+                {
+                    for (const auto until = GetTickCount64() + 1100; GetTickCount64() < until; Sleep(50))
+                        if (progress->IsCancelled()) throw RemoteInterrupted{};
+                };
+                const auto remove = [&](const std::wstring& key, const std::wstring& tag, const FILETIME& modified,
+                    const bool collection)
+                {
+                    // An entity tag guards with If-Match, and a date where the server has no tag
+                    std::wstring condition = tag.empty() ? L"" :
+                        L"If-Match: " + tag.substr(tag.starts_with(L"W/") ? 2 : 0) + L"\r\n";
+                    SYSTEMTIME time{};
+                    wchar_t date[WINHTTP_TIME_FORMAT_BUFSIZE]{};
+                    if (condition.empty() && std::bit_cast<ULONGLONG>(modified) != 0 &&
+                        FileTimeToSystemTime(&modified, &time) && WinHttpTimeFromSystemTime(&time, date))
+                        condition = L"If-Unmodified-Since: " + std::wstring(date) + L"\r\n";
+                    auto identity = group.target;
+                    identity.prefix = key;
+                    failingPath = identity.ToString();
+                    if (condition.empty() && collection) return;
+                    RemoteCheck(!condition.empty(), ERROR_NOT_SUPPORTED);
+
+                    // A collection deletion always reaches its members, so it is requested only once it is empty
+                    const auto response = RemoteRequest(*group.source, group.target.endpoint,
+                        L"/" + RemoteEncodePath(key), L"DELETE", condition + (collection ? L"" : L"Depth: 0\r\n"), {},
+                        nullptr, group.source->credentials, progress);
+                    if (response.status == 207)
+                    {
+                        // A WebDAV multistatus can report partial deletion failures within a collection.
+                        const auto document = RemoteReadXml(response.body, nullptr, progress);
+                        RemoteCheck(document.name == L"multistatus" && document.space == L"DAV:");
+                        for (const auto& member : document.children)
+                        {
+                            if (member.name != L"response" || member.space != L"DAV:") continue;
+                            const DWORD status = RemoteDavStatus(member.Child(L"status", L"DAV:"));
+                            if (status < 200 || status >= 300) RemoteStatus(status, 204);
+                        }
+                    }
+                    // A failed precondition means the entry changed after its listing, so it stays
+                    else if (response.status != 200 && response.status != 404 && response.status != 412)
+                        RemoteStatus(response, 204);
+                };
+
+                std::unordered_map<const CItem*, std::vector<const CItem*>> byFolder;
+                for (const CItem* file : group.files) byFolder[file->GetParent()].push_back(file);
+                for (const auto& [folder, files] : byFolder)
+                {
+                    const auto page = list(folder);
+                    std::unordered_map<std::wstring_view, const Entry*> listed;
+                    if (page) for (const auto& entry : page->entries) listed.emplace(entry.key, &entry);
+                    std::vector<std::pair<std::wstring, const Entry*>> unchanged;
+                    bool weak = false;
+                    for (const CItem* file : files)
+                    {
+                        std::wstring key = keyOf(file);
+                        const auto found = listed.find(key);
+                        const Entry* entry = found == listed.end() ? nullptr : found->second;
+                        const FILETIME scanned = file->GetLastChange();
+                        if (entry != nullptr && !entry->directory && entry->index == file->GetIndex() &&
+                            entry->size == file->GetSizeLogical() &&
+                            (entry->index != 0 || CompareFileTime(&entry->modified, &scanned) == 0))
+                        {
+                            weak |= entry->tag.starts_with(L"W/");
+                            unchanged.emplace_back(std::move(key), entry);
+                        }
+                        else progress->Increment();
+                    }
+                    if (weak) settle();
+                    for (const auto& [key, entry] : unchanged)
+                    {
+                        if (progress->IsCancelled()) throw RemoteInterrupted{};
+                        remove(key, entry->tag, entry->modified, false);
+                        progress->Increment();
+                    }
+                }
+
+                // Remove the collections the deletion emptied, a level at a time from the deepest
+                const auto depth = [&group](const CItem* folder)
+                {
+                    size_t levels = 0;
+                    for (; folder != group.root; folder = folder->GetParent()) ++levels;
+                    return levels;
+                };
+                std::ranges::stable_sort(group.folders, std::ranges::greater{}, depth);
+                const auto sameDepth = [&](const CItem* a, const CItem* b) { return depth(a) == depth(b); };
+                for (const auto level : group.folders | std::views::chunk_by(sameDepth))
+                {
+                    std::vector<std::pair<const CItem*, Page>> empty;
+                    bool weak = false;
+                    for (const CItem* folder : level)
+                    {
+                        auto page = list(folder);
+                        if (!page || !page->entries.empty()) continue;
+                        weak |= page->directoryTag.starts_with(L"W/");
+                        empty.emplace_back(folder, std::move(*page));
+                    }
+                    if (weak) settle();
+                    for (const auto& [folder, page] : empty)
+                    {
+                        if (progress->IsCancelled()) throw RemoteInterrupted{};
+                        remove(keyOf(folder), page.directoryTag, page.directoryTime, true);
+                    }
+                }
+                continue;
+            }
+
+            // Decode only the current batch. Never retry an ambiguous destructive response.
+            const auto limit = group.target.protocol == RemoteProtocol::S3 ? 1000 : 256;
+            for (const auto chunk : group.files | std::views::chunk(limit))
             {
                 if (progress->IsCancelled()) throw RemoteInterrupted{};
-                std::vector<RemoteDeleteObject> batch{ *pending };
-                const auto limit = group.target.protocol == RemoteProtocol::S3 ? 1000u : 256u;
-                auto next = group.plan->Next();
-                if (group.source->capabilities.batchDelete && !pending->directory)
-                    while (next && !next->directory && batch.size() < limit)
-                    {
-                        batch.push_back(std::move(*next));
-                        next = group.plan->Next();
-                    }
-                const bool tryBatch = batch.size() > 1 && group.source->capabilities.batchDelete;
-                const bool batched = tryBatch && (group.target.protocol == RemoteProtocol::S3 ?
-                    RemoteS3DeleteBatch(*group.source, group.target, batch, progress) :
-                    group.target.protocol == RemoteProtocol::Azure &&
-                    RemoteAzureDeleteBatch(*group.source, group.target, batch, progress));
-                if (batched) { pending = std::move(next); continue; }
-                for (const auto& entry : batch)
+                std::vector<std::wstring> keys;
+                keys.reserve(chunk.size());
+                for (const CItem* file : chunk) keys.push_back(keyOf(file));
+                if (keys.size() > 1 && group.source->capabilities.batchDelete &&
+                    (group.target.protocol == RemoteProtocol::S3 ?
+                        RemoteS3DeleteBatch(*group.source, group.target, keys, progress) :
+                        RemoteAzureDeleteBatch(*group.source, group.target, keys, progress))) continue;
+
+                for (const auto& key : keys)
                 {
                     if (progress->IsCancelled()) throw RemoteInterrupted{};
-                    const auto& object = entry;
-                    auto identity = group.target; identity.prefix = object.key;
+                    auto identity = group.target;
+                    identity.prefix = key;
                     failingPath = identity.ToString();
                     if (group.target.protocol == RemoteProtocol::S3)
                     {
                         const auto response = RemoteS3Request(*group.source, group.target, L"DELETE",
-                            L"/" + group.target.bucket + L"/" + RemoteEncodePath(object.key), {}, nullptr, progress);
+                            L"/" + group.target.bucket + L"/" + RemoteEncodePath(key), {}, nullptr, progress);
                         if (response.status != 404) RemoteStatus(response, 204);
-                    }
-                    else if (group.target.protocol == RemoteProtocol::Azure)
-                    {
-                        const auto response = RemoteAzureRequest(*group.source, group.target, L"DELETE",
-                            object.key, {}, nullptr, progress);
-                        if (response.status != 404) RemoteStatus(response, 202);
                     }
                     else
                     {
-                        const auto& credentials = group.source->credentials;
-                        RemoteCheck(!credentials.user.empty() && !credentials.secret.empty(), ERROR_LOGON_FAILURE);
-                        const auto response = RemoteRequest(*group.source, group.target.endpoint,
-                            L"/" + RemoteEncodePath(object.key), L"DELETE", {}, {}, nullptr, credentials, progress);
-                        if (response.status == 207)
-                        {
-                            // A WebDAV multistatus can report partial deletion failures within a collection.
-                            const auto document = RemoteReadXml(response.body, nullptr, progress);
-                            RemoteCheck(document.name == L"multistatus" && document.space == L"DAV:");
-                            for (const auto& member : document.children)
-                            {
-                                if (member.name != L"response" || member.space != L"DAV:") continue;
-                                const DWORD status = RemoteDavStatus(member.Child(L"status", L"DAV:"));
-                                if (status < 200 || status >= 300) RemoteStatus(status, 204);
-                            }
-                        }
-                        else if (response.status != 200 && response.status != 404) RemoteStatus(response, 204);
+                        const auto response = RemoteAzureRequest(*group.source, group.target, L"DELETE",
+                            key, {}, nullptr, progress);
+                        if (response.status != 404) RemoteStatus(response, 202);
                     }
                     progress->Increment();
                 }
-                pending = std::move(next);
             }
         }
         return { {}, std::move(refresh) };

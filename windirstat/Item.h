@@ -176,6 +176,7 @@ public:
     void AddChild(CItem* child, bool addOnly = false);
     void RemoveChild(CItem* child) const;
     static void RemoveChildren(const std::unordered_set<CItem*>& children);
+    static void PruneNested(std::vector<CItem*>& items);
     void RemoveAllChildren() const;
 
     // Size & Statistics

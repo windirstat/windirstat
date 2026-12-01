@@ -626,21 +626,30 @@ ULONGLONG CItem::GetProgressPos() const
 
 CItem* CItem::FindRecyclerItem() const
 {
-    CItem* drive = GetParentDrive();
-    if (drive == nullptr) return nullptr;
+    constexpr std::wstring_view names[] = { L"$RECYCLE.BIN", L"RECYCLER", L"RECYCLED" };
+    const auto same = [](const std::wstring_view name, const std::wstring_view bin)
+    {
+        return name.size() == bin.size() && StartsWithNoCase(name, bin);
+    };
+    CItem* root = GetEnumRoot();
+
+    // A folder scan can start inside the volume's Recycle Bin.
+    if (!root->IsTypeOrFlag(IT_DRIVE))
+    {
+        auto path = root->GetNameView();
+        if (!root->SupportsFilesystemApis() || path.size() < 3 || path.substr(1, 2) != L":\\") return nullptr;
+        path.remove_prefix(3);
+        const auto folder = path.substr(0, path.find(L'\\'));
+        return std::ranges::any_of(names, [&](const auto bin) { return same(folder, bin); }) ? root : nullptr;
+    }
 
     // There is no cross-platform way to consistently identify the recycle bin
     // so attempt to find an item with the most probable values
-    for (const std::wstring_view possible :
-        { std::wstring_view(L"$RECYCLE.BIN"), std::wstring_view(L"RECYCLER"), std::wstring_view(L"RECYCLED") })
+    for (const auto possible : names)
     {
-        for (const auto& child : drive->GetChildren())
+        for (const auto& child : root->GetChildren())
         {
-            if (child->IsTypeOrFlag(IT_DIRECTORY) &&
-                _wcsicmp(child->GetNameView().data(), possible.data()) == 0)
-            {
-                return child;
-            }
+            if (child->IsTypeOrFlag(IT_DIRECTORY) && same(child->GetNameView(), possible)) return child;
         }
     }
 

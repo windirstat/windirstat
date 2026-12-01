@@ -532,6 +532,31 @@ void CMainFrame::InvokeInMessageThread(std::function<void()> callback) const
     else Get()->SendMessage(WM_CALLBACKUI, 0, &callback);
 }
 
+bool CMainFrame::RouteCommand(const UINT nID, const int nCode, void* pExtra, const bool execute)
+{
+    // While deletions run, the only operations left are further deletions
+    if (const auto* model = CWinDirStatModel::Get(); model != nullptr && model->IsDeleting() &&
+        (nCode == CommandCode || nCode == UpdateCode) &&
+        nID != ID_CLEANUP_DELETE && nID != ID_CLEANUP_DELETE_BIN && nID != ID_CLEANUP_EMPTY_FOLDER)
+    {
+        if (nCode == UpdateCode && pExtra != nullptr) static_cast<CCmdUI*>(pExtra)->Enable(false);
+        return true;
+    }
+    return CFrameWnd::RouteCommand(nID, nCode, pExtra, execute);
+}
+
+bool CMainFrame::PreprocessMessage(MSG* pMsg)
+{
+    // Escape cancels running deletions, whose progress dialog leaves the keyboard with this window
+    if (auto* model = CWinDirStatModel::Get(); pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_ESCAPE &&
+        model != nullptr && model->IsDeleting())
+    {
+        model->CancelDeletions(false);
+        return true;
+    }
+    return CFrameWnd::PreprocessMessage(pMsg);
+}
+
 void CMainFrame::OnClose()
 {
     if (m_shuttingDown) return;
@@ -539,6 +564,9 @@ void CMainFrame::OnClose()
 
     // Mark process as shutting down
     m_shuttingDown = true;
+
+    // Stop deletions before the tree they read goes away
+    CWinDirStatModel::Get()->CancelDeletions(true);
 
     // Suspend the scan and wait for scan to complete
     CWinDirStatModel::Get()->StopScanningEngine(CWinDirStatModel::Abort);

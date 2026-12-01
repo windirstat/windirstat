@@ -37,13 +37,17 @@ public:
     ~CProgressDlg() override = default;
 
     INT_PTR ShowModal() override;
+    // Run the task without blocking the owner, starting hidden for the task to show; when it ends, `again` decides on
+    // the UI thread whether to run it once more, and `closed` runs after the dialog closes
+    bool ShowModeless(std::function<bool()> again, std::function<void()> closed);
     bool WasCancelled() const noexcept { return m_cancelRequested.load(); }
 
     // Methods for task lambda to interact with the dialog
     bool IsCancelled() const noexcept { return m_cancelRequested.load(); }
-    ULONGLONG Increment() noexcept { return ++m_current; }
-    void SetProgress(const ULONGLONG current) noexcept { m_current = current; }
-    ULONGLONG GetTotal() const noexcept { return m_total; }
+    void Increment() noexcept { ++m_current; }
+    // Queued work joins the total at once; starting the next batch keeps the count of the one before it
+    void Queue(ULONGLONG estimate);
+    void NextBatch(ULONGLONG estimate);
     bool HasFlag(const Flags flag) const noexcept
     {
         return (std::to_underlying(m_flags) & std::to_underlying(flag)) != 0;
@@ -53,6 +57,7 @@ protected:
     enum : std::uint8_t { IDD = IDD_PROGRESS };
 
     bool OnInitDialog() override;
+    void OnOK() override;
 
 public:
     static std::span<const RouteEntry> Routes();
@@ -63,6 +68,8 @@ protected:
 
 private:
     void StartWorkerThread();
+    void UpdateDisplay();
+    void CloseModeless();
 
     std::wstring m_message;
     std::function<void(CProgressDlg*)> m_task;
@@ -72,9 +79,14 @@ private:
     CButton m_cancelButton;
 
     std::atomic<bool> m_cancelRequested = false;
+    std::mutex m_progressMutex;
     std::atomic<ULONGLONG> m_current = 0;
-    const ULONGLONG m_total = 0;
+    ULONGLONG m_total = 0;
+    ULONGLONG m_done = 0;
+    ULONGLONG m_queued = 0;
     const Flags m_flags = Flags::None;
+    std::function<bool()> m_again;
+    std::function<void()> m_closed;
 
     std::jthread m_workerThread;
     static constexpr UINT_PTR TIMER_ID = 1;

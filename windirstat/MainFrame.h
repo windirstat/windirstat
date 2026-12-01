@@ -162,6 +162,8 @@ public:
 
     void InitialShowWindow();
     void InvokeInMessageThread(std::function<void()> callback) const;
+    bool RouteCommand(UINT nID, int nCode, void* pExtra, bool execute = true) override;
+    bool PreprocessMessage(MSG* pMsg) override;
 
     void RestoreVisualizationPane(bool force = false);
     void ExpandFileTabbedView();
@@ -199,8 +201,6 @@ public:
     LOGICAL_FOCUS GetLogicalFocus() const { return m_logicalFocus; }
     void MoveFocus(LOGICAL_FOCUS logicalFocus);
     void UpdatePaneText();
-
-    static void QueryRecycleBin(ULONGLONG& items, ULONGLONG& bytes);
 
     bool OnCreateClient() override;
     bool PreCreateWindow(CREATESTRUCT& cs) override;

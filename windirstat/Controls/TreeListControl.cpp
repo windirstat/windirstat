@@ -332,10 +332,10 @@ void CTreeListControl::OnItemDoubleClick(const int i)
     // Get the linked item (for most controls this is the same as the tree item)
     const auto* item = treeItem->GetLinkedItem();
 
-    // If it's a file, open it
+    // If it's a file, open it unless deletions still run
     if (item != nullptr && item->IsTypeOrFlag(IT_FILE))
     {
-        CWinDirStatModel::OpenItem(item);
+        if (!CWinDirStatModel::Get()->IsDeleting()) CWinDirStatModel::OpenItem(item);
     }
     else
     {

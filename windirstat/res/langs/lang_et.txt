@@ -71,7 +71,6 @@ IDS_EDIT_COPY_CLIPBOARD=Kopeeri valitud tee lõikelauale.\nKopeeri tee
 IDS_ELEVATION_QUESTION=Kas soovite WinDirStat‑i käivitada tõstetud õigustega, et parandada skannimise kiirust ja täpsust?
 IDS_ELEVATION_REQUIRED=mitteaktiivne - õiguste tõstmine nõutav
 IDS_EMPTY_FOLDER_WARNING=Kas olete kindel, et soovite kustutada kõik failid järgmistest kaustadest?
-IDS_EMPTY_RECYCLEBIN=T&ühjenda Prügikast
 IDS_EXCLUDE_DROPBOX_IGNORED=Dropboxi poolt eiratud
 IDS_EXPAND=&Laienda
 IDS_EXTENSION_GROUPED=Rühmitatud faililaiendid

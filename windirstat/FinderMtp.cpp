@@ -267,9 +267,15 @@ bool FinderMtp::FindNext()
         m_shellPath.clear();
         m_shellPidl = nullptr;
 
+        // The enumerator ends with S_FALSE; any other result leaves the listing incomplete
         CComPtr<IShellItem> shellItem;
         ULONG fetched = 0;
-        if (m_items->Next(1, &shellItem, &fetched) != S_OK) return false;
+        if (const HRESULT result = m_items->Next(1, &shellItem, &fetched); result != S_OK)
+        {
+            m_result = result == S_FALSE ? ScanResult{ ScanOutcome::Complete, {} } :
+                ScanResult{ ScanOutcome::EnumerationError, m_basePath + L": " + TranslateError(result) };
+            return false;
+        }
 
         CComQIPtr<IShellItem2> properties(shellItem);
         if (!properties) continue;
@@ -322,12 +328,21 @@ bool FinderMtp::FindFile(const CItem* item)
     m_name.clear();
     m_shellPath.clear();
     m_shellPidl = nullptr;
+    m_result = { ScanOutcome::EnumerationError, {} };
     if (!item || !m_com) return false;
 
-    // Bind the resolved Shell item to a child enumerator and return its first usable entry.
-    const CComPtr<IShellItem2> shellItem = FinderMtpResolve(item->GetIndex());
-    if (!shellItem || FAILED(shellItem->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&m_items)))) return false;
+    // Bind the resolved Shell item to a child enumerator and return its first usable entry. A failure leaves the
+    // listing incomplete rather than empty.
     m_basePath = item->GetPath();
+    const CComPtr<IShellItem2> shellItem = FinderMtpResolve(item->GetIndex());
+    const HRESULT result = shellItem ? shellItem->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&m_items)) :
+        HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    if (FAILED(result))
+    {
+        m_result = { shellItem ? ScanOutcome::EnumerationError : ScanOutcome::Missing,
+            m_basePath + L": " + TranslateError(result) };
+        return false;
+    }
     return FindNext();
 }
 

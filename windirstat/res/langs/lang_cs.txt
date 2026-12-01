@@ -71,7 +71,6 @@ IDS_EDIT_COPY_CLIPBOARD=Zkopíruje vybranou cestu do schránky.\nKopírovat cest
 IDS_ELEVATION_QUESTION=Chcete spustit WinDirStat s oprávněními správce pro zvýšení rychlosti prohledávání a přesnosti?
 IDS_ELEVATION_REQUIRED=neaktivní - vyžadováno zvýšení oprávnění
 IDS_EMPTY_FOLDER_WARNING=Opravdu chcete smazat všechny soubory v následujících složkách?
-IDS_EMPTY_RECYCLEBIN=V&ysypat koš
 IDS_EXCLUDE_DROPBOX_IGNORED=Ignorováno Dropboxem
 IDS_EXPAND=&Rozbalit
 IDS_EXTENSION_GROUPED=Seskupené přípony

@@ -200,16 +200,15 @@ void CWinDirStatModel::OnUpdateCompressionHandler(CCmdUI* pCmdUI)
 {
     // Defer to standard update handler for initial value
     OnUpdateCentralHandler(pCmdUI);
-    if (pCmdUI->m_menu == nullptr) return;
+    if (pCmdUI->m_menu == nullptr || !pCmdUI->m_menu.IsItemEnabled(pCmdUI->m_nID, CMenu::ItemLookup::Command)) return;
 
-    // See if each path supports available compression options
-    bool allow = pCmdUI->m_menu.IsItemEnabled(pCmdUI->m_nID, CMenu::ItemLookup::Command);
+    // See if each selected volume supports available compression options; resolving a volume is slow per item
+    std::unordered_set<const CItem*> volumes;
     for (const auto& item : GetSelectedItemsView())
     {
-        allow &= CompressFileAllowed(item->GetVolumeRoot()->GetPath(),
-            CompressionIdToAlg(pCmdUI->m_nID));
+        if (const CItem* volume = item->GetVolumeRoot(); volumes.insert(volume).second &&
+            !CompressFileAllowed(volume->GetPath(), CompressionIdToAlg(pCmdUI->m_nID))) return pCmdUI->Enable(false);
     }
-    pCmdUI->Enable(allow);
 }
 
 void CWinDirStatModel::OnFilterExcludeItem()
@@ -329,18 +328,17 @@ void CWinDirStatModel::OnCleanupEmptyRecycleBin() const
             SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND);
     }).ShowModal();
 
-    // locate all drive items in order to refresh recyclers
-    std::vector<CItem*> toRefresh;
-    for (const auto& drive : GetRootItem()->GetDriveItems())
+    // Refresh the Recycle Bin folders visible in the scan.
+    CItem* root = GetRootItem();
+    if (root == nullptr) return;
+    const auto roots = root->IsTypeOrFlag(IT_MYCOMPUTER) ? std::span(root->GetChildren()) :
+        std::span<CItem* const>(&root, 1);
+    std::vector<CItem*> refresh;
+    for (const CItem* item : roots)
     {
-        if (CItem* recycler = drive->FindRecyclerItem(); recycler != nullptr)
-        {
-            toRefresh.push_back(recycler);
-        }
+        if (CItem* bin = item->FindRecyclerItem()) refresh.push_back(bin);
     }
-
-    // refresh recyclers
-    if (!toRefresh.empty()) Get()->StartScanningEngine(toRefresh);
+    if (!refresh.empty()) Get()->StartScanningEngine(std::move(refresh));
 }
 
 void CWinDirStatModel::OnRemoveShadowCopies() const
@@ -511,21 +509,6 @@ void CWinDirStatModel::OnPowerShellHere()
     }
 }
 
-void CWinDirStatModel::OnCleanupDeleteToBin()
-{
-    DeletePhysicalItems(GetAllSelected(), true);
-}
-
-void CWinDirStatModel::OnCleanupDelete()
-{
-    DeletePhysicalItems(GetAllSelected(), false);
-}
-
-void CWinDirStatModel::OnCleanupEmptyFolder()
-{
-    DeletePhysicalItems(GetAllSelected(), false, true);
-}
-
 void CWinDirStatModel::OnCleanupMoveTo()
 {
     const auto& items = GetAllSelected();
@@ -539,31 +522,32 @@ void CWinDirStatModel::OnCleanupMoveTo()
     // Verify destination exists
     if (!FolderExists(destFolder)) return;
 
-    // Show progress dialog and move files
-    CProgressDlg(0, CProgressDlg::Flags::None, GetMainWindow(), [&](const CProgressDlg* pdlg)
+    // Queue the move of the whole selection; our dialog can cancel while the items resolve
+    const auto prepare = [&](const HWND owner, const DWORD flags, CProgressDlg* progress) -> CComPtr<IFileOperation>
     {
-        // Initialize an STA for the shell file operation on this worker thread.
+        CComPtr<IShellItem> target;
+        auto operation = CreateFileOperation(owner, flags);
+        const auto selection = operation ? CreateShellItemArray(items, progress) : nullptr;
+        if (selection == nullptr || FAILED(SHCreateItemFromParsingName(destFolder.c_str(), nullptr,
+            IID_PPV_ARGS(&target))) || FAILED(operation->MoveItems(selection, target))) return {};
+        return operation;
+    };
+    constexpr DWORD flags = FOFX_SHOWELEVATIONPROMPT | FOF_NOCONFIRMATION;
+    if (COptions::ShowMicrosoftProgress)
+    {
+        // Microsoft's dialogs show the move; the shell pumps messages meanwhile, so block commands until refreshed
+        const HWND mainWindow = GetMainWindowHandle();
+        EnableWindow(mainWindow, false);
+        if (const auto operation = prepare(mainWindow, flags, nullptr)) operation->PerformOperations();
+        EnableWindow(mainWindow, true);
+    }
+    else CProgressDlg(0, CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
+    {
+        // Initialize an STA for the shell file operation on this worker thread
         const ComApartmentScope com;
-        if (!com) return;
-
-        // Create file operation object
-        CComPtr<IFileOperation> fileOperation;
-        CComPtr<IShellItem> destShellItem;
-        const auto flags = FOFX_SHOWELEVATIONPROMPT | FOF_NOCONFIRMATION | (COptions::ShowMicrosoftProgress ? 0 : FOF_NO_UI);
-        if (FAILED(::CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&fileOperation))) ||
-            FAILED(fileOperation->SetOwnerWindow(*pdlg)) ||
-            FAILED(fileOperation->SetOperationFlags(flags)) ||
-            FAILED(SHCreateItemFromParsingName(destFolder.c_str(), nullptr, IID_PPV_ARGS(&destShellItem))))
-        {
-            return;
-        }
-
-        const CComPtr<IShellItemArray> psia = CreateShellItemArray(items, true);
-        if (psia == nullptr || FAILED(fileOperation->MoveItems(psia, destShellItem))) return;
-
-        // Do all moves
-        const HRESULT res = PerformCancellableOperations(fileOperation, flags, [pdlg] { return pdlg->IsCancelled(); });
-        if (res != S_OK) VTRACE(L"File Operation Failed: {}", TranslateError(res));
+        constexpr DWORD silent = flags | FOF_NO_UI;
+        if (const auto operation = com ? prepare(*pdlg, silent, pdlg) : nullptr)
+            PerformFileOperation(operation, silent, *pdlg);
     }).ShowModal();
 
     // Refresh the parent items of the moved files
@@ -791,7 +775,7 @@ void CWinDirStatModel::OnCleanupProperties()
     }
 
     // Show one shared property sheet for selections that support shell aggregation.
-    const CComPtr<IShellItemArray> psia = CreateShellItemArray(selected, true);
+    const CComPtr<IShellItemArray> psia = CreateShellItemArray(selected);
     CComPtr<IDataObject> pDataObj;
     if (psia && SUCCEEDED(psia->BindToHandler(nullptr, BHID_DataObject, IID_PPV_ARGS(&pDataObj))) &&
         SUCCEEDED(SHMultiFileProperties(pDataObj, 0))) return;
@@ -1017,8 +1001,6 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     });
     std::unordered_set<const CItem*> missingRemote;
     if (!FinderRemote::PrepareRefresh(items, missingRemote)) return;
-    std::unordered_set<CItem*> uniqueItems;
-    std::erase_if(items, [&](CItem* item) { return !uniqueItems.insert(item).second; });
 
     // Address conflicts with currently zoomed/selected items
     const auto zoomItem = GetZoomItem();
@@ -1045,13 +1027,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
     // Prune descendants: if both an ancestor and a descendant are in the list,
     // remove any descendant since it will be rescanned as part of the ancestor scan
-    std::erase_if(items, [&](const CItem* item) {
-        for (auto* parent = item->GetParent(); parent != nullptr; parent = parent->GetParent())
-        {
-            if (uniqueItems.contains(parent)) return true;
-        }
-        return false;
-    });
+    CItem::PruneNested(items);
 
     // If scanning drive(s) just rescan the child nodes
     if (items.size() == 1 && items.front()->IsTypeOrFlag(IT_MYCOMPUTER))
@@ -1717,55 +1693,40 @@ void CWinDirStatModel::OnCleanupRemoveEmpty()
             emptyDirs.push_back(item);
 
         // A distribution displayed in place of a virtual disk lies outside its host directory.
-        if (!item->HasChildren()) continue;
+        if (item->GetFoldersCount() == 0) continue;
         for (CItem* child : item->GetChildren())
         {
-            if (!child->IsWslRoot() || child->IsScanRoot()) stack.push_back(child);
+            if (!child->IsLeaf() && (!child->IsWslRoot() || child->IsScanRoot())) stack.push_back(child);
         }
     }
 
     if (emptyDirs.empty()) return;
     if (!ConfirmOperation(IDS_MENU_REMOVE_EMPTY, COptions::ShowRemoveEmptyFoldersPrompt, emptyDirs)) return;
 
-    size_t deletedCount = 0;
-    std::unordered_set<const CItem*> deletedDirs;
-    std::unordered_set<CItem*> parentsToRefresh;
+    std::vector<CItem*> refresh;
     std::ranges::reverse(emptyDirs);
     CProgressDlg(emptyDirs.size(), CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
     {
-        for (const CItem* item : emptyDirs)
+        ScannedDirectoryPins pins;
+        for (CItem* item : emptyDirs)
         {
             if (pdlg->IsCancelled()) break;
+            if (!PinScannedDirectory(item->GetParent(), pins, refresh)) continue;
 
-            const std::wstring path = item->GetPathLong();
-            const DWORD attributes = GetFileAttributes(path.c_str());
-            const DWORD typeAttributes = attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT);
-            if (attributes == INVALID_FILE_ATTRIBUTES || typeAttributes != FILE_ATTRIBUTE_DIRECTORY) continue;
-
-            if (RemoveDirectoryForce(path))
+            // Release the pin acquired for its children before removing the verified empty directory.
+            pins.erase(item);
+            const auto handle = OpenScannedEntry(item, item->GetPathLong(), true, FILE_SHARE_READ);
+            if (!handle.IsValid())
             {
-                deletedCount++;
-                deletedDirs.insert(item);
-                if (CItem* parent = item->GetParent())
-                {
-                    parentsToRefresh.insert(parent);
-                }
-                pdlg->Increment();
+                if (CItem* parent = item->GetParent()) refresh.push_back(parent);
+                continue;
             }
+            if (DeleteEntry(handle)) pdlg->Increment();
+            else if (GetLastError() != ERROR_DIR_NOT_EMPTY) continue;
+            refresh.push_back(item);
         }
     }).ShowModal();
 
-    // Refresh parents of deleted items that were not themselves deleted
-    std::erase_if(parentsToRefresh, [&](const CItem* parent) {
-        return deletedDirs.contains(parent);
-    });
-
-    if (!parentsToRefresh.empty())
-    {
-        RefreshItem(std::vector(parentsToRefresh.begin(), parentsToRefresh.end()));
-    }
-    else if (deletedCount > 0)
-    {
-        RefreshItem(roots);
-    }
+    // Refresh the attempted branches so a folder that acquired files shows what survived.
+    if (!refresh.empty()) StartScanningEngine(std::move(refresh));
 }

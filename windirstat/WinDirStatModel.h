@@ -14,6 +14,7 @@ class CItemDupe;
 class CItemTop;
 class CItemSearch;
 class CWinDirStatPane;
+class CProgressDlg;
 enum LOGICAL_FOCUS : uint8_t;
 
 //
@@ -125,7 +126,8 @@ public:
     void RecurseRefreshReparsePoints(CItem* items) const;
     void RebuildExtensionData();
     void RebuildRegisteredExtensions();
-    void DeletePhysicalItems(const std::vector<CItem*>& items, bool toTrashBin, bool emptyOnly = false) const;
+    bool IsDeleting() const noexcept { return m_deleting; }
+    void CancelDeletions(bool abandon);
     void SetZoomItem(CItem* item);
     void PerformUserDefinedCleanup(USERDEFINEDCLEANUP* udc, const CItem* item);
     void RefreshAfterUserDefinedCleanup(const USERDEFINEDCLEANUP* udc, CItem* item, std::vector<CItem*> & refreshQueue) const;
@@ -157,6 +159,30 @@ private:
         std::span<CItem* const> affectedItems, std::wstring_view detail = {});
     void RemoveLocalProfiles(std::wstring_view whereClause) const;
     void NotifyPanesExcept(CWnd* sender, MODEL_CHANGE change = MODEL_CHANGE_NONE, CItem* item = nullptr);
+
+    // Deletions queue in batches that one worker runs in order while the user selects more to delete; the scanned
+    // tree stays unchanged until the last batch ends and its items are refreshed
+    enum class DeletionKind : std::uint8_t { Remote, Shell, Native };
+    struct DeletionBatch
+    {
+        DeletionKind kind = DeletionKind::Native;
+        bool toTrashBin = false;
+        bool emptyOnly = false;
+        ULONGLONG estimate = 0;
+        std::vector<CItem*> items;
+    };
+    void RunDeletions(CProgressDlg& progress);
+    void FinishDeletions();
+    std::mutex m_deletionMutex;
+    std::deque<DeletionBatch> m_deletions;
+    std::vector<CItem*> m_deletionRefresh;
+    std::wstring m_deletionErrors;
+    std::unordered_set<const CItem*> m_deletionItems;
+    std::unique_ptr<CProgressDlg> m_deletionProgress;
+    bool m_deletionAborted = false;
+    bool m_deletionAbandoned = false;
+    bool m_deletionConfirming = false;
+    bool m_deleting = false;
 
     static CWinDirStatModel* s_singleton;
 
@@ -216,9 +242,7 @@ protected:
     void OnExplorerSelect();
     void OnCommandPromptHere();
     void OnPowerShellHere();
-    void OnCleanupDeleteToBin();
-    void OnCleanupDelete();
-    void OnCleanupEmptyFolder();
+    void OnCleanupDelete(UINT id);
     void OnSearch();
     void OnUpdateUserDefinedCleanup(CCmdUI* pCmdUI);
     void OnUserDefinedCleanup(UINT id);
@@ -276,11 +300,11 @@ inline std::span<const RouteEntry> CWinDirStatModel::Routes()
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_IN_CONSOLE),
         Route::Command<&OnPowerShellHere>(ID_CLEANUP_OPEN_IN_PWSH),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_IN_PWSH),
-        Route::Command<&OnCleanupDeleteToBin>(ID_CLEANUP_DELETE_BIN),
+        Route::Command<&OnCleanupDelete>(ID_CLEANUP_DELETE_BIN),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_DELETE_BIN),
         Route::Command<&OnCleanupDelete>(ID_CLEANUP_DELETE),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_DELETE),
-        Route::Command<&OnCleanupEmptyFolder>(ID_CLEANUP_EMPTY_FOLDER),
+        Route::Command<&OnCleanupDelete>(ID_CLEANUP_EMPTY_FOLDER),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_EMPTY_FOLDER),
         Route::Command<&OnCleanupRemoveEmpty>(ID_CLEANUP_REMOVE_EMPTY),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_REMOVE_EMPTY),

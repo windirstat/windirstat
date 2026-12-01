@@ -71,7 +71,6 @@ IDS_EDIT_COPY_CLIPBOARD=Copia la ruta de acceso Seleccionada al Portapapeles (Cl
 IDS_ELEVATION_QUESTION=¿Desea ejecutar WinDirStat con privilegios elevados para mejorar la velocidad y precisión del escaneo?
 IDS_ELEVATION_REQUIRED=inactivo - se requiere elevación
 IDS_EMPTY_FOLDER_WARNING=¿Está seguro de que desea eliminar todos los archivos en las siguientes carpetas?
-IDS_EMPTY_RECYCLEBIN=&Vaciar la Papelera de Reciclaje
 IDS_EXCLUDE_DROPBOX_IGNORED=Ignorado por Dropbox
 IDS_EXPAND=Expa&ndir
 IDS_EXTENSION_GROUPED=Extensiones agrupadas

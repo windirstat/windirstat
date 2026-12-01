@@ -408,16 +408,9 @@ void CWinDirStatModel::OpenItem(const CItem* item, const std::wstring & verb)
     // Delegate file opens to the desktop when scanning as administrator.
     if (item->IsTypeOrFlag(ITF_RESERVED) || TryOpenFileInExplorer(item, verb)) return;
 
-    // Resolve filesystem paths and registered MTP PIDLs to shell identities
+    // Resolve This PC, filesystem paths, and registered MTP PIDLs to shell identities
     CComHeapPtr<ITEMIDLIST_ABSOLUTE __unaligned> pidl;
-    if (item->IsTypeOrFlag(IT_MYCOMPUTER))
-    {
-        SHGetKnownFolderIDList(FOLDERID_ComputerFolder, 0, nullptr, &pidl);
-    }
-    else
-    {
-        pidl.Attach(CreateShellPidl(item));
-    }
+    pidl.Attach(CreateShellPidl(item));
 
     // Ignore unresolvable (e.g., deleted) files
     if (pidl == nullptr)
@@ -536,8 +529,171 @@ void CWinDirStatModel::RebuildExtensionData()
     }
 }
 
-void CWinDirStatModel::DeletePhysicalItems(const std::vector<CItem*>& items, const bool toTrashBin, const bool emptyOnly) const
+static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool shell, const bool toTrashBin,
+    const bool emptyOnly, CProgressDlg& progress, std::vector<CItem*>& refresh)
 {
+    ScannedDirectoryPins ancestors;
+    std::vector<CItem*> roots, queue;
+    ScannedShellFiles queuedPaths;
+    std::mutex mutex;
+
+    // Keep directly selected paths anchored at their scanned parents throughout the operation.
+    for (auto* item : items)
+    {
+        if (progress.IsCancelled()) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+        if (item->IsTypeOrFlag(ITF_MTP) || PinScannedDirectory(item->GetParent(), ancestors, refresh))
+            roots.push_back(item);
+    }
+
+    // The shell may recurse into a folder, so it gets one whole only when every entry left on disk is covered.
+    const auto whole = [](const CItem* item, const std::unordered_set<std::wstring_view>& covered)
+    {
+        const std::unique_ptr<Finder> finder = item->IsTypeOrFlag(ITF_MTP) ?
+            std::unique_ptr<Finder>(std::make_unique<FinderMtp>()) : std::make_unique<FinderBasic>();
+        for (bool found = finder->FindFile(item); found; found = finder->FindNext())
+            if (!covered.contains(finder->GetFileName())) return false;
+        return finder->GetResult().outcome == ScanOutcome::Complete;
+    };
+
+    // Walk model children only. Permanent deletion removes entries by handle, as the kernel removes a directory only
+    // after its last entry. The shell takes files, links and whole folders instead, and also takes what this process
+    // was denied, which it can elevate. The walk reports whether the shell covers an entry left on disk.
+    const bool elevate = !shell && !IsElevationActive();
+    const auto visit = [&](this const auto& self, CItem* item, const std::wstring& path, const bool keep,
+        const bool selected) -> bool
+    {
+        if (progress.IsCancelled()) return false;
+        const bool directory = item->IsTypeOrFlag(IT_DIRECTORY);
+        const bool mtp = item->IsTypeOrFlag(ITF_MTP);
+        const bool descend = directory && !item->IsTypeOrFlag(ITRP_SYMLINK, ITRP_MOUNT, ITRP_JUNCTION);
+        if (item->IsTypeOrFlag(ITF_WSL) && directory && (item->GetIndex() == FinderWsl::MountIndex ||
+            selected && !FinderWsl::CanEmptyFolder(path))) return false;
+        const auto cover = [&]
+        {
+            const std::scoped_lock lock(mutex);
+            queue.push_back(item);
+            if (!mtp) queuedPaths.emplace(MakeLower(path), item);
+            return true;
+        };
+
+        // A denied entry goes to the shell, which can elevate, unless that would reach beyond a link or the scan
+        const auto retry = [&](const std::unordered_set<std::wstring_view>& covered)
+        {
+            return elevate && (!directory || descend && whole(item, covered)) && cover();
+        };
+
+        // The shell might follow a link it deletes permanently, so such links leave by handle
+        bool remove = !keep && !mtp && (!shell || directory && !descend && !toTrashBin);
+        DWORD denial = ERROR_SUCCESS;
+        DeletionHandle handle(CloseHandle);
+        if (!mtp)
+        {
+            const DWORD share = descend ? FILE_SHARE_READ : FILE_SHARE_READ | FILE_SHARE_WRITE;
+            handle = OpenScannedEntry(item, path, remove, share);
+            if (!handle.IsValid() && remove)
+            {
+                // A folder can grant access to its children while denying deletion of the folder itself.
+                denial = GetLastError();
+                if (descend && item->HasChildren())
+                {
+                    remove = false;
+                    handle = OpenScannedEntry(item, path, false, FILE_SHARE_READ);
+                }
+            }
+            if (!handle.IsValid())
+            {
+                if (selected && item->GetParent())
+                {
+                    const std::scoped_lock lock(mutex);
+                    refresh.push_back(item->GetParent());
+                }
+                return denial == ERROR_ACCESS_DENIED && retry({});
+            }
+        }
+
+        std::unordered_set<std::wstring_view> covered;
+        if (descend)
+        {
+            const auto child = [&](CItem* entry)
+            {
+                if (!entry->IsTypeOrFlag(IT_FILE, IT_DIRECTORY) || entry->IsWslRoot()) return;
+                std::wstring childPath;
+                if (!mtp)
+                {
+                    childPath.reserve(path.size() + 1 + entry->GetNameView().size());
+                    childPath.append(path).append(1, L'\\').append(entry->GetNameView());
+                }
+                if (!self(entry, childPath, false, false)) return;
+                const std::scoped_lock lock(mutex);
+                covered.insert(entry->GetNameView());
+            };
+            const auto& children = item->GetChildren();
+            if (shell) std::ranges::for_each(children, child);
+            else std::for_each(std::execution::par, children.begin(), children.end(), child);
+        }
+        if (progress.IsCancelled()) return false;
+
+        // The shell takes files and recycled links as they are, and a folder only when whole
+        if (shell)
+        {
+            if (remove) DeleteEntry(handle);
+            return !keep && !remove && (!descend || whole(item, covered)) && cover();
+        }
+
+        // Retry eligible deletion failures through the shell.
+        const bool removed = remove && DeleteEntry(handle);
+        if (remove && !removed) denial = GetLastError();
+        if (!keep) progress.Increment();
+        return !removed && !keep && (denial == ERROR_ACCESS_DENIED ||
+            denial == ERROR_DIR_NOT_EMPTY && !covered.empty()) && retry(covered);
+    };
+
+    // Limit parallelism for consecutive file selections to avoid contention on a single directory index.
+    const auto parallel = [&](const CItem* item) { return !shell && !emptyOnly && item->IsTypeOrFlag(IT_FILE); };
+    const auto together = [&](const CItem* a, const CItem* b) { return parallel(a) && parallel(b); };
+    for (const auto run : roots | std::views::chunk_by(together))
+    {
+        if (progress.IsCancelled()) break;
+        if (!parallel(run.front()))
+        {
+            CItem* item = run.front();
+            visit(item, item->IsTypeOrFlag(ITF_MTP) ? std::wstring{} : item->GetPathLong(), emptyOnly, true);
+            continue;
+        }
+        constexpr size_t maxWorkers = 4;
+        const auto chunks = run | std::views::chunk((run.size() + maxWorkers - 1) / maxWorkers);
+        std::for_each(std::execution::par, chunks.begin(), chunks.end(), [&](const auto chunk)
+        {
+            for (auto* file : chunk) visit(file, file->GetPathLong(), false, true);
+        });
+    }
+
+    if (progress.IsCancelled()) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+
+    // The shell needs only the outermost covered entries, once each, and reaches the rest inside them
+    CItem::PruneNested(queue);
+    if (queue.empty()) return S_OK;
+
+    // Entries the shell can no longer resolve stay behind for the refresh to show
+    DWORD flags = FOFX_SHOWELEVATIONPROMPT | FOF_NOCONFIRMATION | FOF_NO_CONNECTED_ELEMENTS;
+    if (toTrashBin) flags |= IsWindows8OrGreater() ? (FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE) : FOF_ALLOWUNDO;
+    if (!shell || !COptions::ShowMicrosoftProgress) flags |= FOF_NO_UI;
+    const auto operation = CreateFileOperation(GetMainWindowHandle(), flags);
+    if (!operation) return E_FAIL;
+    const auto selection = CreateShellItemArray(queue, &progress, true);
+    if (progress.IsCancelled()) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
+    if (!selection) return S_OK;
+    if (const HRESULT result = operation->DeleteItems(selection); FAILED(result)) return result;
+    return PerformFileOperation(operation, flags, progress, &queuedPaths);
+}
+
+void CWinDirStatModel::OnCleanupDelete(const UINT id)
+{
+    // Recycling, permanent deletion, and emptying folders share one flow over the outermost selected items
+    auto items = GetAllSelected();
+    CItem::PruneNested(items);
+    const bool toTrashBin = id == ID_CLEANUP_DELETE_BIN;
+    const bool emptyOnly = id == ID_CLEANUP_EMPTY_FOLDER;
     const bool hasRemoteItems = std::ranges::any_of(items,
         [](const CItem* item) { return item->IsTypeOrFlag(ITF_REMOTE); });
     if (toTrashBin && hasRemoteItems) return;
@@ -550,20 +706,23 @@ void CWinDirStatModel::DeletePhysicalItems(const std::vector<CItem*>& items, con
         filePaths.reserve(items.size());
         for (const auto& item : items) filePaths.emplace_back(item->GetPath());
 
-        // Display the file deletion warning dialog with custom width and height
-        if (![&]() -> bool {
-            const std::wstring warning = emptyOnly ? Localization::Lookup(IDS_EMPTY_FOLDER_WARNING) : hasRemoteItems ?
-                Localization::Format(IDS_OPERATION_CONFIRMATIONs, GetLocalizedMenuText(IDS_MENU_DELETE)) :
-                Localization::Lookup(IDS_DELETE_WARNING);
-            const auto result = CMessageBoxDlg::Show(warning, filePaths,
-                Localization::Lookup(IDS_DONT_SHOW_AGAIN), false, MB_YESNO | MB_ICONWARNING, GetMainWindow(), { 600, 400 }, Localization::Lookup(IDS_DELETE_TITLE));
+        // Display the file deletion warning dialog with custom width and height. A deletion ending meanwhile holds
+        // its refresh, which would free the items listed here.
+        const std::wstring warning = emptyOnly ? Localization::Lookup(IDS_EMPTY_FOLDER_WARNING) : hasRemoteItems ?
+            Localization::Format(IDS_OPERATION_CONFIRMATIONs, GetLocalizedMenuText(IDS_MENU_DELETE)) :
+            Localization::Lookup(IDS_DELETE_WARNING);
+        m_deletionConfirming = true;
+        const auto result = CMessageBoxDlg::Show(warning, filePaths, Localization::Lookup(IDS_DONT_SHOW_AGAIN), false,
+            MB_YESNO | MB_ICONWARNING, GetMainWindow(), { 600, 400 }, Localization::Lookup(IDS_DELETE_TITLE));
+        m_deletionConfirming = false;
+        if (result.nID != IDYES)
+        {
+            if (!m_deleting) FinishDeletions();
+            return;
+        }
 
-            if (result.nID != IDYES) return false;
-
-            // Save off the deletion warning preference
-            showDeleteWarning = !result.isChecked;
-            return true;
-        }()) return;
+        // Save off the deletion warning preference
+        showDeleteWarning = !result.isChecked;
     }
 
     // Clear active selections
@@ -573,141 +732,139 @@ void CWinDirStatModel::DeletePhysicalItems(const std::vector<CItem*>& items, con
         Get()->InvalidateSelectionCache();
     }
 
-    // Build list of items to delete
-    std::vector itemsToDelete{ items };
-    bool cancelled = false;
-    bool refreshLocalParents = false;
-    std::vector<CItem*> remoteItems;
-    std::unordered_set<const CItem*> remoteChanged;
-    std::erase_if(itemsToDelete, [&](CItem* item)
+    // Queue what is not queued yet, by kind: remote storage, the shell, or the scanned filesystem. Recycling goes
+    // through the shell, as does every local deletion while Microsoft's dialogs show progress.
+    const bool microsoft = COptions::ShowMicrosoftProgress;
+    const auto queued = [this](const CItem* item)
     {
-        if (!item->IsTypeOrFlag(ITF_REMOTE)) return false;
-        remoteItems.push_back(item);
-        return true;
-    });
+        for (; item != nullptr; item = item->GetParent()) if (m_deletionItems.contains(item)) return true;
+        return false;
+    };
+    std::array<DeletionBatch, 3> batches{};
+    for (CItem* item : items)
+    {
+        if (queued(item)) continue;
+        const auto kind = item->IsTypeOrFlag(ITF_REMOTE) ? DeletionKind::Remote :
+            item->IsTypeOrFlag(ITF_MTP) || toTrashBin || microsoft ? DeletionKind::Shell : DeletionKind::Native;
+        auto& batch = batches[std::to_underlying(kind)];
+        batch.kind = kind;
+        batch.toTrashBin = toTrashBin;
+        batch.emptyOnly = emptyOnly;
+        batch.items.push_back(item);
 
-    // Route remote selections through their storage service and keep network operations cancellable.
-    if (!remoteItems.empty())
-    {
-        std::wstring error;
-        CProgressDlg(0, CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
-        {
-            auto result = FinderRemote::Delete(remoteItems, pdlg, emptyOnly);
-            error = std::move(result.error);
-            remoteChanged.insert(result.refresh.begin(), result.refresh.end());
-            cancelled = pdlg->IsCancelled();
-        }).ShowModal();
-        if (!error.empty()) ShowMessageBox(GetMainWindowHandle(), error, wds::strWinDirStat, MB_OK | MB_ICONERROR);
+        // Remote prefixes contribute only their scanned files. The shell reports its own progress.
+        if (kind == DeletionKind::Remote) batch.estimate += item->IsTypeOrFlag(IT_FILE) ? 1 : item->GetFilesCount();
+        if (kind == DeletionKind::Native) batch.estimate += (emptyOnly ? 0 : 1) + item->GetItemsCount();
+
+        // Emptying a folder leaves it for a later deletion to take
+        if (!emptyOnly) m_deletionItems.insert(item);
     }
-
-    if (!cancelled && !itemsToDelete.empty())
     {
-        DWORD flags = FOFX_SHOWELEVATIONPROMPT | FOF_NOCONFIRMATION;
-        if (toTrashBin) flags |= FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE;
-
-        const auto doDelete = [&](const HWND hwnd, const DWORD opFlags, const CProgressDlg* progress)
+        const std::scoped_lock lock(m_deletionMutex);
+        for (auto& batch : batches)
         {
-            // Initialize COM on whichever thread executes the shell operation
-            const ComApartmentScope com;
-            if (!com) return;
+            if (batch.items.empty()) continue;
+            if (m_deleting) m_deletionProgress->Queue(batch.estimate);
+            m_deletions.push_back(std::move(batch));
+        }
+    }
+    if (m_deleting) return;
+    if (m_deletions.empty()) return FinishDeletions();
 
-            // Configure one shell operation for filesystem and MTP items
-            CComPtr<IFileOperation> fileOperation;
-            if (FAILED(::CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&fileOperation))) ||
-                FAILED(fileOperation->SetOwnerWindow(hwnd)) ||
-                FAILED(fileOperation->SetOperationFlags(opFlags)))
-                return;
-            // Let the shell recurse over the physical selection, including virtual disks shown as folders in the scan.
-            std::vector<SmartPointer<HANDLE, decltype(&CloseHandle)>> folders;
-            if (!emptyOnly)
-            {
-                const auto selection = CreateShellItemArray(itemsToDelete, true);
-                if (selection == nullptr || FAILED(fileOperation->DeleteItems(selection))) return;
-            }
-            else for (const CItem* item : itemsToDelete)
-            {
-                // A portable device exposes its children through the shell namespace.
-                if (item->IsTypeOrFlag(ITF_MTP))
-                {
-                    const SmartPointer pidl(CoTaskMemFree, CreateShellPidl(item));
-                    CComPtr<IShellItem> folder;
-                    CComPtr<IEnumShellItems> children;
-                    if (!pidl || FAILED(SHCreateItemFromIDList(pidl, IID_PPV_ARGS(&folder))) ||
-                        FAILED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&children))) ||
-                        (children && FAILED(fileOperation->DeleteItems(children)))) return;
-                    continue;
-                }
+    // Start the worker, which shows our dialog for each batch that Microsoft's dialogs do not show
+    m_deleting = true;
+    m_deletionProgress = std::make_unique<CProgressDlg>(0, CProgressDlg::Flags::None, GetMainWindow(),
+        [this](CProgressDlg* progress) { RunDeletions(*progress); });
+    for (const auto& batch : m_deletions) m_deletionProgress->Queue(batch.estimate);
+    if (!m_deletionProgress->ShowModeless([this]
+    {
+        // Run batches queued after the worker found its queue empty
+        const std::scoped_lock lock(m_deletionMutex);
+        return !m_deletions.empty() && !m_deletionAborted;
+    }, [this] { FinishDeletions(); })) FinishDeletions();
+}
 
-                // Never enumerate a guest mount or pass a mounted subtree to recursive shell deletion.
-                if ((item->IsTypeOrFlag(ITF_WSL) && item->GetIndex() == FinderWsl::MountIndex) ||
-                    !FinderWsl::CanEmptyFolder(item->GetPath())) return;
-
-                // Pin the physical directory and reject junctions substituted since the scan.
-                auto& handle = folders.emplace_back(CloseHandle, CreateFile(item->GetPathLong().c_str(),
-                    FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-                FILE_ATTRIBUTE_TAG_INFO info{};
-                if (!handle.IsValid() || !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &info,
-                    sizeof(info)) || !(info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
-                    ((info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(info.ReparseTag)))
-                {
-                    // Refresh from the parents so a replaced directory is rediscovered without following its stale path.
-                    refreshLocalParents = true;
-                    return;
-                }
-
-                // Enumerate live filesystem entries, including hidden children and virtual disk files.
-                FinderBasic finder;
-                for (bool found = finder.FindFile(item); found; found = finder.FindNext())
-                {
-                    CComPtr<IShellItem> child;
-                    if (progress && progress->IsCancelled()) return;
-                    const auto path = finder.GetFilePath();
-                    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&child))) ||
-                        FAILED(fileOperation->DeleteItem(child, nullptr))) return;
-                }
-                if (finder.GetResult().outcome != ScanOutcome::Complete) return;
-            }
-            const HRESULT res = progress == nullptr ? fileOperation->PerformOperations() :
-                PerformCancellableOperations(fileOperation, opFlags, [progress] { return progress->IsCancelled(); });
-            if (res != S_OK) VTRACE(L"File Operation Failed: {}", TranslateError(res));
-        };
-
-        if (COptions::ShowMicrosoftProgress)
+void CWinDirStatModel::RunDeletions(CProgressDlg& progress)
+{
+    const ComApartmentScope com;
+    const bool microsoft = COptions::ShowMicrosoftProgress;
+    for (;;)
+    {
+        DeletionBatch batch;
         {
-            // The shell pumps messages while deleting, so block commands against the stale model until refreshed
-            const HWND mainWindow = GetMainWindowHandle();
-            EnableWindow(mainWindow, false);
-            doDelete(mainWindow, flags, nullptr);
-            EnableWindow(mainWindow, true);
+            const std::scoped_lock lock(m_deletionMutex);
+            if (m_deletions.empty() || m_deletionAborted || progress.IsCancelled()) return;
+            batch = std::move(m_deletions.front());
+            m_deletions.pop_front();
+            progress.NextBatch(batch.estimate);
+        }
+
+        // Our dialog shows remote and silent work; Microsoft's dialogs show the shell's own
+        ShowWindowAsync(progress.Handle(), !microsoft || batch.kind == DeletionKind::Remote ? SW_SHOWNA : SW_HIDE);
+        std::vector<CItem*> refresh;
+        std::wstring error;
+        bool aborted = false;
+        if (batch.kind == DeletionKind::Remote)
+        {
+            // Only the selections remote storage reconciled need a refresh
+            auto result = FinderRemote::Delete(batch.items, &progress, batch.emptyOnly);
+            batch.items = std::move(result.refresh);
+            error = std::move(result.error);
         }
         else
-            CProgressDlg(0, CProgressDlg::Flags::None, GetMainWindow(), [&](const CProgressDlg* pdlg)
-                { doDelete(*pdlg, flags | FOF_NO_UI, pdlg); }).ShowModal();
-    }
+        {
+            // Cancelling Microsoft's dialog ends the deletions still queued; a failed shell operation is reported
+            const HRESULT result = DeleteScannedItems(batch.items, batch.kind == DeletionKind::Shell, batch.toTrashBin,
+                batch.emptyOnly, progress, refresh);
+            aborted = result == HRESULT_FROM_WIN32(ERROR_CANCELLED);
+            if (FAILED(result) && !aborted) error = TranslateError(result);
+        }
 
-    // Create a set of recycler directories to refresh
-    std::unordered_set<CItem*> recyclers;
-    if (toTrashBin) for (const auto& item : items)
-    {
-        const auto& recycler = item->FindRecyclerItem();
-        if (recycler != nullptr) recyclers.insert(recycler);
+        // Refresh attempted selections and any parents whose scanned entries could no longer be verified.
+        for (CItem* item : batch.items)
+        {
+            const bool parent = batch.kind == DeletionKind::Remote ? !batch.emptyOnly :
+                item->IsTypeOrFlag(ITF_MTP) && item->IsTypeOrFlag(IT_FILE);
+            if (CItem* target = parent ? item->GetParent() : item) refresh.push_back(target);
+            if (CItem* recycler = batch.toTrashBin ? item->FindRecyclerItem() : nullptr) refresh.push_back(recycler);
+        }
+        const std::scoped_lock lock(m_deletionMutex);
+        m_deletionRefresh.append_range(refresh);
+        if (aborted) m_deletionAborted = true;
+        if (!error.empty()) m_deletionErrors += (m_deletionErrors.empty() ? L"" : L"\n") + error;
     }
+}
 
-    // Refresh the items and recycler directories
-    std::vector<CItem*> itemsToRefresh;
-    // Refresh direct parents when a name was removed or a local folder could no longer be verified.
-    for (auto* item : items)
+void CWinDirStatModel::FinishDeletions()
+{
+    // Drop what a cancellation left queued, then refresh what the deletions changed now that none read the tree.
+    // While a deletion prompt is open, the results wait for the deletion it may start.
+    std::vector<CItem*> refresh;
+    std::wstring errors;
     {
-        if (item->IsTypeOrFlag(ITF_REMOTE) && !remoteChanged.contains(item)) continue;
-        const bool refreshParent = item->IsTypeOrFlag(ITF_REMOTE) ? !emptyOnly :
-            item->IsTypeOrFlag(ITF_MTP) ? item->IsTypeOrFlag(IT_FILE) : refreshLocalParents;
-        CItem* refresh = refreshParent ? item->GetParent() : item;
-        if (refresh != nullptr && !std::ranges::contains(itemsToRefresh, refresh))
-            itemsToRefresh.push_back(refresh);
+        const std::scoped_lock lock(m_deletionMutex);
+        m_deletions.clear();
+        if (!m_deletionConfirming)
+        {
+            refresh = std::exchange(m_deletionRefresh, {});
+            errors = std::exchange(m_deletionErrors, {});
+        }
+        m_deletionAborted = false;
     }
-    itemsToRefresh.append_range(recyclers);
-    if (!itemsToRefresh.empty()) RefreshItem(itemsToRefresh);
+    m_deletionItems.clear();
+    m_deleting = false;
+    if (std::exchange(m_deletionAbandoned, false) || m_deletionConfirming) return;
+    if (!errors.empty()) ShowMessageBox(GetMainWindowHandle(), errors, wds::strWinDirStat, MB_OK | MB_ICONERROR);
+    if (!refresh.empty()) RefreshItem(refresh);
+}
+
+void CWinDirStatModel::CancelDeletions(const bool abandon)
+{
+    // Stop the worker, including a shell operation it waits on. Abandoning skips the refresh, as when the tree the
+    // worker reads goes away.
+    if (!m_deleting) return;
+    m_deletionAbandoned = abandon;
+    m_deletionProgress->SendMessage(WM_COMMAND, IDCANCEL);
 }
 
 void CWinDirStatModel::SetZoomItem(CItem* item)

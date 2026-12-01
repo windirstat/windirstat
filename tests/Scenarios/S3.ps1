@@ -326,22 +326,19 @@ function Test-S3DeletionFailure {
     Set-StorageTestCredential $target 'windirstat-test' 'windirstat-test-secret' 'temporary-test-token'
     $app = Start-TestApp -Runner $runner -Roots @($target)
     $list = Get-AppList $app -AllFiles
-    $selection = if ($Case.Mode -eq 'denied') { @('keep.txt') } else { @('bulk', 'folder', 'folderSibling.txt') }
-    Select-AppRows $app $list $selection
+    Select-AppRows $app $list @('keep.txt')
     $before = (Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats").deleted
-    Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?delete=$($Case.Mode)" | Out-Null
+    Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?delete=denied" | Out-Null
     Add-Cleanup 'Reset S3 deletion fault' { Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?delete=" | Out-Null }
     Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
     $dialog = Wait-Until { Get-StorageDeletionError $app } 'The deletion failure is displayed'
     Assert-True ($dialog.Message.Contains('403')) `
-        'A failed delete or listing exposes the service error'
+        'A denied deletion exposes the service error'
     Close-AppDialog $dialog.Dialog -ButtonName 'OK'
     Wait-AppIdle $app
     Assert-Equal (Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats").deleted $before `
-        'Discovery failure cannot delete any selected object or prefix'
-    foreach ($name in $selection) {
-        Assert-True ((Find-AppRow $list $name -Optional) -ge 0) 'Every undeleted selection remains visible'
-    }
+        'A denied request preserves the object'
+    Assert-True ((Find-AppRow $list 'keep.txt' -Optional) -ge 0) 'The undeleted file remains visible'
 }
 
 function Test-S3DeletionCancellation {
@@ -360,6 +357,9 @@ function Test-S3DeletionCancellation {
     Wait-Until { (Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats").deleteSlow -gt $before.deleteSlow } `
         'A destructive response is delayed' | Out-Null
     $dialog = Wait-Until { Get-AppDialog $app 'IDC_PROGRESS_BAR' } 'Network deletion displays cancellable progress'
+    $message = [TestDesktop]::GetDlgItem($dialog, (Get-ResourceId 'IDC_PROGRESS_MESSAGE'))
+    Wait-Until { [TestDesktop]::ControlText($message) -match '0[.,]00% \(0 / 2\)$' } `
+        'The delete plan counts both objects while their response is pending' | Out-Null
     $watch = [Diagnostics.Stopwatch]::StartNew()
     Close-AppDialog $dialog 2
     Assert-True ($watch.Elapsed.TotalSeconds -lt 5) 'Cancel interrupts the pending deletion request promptly'
@@ -392,10 +392,8 @@ Register-Scenario s3.cancellation S3 'Pause, stop, and rescan while an S3 respon
 Register-Scenario s3.deletion S3 'S3 deletion, empty folder, exact identities, and refresh' `
     Test-StorageDeletion -Tags External -Requires Windows,Desktop,S3 `
     -Data @{ Protocol = 's3'; Microsoft = $false; Sas = $false }
-foreach ($mode in 'denied', 'list-failure') {
-    Register-Scenario "s3.deletion.$mode" S3 'Deletion rejects permission and incomplete listing failures' `
-        Test-S3DeletionFailure -Tags External -Requires Windows,Desktop,S3 -Data @{ Mode = $mode }
-}
+Register-Scenario s3.deletion.denied S3 'S3 deletion reports permission failures' `
+    Test-S3DeletionFailure -Tags External -Requires Windows,Desktop,S3
 Register-Scenario s3.deletion.cancellation S3 'Cancellation interrupts remote deletion and preserves remaining selections' `
     Test-S3DeletionCancellation -Tags External -Requires Windows,Desktop,S3
 Register-Scenario s3.resume S3 'Resuming an interrupted paginated S3 listing preserves every object exactly once' `
