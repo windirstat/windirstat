@@ -437,9 +437,20 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
             }
         }
     };
+
+    // Concurrent reads of separate runs make rotational drives seek between them, so those read the runs in order
+    STORAGE_PROPERTY_QUERY seekPenaltyQuery{ .PropertyId = StorageDeviceSeekPenaltyProperty, .QueryType = PropertyStandardQuery };
+    DEVICE_SEEK_PENALTY_DESCRIPTOR seekPenalty{};
+    const bool readRunsInOrder = DeviceIoControl(volumeHandle, IOCTL_STORAGE_QUERY_PROPERTY, &seekPenaltyQuery,
+        sizeof(seekPenaltyQuery), &seekPenalty, sizeof(seekPenalty), &bytesReturned, nullptr) && seekPenalty.IncursSeekPenalty;
+
+    // Sort runs by disk position so a fragmented MFT is read in one pass instead of seeking back and forth
+    auto diskOrder = runIndices | std::ranges::to<std::vector>();
+    std::ranges::sort(diskOrder, {}, [&](const size_t i) { return std::get<1>(dataRuns[i]); });
     do
     {
-        std::for_each(std::execution::par, runIndices.begin(), runIndices.end(), readRun);
+        if (readRunsInOrder) std::ranges::for_each(diskOrder, readRun);
+        else std::for_each(std::execution::par, runIndices.begin(), runIndices.end(), readRun);
         // Only the registered worker reports idle after all parallel reads have drained.
         queue->WaitIfSuspended();
         if (readFailed)
