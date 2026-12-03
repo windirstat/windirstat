@@ -25,6 +25,7 @@ struct SearchCriteria
     std::wstring owner;
     std::optional<std::wregex> termRegex;
     std::wstring requiredText;
+    bool emptyFoldersOnly = false;
 
     bool CompilePattern();
     bool MatchesSize(const CItem* item) const;
@@ -40,6 +41,7 @@ public:
     static CFileSearchControl* Get() { return m_singleton; }
     CItemSearch* GetRootItem() const { return m_rootItem; }
     void ProcessSearch(SearchCriteria criteria);
+    void SearchEmptyFolders(const std::vector<CItem*>& items);
     bool HasResults() const { return !m_itemTracker.empty(); }
     void SelectAllResults();
     void RemoveItems(std::span<CItem* const> items);
@@ -48,6 +50,8 @@ public:
 
 protected:
 
+    void PopulateSearchResults(const std::vector<CItem*>& matchedItems, const std::optional<CItemSearch::SizeTotals>& totals,
+        SearchCriteria criteria, bool limitExceeded);
     inline static CFileSearchControl* m_singleton = nullptr;
     CItemSearch* m_rootItem = nullptr;
     std::unordered_map<CItem*, CItemSearch*> m_itemTracker;
