@@ -95,6 +95,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
     {
         return CMainFrame::Get()->GetFileTabbedView()->IsTabVisible(FileTab::Permissions);
     };
+    static bool (*hasSearchResults)(CItem*) = [](CItem*) { return CFileSearchControl::Get()->HasResults(); };
     static bool (*isDriveOrDirOrFile)(CItem*) = [](CItem* i) { return i != nullptr && i->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY, IT_FILE); };
     static bool (*isVhdFile)(CItem*) = [](CItem* i)
     {
@@ -158,6 +159,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
         { ID_SCAN_WSL_DISK,           { false, true,  false, LF_NONE,     IT_FILE, isWslDisk } },
         { ID_SCAN_SUSPEND,            { true,  true,  true,  LF_NONE,     ITF_ANY, isSuspendable } },
         { ID_SEARCH,                  { true,  true,  false, LF_NONE,     ITF_ANY } },
+        { ID_SEARCH_SELECT_ALL,       { true,  true,  false, LF_NONE,     ITF_ANY, hasSearchResults } },
         { ID_TOOLS_SET_DATES,         { true,  true,  false, LF_FILETREE, IT_DRIVE | IT_DIRECTORY, filesystemOnly } },
         { ID_TREEMAP_RESELECT_CHILD,  { true,  true,  false, LF_FILETREE, ITF_ANY, reselectAvail } },
         { ID_TREEMAP_SELECT_PARENT,   { false, false, false, LF_FILETREE, ITF_ANY, parentNotNull } },
@@ -577,6 +579,17 @@ void CWinDirStatModel::OnSearch()
 {
     SearchDlg search;
     search.ShowModal();
+}
+
+void CWinDirStatModel::OnSearchSelectAll()
+{
+    // Skip when there are no results
+    if (!CFileSearchControl::Get()->HasResults()) return;
+
+    // Focus the results for Delete and Recycle
+    CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Search);
+    CMainFrame::Get()->MoveFocus(LF_SEARCHLIST);
+    CFileSearchControl::Get()->SelectAllResults();
 }
 
 void CWinDirStatModel::OnDisableHibernateFile()

@@ -153,6 +153,16 @@ void CFileSearchControl::ProcessSearch(CItem* item, const SearchCriteria& criter
     ExpandItem(0);
 }
 
+void CFileSearchControl::SelectAllResults()
+{
+    // Expand the results header
+    if (!m_rootItem->IsExpanded()) ExpandItem(0, false);
+
+    // Select all rows except the header
+    SetItemState(-1, LVIS_SELECTED, LVIS_SELECTED);
+    SetItemState(0, 0, LVIS_SELECTED);
+}
+
 void CFileSearchControl::RemoveItems(std::span<CItem* const> items)
 {
     if (items.empty() || m_itemTracker.empty()) return;

@@ -246,6 +246,7 @@ protected:
     void OnPowerShellHere();
     void OnCleanupDelete(UINT id);
     void OnSearch();
+    void OnSearchSelectAll();
     void OnUpdateUserDefinedCleanup(CCmdUI* pCmdUI);
     void OnUserDefinedCleanup(UINT id);
     void OnTreeMapSelectParent();
@@ -314,6 +315,8 @@ inline std::span<const RouteEntry> CWinDirStatModel::Routes()
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_REMOVE_SHADOW),
         Route::Command<&OnSearch>(ID_SEARCH),
         Route::Update<&OnUpdateCentralHandler>(ID_SEARCH),
+        Route::Command<&OnSearchSelectAll>(ID_SEARCH_SELECT_ALL),
+        Route::Update<&OnUpdateCentralHandler>(ID_SEARCH_SELECT_ALL),
         Route::Command<&OnExecuteDismAnalyze>(ID_CLEANUP_DISM_ANALYZE),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_DISM_ANALYZE),
         Route::Command<&OnExecuteDism>(ID_CLEANUP_DISM_NORMAL),
