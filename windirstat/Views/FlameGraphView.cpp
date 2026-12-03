@@ -116,12 +116,13 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
     return true;
 }
 
-void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect)
+void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect, CDC* targetDc)
 {
     RenderViewport(pDC, rect);
+    if (targetDc != nullptr) RenderViewport(targetDc, rect, false);
 }
 
-void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
+void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip, const bool drawLabels) const
 {
     CRect client = GetClientRect();
     if (!clip.Intersect(clip, client)) return;
@@ -142,7 +143,7 @@ void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
         // Layout coordinates cover the full graph; the cached bitmap contains
         // only the visible client-sized viewport below the sticky header.
         pDC->SetViewportOrg(0, -m_scrollPos);
-        m_flameGraph.Draw(pDC, false);
+        m_flameGraph.Draw(pDC, false, drawLabels);
     }
 
     if (CRect breadcrumbClip(0, 0, client.Width(), breadcrumbHeight);
@@ -310,6 +311,7 @@ void CFlameGraphView::SetScrollPosition(const int position)
     // The status-pane item beneath the cursor becomes stale when the logical
     // viewport moves, so clear it before updating the scroll position.
     ClearHover();
+    CancelZoomTransition();
     const int oldPosition = m_scrollPos;
     m_scrollPos = newPosition;
     if (!ScrollCachedViewport(oldPosition)) m_bitmap.Reset();
@@ -404,14 +406,33 @@ bool CFlameGraphView::CanReuseVisualizationLayout(const MODEL_CHANGE change) con
     return change == MODEL_CHANGE_TREEMAP_STYLE;
 }
 
+std::optional<CRect> CFlameGraphView::GetTransitionRect(const CItem* item) const
+{
+    CRect rc, rect;
+    if (item == nullptr || !m_flameGraph.TryGetSubtreeRectangle(item, rc)) return std::nullopt;
+    rc.Offset(0, -m_scrollPos);
+    CRect graphArea = GetClientRect();
+    graphArea.top = std::min(m_flameGraph.GetBreadcrumbHeight(), graphArea.Height());
+    return (rect.Intersect(rc, graphArea) && !rect.IsEmpty()) ? std::optional(rect) : std::nullopt;
+}
+
+CRect CFlameGraphView::GetTransitionBounds(const CRect& viewport) const
+{
+    CRect bounds = viewport;
+    bounds.top = std::min(m_flameGraph.GetBreadcrumbHeight(), viewport.Height());
+    if (const LONG visibleBottom = static_cast<LONG>(m_fullHeight) - m_scrollPos; visibleBottom > bounds.top)
+        bounds.bottom = std::min<LONG>(viewport.bottom, visibleBottom);
+    return bounds.IsEmpty() ? viewport : bounds;
+}
+
 void CFlameGraphView::OnVisualizationChanged(const MODEL_CHANGE change)
 {
     m_forceScrollBarVisible = false;
+    CGraphView::OnVisualizationChanged(change);
     if (change == MODEL_CHANGE_ZOOM)
     {
         m_scrollPos = 0;
     }
-    CGraphView::OnVisualizationChanged(change);
 }
 
 bool CFlameGraphView::OnMouseWheel(const UINT nFlags, const short zDelta, const CPoint pt)

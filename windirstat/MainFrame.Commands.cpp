@@ -528,6 +528,18 @@ void CMainFrame::OnUpdateViewGraphPreset(CCmdUI* pCmdUI) const
     pCmdUI->SetRadio(custom ? !current : current == preset);
 }
 
+void CMainFrame::OnViewZoomAnimation() const
+{
+    COptions::GraphViewZoomAnimation = static_cast<int>(
+        COptions::GraphViewZoomAnimation == std::to_underlying(ZoomAnimationMode::Off)
+            ? ZoomAnimationMode::UseWindows : ZoomAnimationMode::Off);
+}
+
+void CMainFrame::OnUpdateViewZoomAnimation(CCmdUI* pCmdUI) const
+{
+    pCmdUI->SetCheck(COptions::GraphViewZoomAnimation != std::to_underlying(ZoomAnimationMode::Off));
+}
+
 static GraphPane GraphPaneForCommand(const UINT commandId)
 {
     return commandId == ID_VIEW_FLAMEGRAPH ? GraphPane::FlameGraph : GraphPane::Sunburst;

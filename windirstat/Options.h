@@ -45,6 +45,14 @@ enum class GraphPane : std::uint8_t
     Sunburst,
 };
 
+enum class ZoomAnimationMode : std::uint8_t
+{
+    Off = 0,
+    UseWindows = 1,
+    Morph = 2,
+    Wireframe = 3,
+};
+
 // GraphPaneStyle historically stored treemap layouts (0, 1, 4, 5) alongside
 // flame graph (2) and sunburst (3). Decode those values while keeping the
 // runtime pane model independent from TreeMapLayout::Style.
@@ -226,6 +234,8 @@ public:
     inline static Setting<bool> ShowStatusBar{ OptionsGeneral, L"ShowStatusBar", true };
     inline static Setting<bool> ShowTimeSpent{ OptionsFileTree, L"ShowTimeSpent", true };
     inline static Setting<bool> ShowToolBar{ OptionsGeneral, L"ShowToolBar", true };
+    inline static Setting<int> GraphViewZoomAnimation{ OptionsGeneral, L"GraphViewZoomAnimation", std::to_underlying(ZoomAnimationMode::UseWindows), std::to_underlying(ZoomAnimationMode::Off), std::to_underlying(ZoomAnimationMode::Wireframe) };
+    inline static Setting<int> GraphViewZoomAnimationLength{ OptionsGeneral, L"GraphViewZoomAnimationLength", 280, 0, 2000 };
     inline static Setting<int> ToolBarSizePercent{ OptionsGeneral, L"ToolBarSizePercent", 0, 0, 200 };
     inline static Setting<bool> ShowVisualization{ OptionsTreeMap, L"ShowVisualization", true };
     inline static Setting<bool> ShowUnknown{ OptionsGeneral, L"ShowUnknown", false };
@@ -397,6 +407,17 @@ public:
     static void SetTreeMapOptions(const CTreeMap::Options& options, bool notify = true);
     static void SaveCustomTreeMapPreset(const CTreeMap::Options& options);
     static std::optional<CTreeMap::Options> GetCustomTreeMapPreset();
+    static ZoomAnimationMode GetZoomAnimationMode() noexcept
+    {
+        const auto mode = static_cast<ZoomAnimationMode>(GraphViewZoomAnimation.Obj());
+        if (mode != ZoomAnimationMode::UseWindows) return mode;
+        const auto spi = [](const UINT action) noexcept { BOOL v = TRUE; SystemParametersInfoW(action, 0, &v, 0); return v != FALSE; };
+        if (!spi(SPI_GETCLIENTAREAANIMATION)) return ZoomAnimationMode::Off;
+        SYSTEM_POWER_STATUS power{};
+        const bool saver = GetSystemPowerStatus(&power) != FALSE && power.SystemStatusFlag != 0;
+        return (GetSystemMetrics(SM_REMOTESESSION) != 0 || !spi(SPI_GETDRAGFULLWINDOWS) || saver)
+            ? ZoomAnimationMode::Wireframe : ZoomAnimationMode::Morph;
+    }
 
     static LCID GetLocaleForFormatting();
 };

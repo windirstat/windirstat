@@ -170,12 +170,17 @@ public:
     CPoint operator-(const SIZE s) const noexcept { return { x - s.cx, y - s.cy }; }
 };
 
+constexpr int RoundToInt(const float v) noexcept
+{
+    return static_cast<int>(v + (v >= 0.0f ? 0.5f : -0.5f));
+}
+
 class CRect final : public RECT
 {
 public:
-    CRect() noexcept { left = top = right = bottom = 0; }
-    CRect(const int l, const int t, const int r, const int b) noexcept { left = l; top = t; right = r; bottom = b; }
-    CRect(const RECT& r) noexcept { left = r.left; top = r.top; right = r.right; bottom = r.bottom; }
+    constexpr CRect() noexcept : RECT{ 0, 0, 0, 0 } {}
+    constexpr CRect(const int l, const int t, const int r, const int b) noexcept : RECT{ l, t, r, b } {}
+    constexpr CRect(const RECT& r) noexcept : RECT{ r } {}
     explicit CRect(const HWND window) noexcept : CRect() { if (!::GetWindowRect(window, this)) Clear(); }
     CRect(const POINT topLeft, const POINT bottomRight) noexcept { left = topLeft.x; top = topLeft.y; right = bottomRight.x; bottom = bottomRight.y; }
 
@@ -207,6 +212,16 @@ public:
     CRect& operator=(const RECT& r) noexcept { left = r.left; top = r.top; right = r.right; bottom = r.bottom; return *this; }
     CRect operator+(const POINT p) const noexcept { CRect r(*this); OffsetRect(&r, p.x, p.y); return r; }
     CRect operator-(const POINT p) const noexcept { CRect r(*this); OffsetRect(&r, -p.x, -p.y); return r; }
+
+    static constexpr CRect Lerp(const CRect& from, const CRect& to, const float t) noexcept
+    {
+        const auto lerp = [t](const LONG a, const LONG b) constexpr noexcept -> int
+        {
+            return static_cast<int>(a) + RoundToInt(static_cast<float>(b - a) * t);
+        };
+        return { lerp(from.left, to.left), lerp(from.top, to.top),
+            lerp(from.right, to.right), lerp(from.bottom, to.bottom) };
+    }
 };
 
 inline CRect GetWorkArea(const HWND window) noexcept
@@ -603,6 +618,15 @@ public:
     // Blit
     bool BitBlt(const int x, const int y, const int cx, const int cy, const CDC* pSrc, const int xs, const int ys, const DWORD rop) noexcept { return ::BitBlt(m_hDC, x, y, cx, cy, pSrc ? pSrc->m_hDC : nullptr, xs, ys, rop); }
     bool AlphaBlend(const int x, const int y, const int cx, const int cy, const CDC* pSrc, const int xs, const int ys, const int cxs, const int cys, const BLENDFUNCTION bf) noexcept { return ::AlphaBlend(m_hDC, x, y, cx, cy, pSrc ? pSrc->m_hDC : nullptr, xs, ys, cxs, cys, bf); }
+    bool Blend(const CRect& dst, const CDC* pSrc, const CRect& src, const BYTE alpha = 255) noexcept
+    {
+        if (alpha == 0 || dst.IsEmpty() || src.IsEmpty()) return false;
+        if (alpha == 255 && dst.Size() == src.Size())
+            return BitBlt(dst.left, dst.top, dst.Width(), dst.Height(), pSrc, src.left, src.top, SRCCOPY);
+        return AlphaBlend(dst.left, dst.top, dst.Width(), dst.Height(),
+            pSrc, src.left, src.top, src.Width(), src.Height(),
+            { .BlendOp = AC_SRC_OVER, .SourceConstantAlpha = alpha });
+    }
     COLORREF SetDCPenColor(const COLORREF c) noexcept { return ::SetDCPenColor(m_hDC, c); }
     COLORREF SetDCBrushColor(const COLORREF c) noexcept { return ::SetDCBrushColor(m_hDC, c); }
     HFONT GetCurrentFont() const noexcept { return static_cast<HFONT>(GetCurrentObject(m_hDC, OBJ_FONT)); }
@@ -871,7 +895,11 @@ public:
         return ChangeStyle(GWL_EXSTYLE, remove, add, flags);
     }
 
-    UINT_PTR SetTimer(const UINT_PTR id, const UINT interval) const noexcept { return ::SetTimer(m_hWnd, id, interval, nullptr); }
+    UINT_PTR SetTimer(const UINT_PTR id, const UINT interval, const ULONG tolerance = TIMERV_DEFAULT_COALESCING) const noexcept
+    {
+        return ::SetCoalescableTimer(m_hWnd, id, interval, nullptr, tolerance);
+    }
+    bool KillTimer(const UINT_PTR id) const noexcept { return ::KillTimer(m_hWnd, id); }
 
     bool GetWindowPlacement(WINDOWPLACEMENT* p) const noexcept { return ::GetWindowPlacement(m_hWnd, p); }
     bool SetWindowPlacement(const WINDOWPLACEMENT* p) const noexcept { return ::SetWindowPlacement(m_hWnd, p); }
