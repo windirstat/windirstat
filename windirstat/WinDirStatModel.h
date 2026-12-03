@@ -255,6 +255,7 @@ protected:
     void OnScanWslDisk();
     void OnCleanupSparsifyFile();
     void OnCleanupRemoveEmpty();
+    void OnCleanupSearchEmpty();
     void OnToolsSetDates();
     void OnScanSuspend();
     void OnScanResume();
@@ -310,6 +311,8 @@ inline std::span<const RouteEntry> CWinDirStatModel::Routes()
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_EMPTY_FOLDER),
         Route::Command<&OnCleanupRemoveEmpty>(ID_CLEANUP_REMOVE_EMPTY),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_REMOVE_EMPTY),
+        Route::Command<&OnCleanupSearchEmpty>(ID_CLEANUP_SEARCH_EMPTY),
+        Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_SEARCH_EMPTY),
         Route::Command<&OnRemoveShadowCopies>(ID_CLEANUP_REMOVE_SHADOW),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_REMOVE_SHADOW),
         Route::Command<&OnSearch>(ID_SEARCH),
