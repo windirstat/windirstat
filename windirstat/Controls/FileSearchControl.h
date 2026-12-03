@@ -40,6 +40,8 @@ public:
     static CFileSearchControl* Get() { return m_singleton; }
     CItemSearch* GetRootItem() const { return m_rootItem; }
     void ProcessSearch(CItem* item, SearchCriteria criteria);
+    bool HasResults() const { return !m_itemTracker.empty(); }
+    void SelectAllResults();
     void RemoveItems(std::span<CItem* const> items);
     void RestoreItems();
     void AfterDeleteAllItems() override;
