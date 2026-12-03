@@ -359,6 +359,7 @@
 #define ID_VIEW_ZOOM_ANIMATION          32971
 #define ID_CLEANUP_OPEN_NEW_INSTANCE    32972
 #define ID_TREELIST_SELECT              32973
+#define ID_SEARCH_SELECT_ALL            32974
 #define IDS_APP_TITLE                   57344
 #define IDS_AUTHOR_EMAIL                57345
 #define IDS_FILTER_EXAMPLE_DIRS         57346
@@ -374,7 +375,7 @@
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
 #define _APS_NEXT_RESOURCE_VALUE        126
-#define _APS_NEXT_COMMAND_VALUE         32974
+#define _APS_NEXT_COMMAND_VALUE         32975
 #define _APS_NEXT_CONTROL_VALUE         1206
 #define _APS_NEXT_SYMED_VALUE           126
 #endif
