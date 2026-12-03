@@ -871,7 +871,11 @@ bool CSelectDrivesDlg::OnInitDialog()
         Localization::Lookup(IDS_DRIVES_ALL), JoinString(localDrives, L' ')));
 
     if (COptions::SelectDrivesRadio == RADIO_TARGET_DRIVES_SUBSET)
+    {
         m_driveList.SetFocus();
+        if (const int selected = m_driveList.GetFirstSelectedIndex(); selected >= 0)
+            m_driveList.EnsureVisible(selected, false);
+    }
     else
         m_okButton.SetFocus();
 
