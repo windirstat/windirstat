@@ -128,6 +128,8 @@ public:
     void RebuildRegisteredExtensions();
     bool IsDeleting() const noexcept { return m_deleting; }
     void CancelDeletions(bool abandon);
+    static bool IsUnsafeDirectory(const CItem* item) noexcept;
+    static std::vector<CItem*> CollectEmptyFolders(const std::vector<CItem*>& roots);
     void SetZoomItem(CItem* item);
     void PerformUserDefinedCleanup(USERDEFINEDCLEANUP* udc, const CItem* item);
     void RefreshAfterUserDefinedCleanup(const USERDEFINEDCLEANUP* udc, CItem* item, std::vector<CItem*> & refreshQueue) const;

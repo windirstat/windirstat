@@ -1656,20 +1656,18 @@ void CWinDirStatModel::OnToolsSetDates()
     }).ShowModal();
 }
 
-void CWinDirStatModel::OnCleanupRemoveEmpty()
+// Detect links, guest mounts and folders that are gone
+bool CWinDirStatModel::IsUnsafeDirectory(const CItem* item) noexcept
 {
-    const auto& roots = GetAllSelected();
-    if (roots.empty()) return;
+    if (!item->IsTypeOrFlag(IT_DIRECTORY)) return false;
 
-    const auto isUnsafeDirectory = [](const CItem* item) noexcept
-    {
-        if (!item->IsTypeOrFlag(IT_DIRECTORY)) return false;
+    const DWORD attributes = item->GetAttributes();
+    return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        (item->IsTypeOrFlag(ITF_WSL) && item->GetIndex() == FinderWsl::MountIndex);
+}
 
-        const DWORD attributes = item->GetAttributes();
-        return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-            (item->IsTypeOrFlag(ITF_WSL) && item->GetIndex() == FinderWsl::MountIndex);
-    };
-
+std::vector<CItem*> CWinDirStatModel::CollectEmptyFolders(const std::vector<CItem*>& roots)
+{
     // Collect every filesystem directory whose entire subtree contains no files (GetFilesCount() == 0).
     // Do not enter reparse-point branches: excluded links have no modeled files, while followed
     // links expose directories outside the selected physical tree. Each item is recorded before
@@ -1680,7 +1678,7 @@ void CWinDirStatModel::OnCleanupRemoveEmpty()
     {
         if (!root->SupportsFilesystemApis()) continue;
         const CItem* ancestor = root;
-        while (ancestor != nullptr && !isUnsafeDirectory(ancestor)) ancestor = ancestor->GetParent();
+        while (ancestor != nullptr && !IsUnsafeDirectory(ancestor)) ancestor = ancestor->GetParent();
         if (ancestor == nullptr) stack.push_back(root);
     }
     std::unordered_set<CItem*> visited;
@@ -1688,7 +1686,7 @@ void CWinDirStatModel::OnCleanupRemoveEmpty()
     {
         CItem* item = stack.back();
         stack.pop_back();
-        if (!visited.insert(item).second || isUnsafeDirectory(item)) continue;
+        if (!visited.insert(item).second || IsUnsafeDirectory(item)) continue;
         if (item->IsTypeOrFlag(IT_DIRECTORY) && !item->IsRootItem() && !item->IsWslRoot() && item->GetFilesCount() == 0)
             emptyDirs.push_back(item);
 
@@ -1699,7 +1697,12 @@ void CWinDirStatModel::OnCleanupRemoveEmpty()
             if (!child->IsLeaf() && (!child->IsWslRoot() || child->IsScanRoot())) stack.push_back(child);
         }
     }
+    return emptyDirs;
+}
 
+void CWinDirStatModel::OnCleanupRemoveEmpty()
+{
+    auto emptyDirs = CollectEmptyFolders(GetAllSelected());
     if (emptyDirs.empty()) return;
     if (!ConfirmOperation(IDS_MENU_REMOVE_EMPTY, COptions::ShowRemoveEmptyFoldersPrompt, emptyDirs)) return;
 
