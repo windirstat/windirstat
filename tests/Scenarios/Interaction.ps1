@@ -1089,6 +1089,55 @@ function New-EmptyTestFiles {
     for ($index = 0; $index -lt $Count; ++$index) { [IO.File]::Create((Join-Path $path "item-$index")).Dispose() }
 }
 
+function Test-SearchEmptyRecycle {
+    param($Context, $Case)
+    $root = New-TestTree
+    $kept = Join-Path $root 'kept'
+    [IO.Directory]::CreateDirectory((Join-Path $kept 'inner')) | Out-Null
+    $app = Start-TestApp @($root)
+    $tree = Get-AppList $app -AllFiles
+    Select-AppRows $app $tree @($root)
+    Invoke-AppCommand $app 'ID_CLEANUP_SEARCH_EMPTY'
+    Wait-AppIdle $app
+    $results = Get-AppList $app -TabName 'Search Results'
+    $expected = @('empty', 'empty\nested', 'kept', 'kept\inner' | ForEach-Object { Join-Path $root $_ })
+    Wait-Until { @($expected | Where-Object { $_ -notin [NativeListViewHelper]::GetItemTexts($results) }).Count -eq 0 } `
+        'The search lists every empty folder, nested ones included' | Out-Null
+
+    # Select All has to take the focus along, or Recycle would act on the root still selected in the tree
+    Assert-True ([NativeListViewHelper]::FocusListView($app.ExtensionList)) 'Another list holds the focus before Select All'
+    Invoke-AppCommand $app 'ID_SEARCH_SELECT_ALL'
+
+    # A selected folder stands for the results nested in it, so only the topmost ones stay selected
+    Wait-Until {
+        [NativeListViewHelper]::GetSelectedCount($results) -eq 2 -and
+        [TestDesktop]::Focus($app.Window) -eq $results -and (Get-AppCommandState $app 'ID_CLEANUP_DELETE_BIN').Enabled
+    } 'Select All selects every result, without the summary row, and focuses the results' -StableMilliseconds 150 | Out-Null
+    Invoke-AppCommand $app 'ID_CLEANUP_DELETE_BIN'
+
+    # The file only appears while the prompt is open, so only the deletion after the prompt sees it
+    $prompt = Wait-Until {
+        @([TestDesktop]::Windows($app.Process.Id) | Where-Object {
+            [TestDesktop]::Class($_) -eq '#32770' -and [TestDesktop]::IsWindowVisible($_) -and
+            @([TestDesktop]::Children($_) | Where-Object {
+                [TestDesktop]::Class($_) -eq 'Button' -and [TestDesktop]::ControlText($_).Replace('&', '').Trim() -eq 'Yes'
+            }).Count
+        } | Select-Object -First 1)
+    } 'Recycling asks for confirmation first' -Seconds 20
+    $added = New-TestFile (Join-Path $kept 'added-after-search.txt') 41
+    Close-AppDialog $prompt -ButtonName 'Yes'
+    Wait-AppIdle $app
+    $recycled = @(Get-RecycledEntries @($root, $kept))
+    try {
+        Assert-True (-not [IO.Directory]::Exists((Join-Path $root 'empty'))) `
+            'An empty branch goes to the Recycle Bin along with the folder nested in it'
+        Assert-True (-not [IO.Directory]::Exists((Join-Path $kept 'inner'))) `
+            'A folder that stayed empty goes even when its parent stays'
+        Assert-True ([IO.File]::Exists($added)) 'A file put into a listed folder while the prompt was open stays'
+        Assert-True ([IO.File]::Exists((Join-Path $root 'beta\untouched.txt'))) 'Nothing outside the results is touched'
+    } finally { Remove-RecycledEntries $recycled }
+}
+
 function Test-SearchSelectAll {
     param($Context, $Case)
     $root = New-TestTree
@@ -1776,6 +1825,9 @@ Register-Scenario interaction.dedup-groups Interaction `
 Register-Scenario interaction.cleanup-reparse Interaction `
     'Empty-folder cleanup rechecks reparse boundaries after external replacement' `
     Test-CleanupReparseReplacement -Tags Desktop,Filesystem,External -Requires Windows,Desktop,Ntfs
+Register-Scenario interaction.search-empty-recycle Interaction `
+    'Recycling selected empty-folder results only takes folders that are still empty' `
+    Test-SearchEmptyRecycle -Tags Desktop,Filesystem,External -Requires Windows,Desktop,Ntfs
 Register-Scenario interaction.search-select-all Interaction `
     'Select All selects every result of a text search' `
     Test-SearchSelectAll -Tags Desktop,Filesystem -Requires Windows,Desktop
