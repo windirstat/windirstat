@@ -116,9 +116,15 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
     return true;
 }
 
-void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect)
+void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect, CDC* previewDc)
 {
     RenderViewport(pDC, rect);
+    if (previewDc == nullptr) return;
+
+    // Start at the zoomed folder, whose rows can end up below the view
+    const ScopedDcState dcState(previewDc);
+    previewDc->SetViewportOrg(0, -m_scrollPos - GetZoomRect(m_zoomFolder).top);
+    m_flameGraph.Draw(previewDc, false, false);
 }
 
 void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
@@ -405,17 +411,11 @@ bool CFlameGraphView::CanReuseVisualizationLayout(const MODEL_CHANGE change) con
     return change == MODEL_CHANGE_TREEMAP_STYLE;
 }
 
-CRect CFlameGraphView::GetTransitionRect(const CItem* item, const bool withChildren) const
+CRect CFlameGraphView::GetTransitionRect(const CItem* item) const
 {
     CRect rect;
-    if (!m_flameGraph.TryGetItemRectangle(item, rect)) return rect;
-
-    // Only the folder's own children are stacked below it
-    rect.Offset(0, -m_scrollPos);
-    CRect visible = GetClientRect();
-    if (withChildren) rect.bottom = visible.bottom;
-    visible.top += m_flameGraph.GetBreadcrumbHeight();
-    rect.Intersect(rect, visible);
+    if (m_flameGraph.TryGetItemRectangle(item, rect) && !m_flameGraph.IsBreadcrumb(item))
+        rect.Offset(0, -m_scrollPos);
     return rect;
 }
 

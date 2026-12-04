@@ -56,12 +56,12 @@ bool CTreeMapView::CreateRenderBitmap(CDC* pDC, const CSize size)
     return CGraphView::CreateRenderBitmap(pDC, size);
 }
 
-void CTreeMapView::RenderVisualization(CDC* pDC, CRect rect)
+void CTreeMapView::RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc)
 {
     if (CWinDirStatModel::Get()->IsZoomed()) DrawZoomFrame(pDC, rect);
     m_layoutOrigin = rect.TopLeft();
-    m_treeMap.DrawTreeMap(pDC->Handle(), rect,
-        CWinDirStatModel::Get()->GetZoomItem(), &COptions::TreeMapOptions);
+    m_treeMap.DrawTreeMap(pDC->Handle(), rect, CWinDirStatModel::Get()->GetZoomItem(),
+        &COptions::TreeMapOptions, previewDc != nullptr ? previewDc->Handle() : nullptr);
 }
 
 void CTreeMapView::DrawZoomFrame(CDC* pdc, CRect& rc) const
@@ -187,7 +187,7 @@ void CTreeMapView::OnRenderCacheTrimmed()
     m_treeMap.TrimMemory();
 }
 
-CRect CTreeMapView::GetTransitionRect(const CItem* item, bool /*withChildren*/) const
+CRect CTreeMapView::GetTransitionRect(const CItem* item) const
 {
     CRect rect;
     return m_treeMap.TryGetItemRectangle(item, rect) ? rect + m_layoutOrigin : rect;

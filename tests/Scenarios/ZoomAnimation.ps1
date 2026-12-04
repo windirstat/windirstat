@@ -41,7 +41,8 @@ function Assert-ZoomAnimates {
     $direction = if ($Out) { 'out' } else { 'in' }
     Assert-True ([TestDesktop]::Difference($Before, $during) -gt 0.01) "Zooming $direction leaves the old graph"
     Assert-True ([TestDesktop]::Difference($after, $during) -gt 0.01) "Zooming $direction shows intermediate frames"
-    Assert-True ([TestDesktop]::Difference($after, $ending) -lt 0.01) "Zooming $direction ends on the final graph"
+    # Only text is still missing when the motion ends.
+    Assert-True ([TestDesktop]::Difference($after, $ending) -lt 0.05) "Zooming $direction ends on the final graph"
     return $after
 }
 
