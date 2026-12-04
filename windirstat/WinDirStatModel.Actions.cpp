@@ -95,6 +95,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
     {
         return CMainFrame::Get()->GetFileTabbedView()->IsTabVisible(FileTab::Permissions);
     };
+    static bool (*hasSearchResults)(CItem*) = [](CItem*) { return CFileSearchControl::Get()->HasResults(); };
     static bool (*isDriveOrDirOrFile)(CItem*) = [](CItem* i) { return i != nullptr && i->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY, IT_FILE); };
     static bool (*isVhdFile)(CItem*) = [](CItem* i)
     {
@@ -125,6 +126,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
         { ID_CLEANUP_EMPTY_BIN,       { true,  true,  false, LF_NONE,     ITF_ANY } },
         { ID_CLEANUP_EMPTY_FOLDER,    { true,  true,  false, LF_NONE,     IT_DIRECTORY, canEmptyFolder } },
         { ID_CLEANUP_REMOVE_EMPTY,    { false, true,  false, LF_FILETREE, IT_DRIVE | IT_DIRECTORY, filesystemOnly } },
+        { ID_CLEANUP_SEARCH_EMPTY,    { false, true,  false, LF_FILETREE, IT_DRIVE | IT_DIRECTORY, filesystemOnly } },
         { ID_CLEANUP_EXPLORER_SELECT, { false, true,  true,  LF_NONE,     IT_DIRECTORY | IT_FILE, hasShellIdentity } },
         { ID_CLEANUP_HIBERNATE,       { true,  true,  false, LF_NONE,     ITF_ANY, isHibernate } },
         { ID_CLEANUP_OPEN_IN_CONSOLE, { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, filesystemOnly } },
@@ -158,6 +160,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
         { ID_SCAN_WSL_DISK,           { false, true,  false, LF_NONE,     IT_FILE, isWslDisk } },
         { ID_SCAN_SUSPEND,            { true,  true,  true,  LF_NONE,     ITF_ANY, isSuspendable } },
         { ID_SEARCH,                  { true,  true,  false, LF_NONE,     ITF_ANY } },
+        { ID_SEARCH_SELECT_ALL,       { true,  true,  false, LF_NONE,     ITF_ANY, hasSearchResults } },
         { ID_TOOLS_SET_DATES,         { true,  true,  false, LF_FILETREE, IT_DRIVE | IT_DIRECTORY, filesystemOnly } },
         { ID_TREEMAP_RESELECT_CHILD,  { true,  true,  false, LF_FILETREE, ITF_ANY, reselectAvail } },
         { ID_TREEMAP_SELECT_PARENT,   { false, false, false, LF_FILETREE, ITF_ANY, parentNotNull } },
@@ -577,6 +580,17 @@ void CWinDirStatModel::OnSearch()
 {
     SearchDlg search;
     search.ShowModal();
+}
+
+void CWinDirStatModel::OnSearchSelectAll()
+{
+    // Skip when there are no results
+    if (!CFileSearchControl::Get()->HasResults()) return;
+
+    // Focus the results for Delete and Recycle
+    CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Search);
+    CMainFrame::Get()->MoveFocus(LF_SEARCHLIST);
+    CFileSearchControl::Get()->SelectAllResults();
 }
 
 void CWinDirStatModel::OnDisableHibernateFile()
@@ -1656,20 +1670,18 @@ void CWinDirStatModel::OnToolsSetDates()
     }).ShowModal();
 }
 
-void CWinDirStatModel::OnCleanupRemoveEmpty()
+// Detect links, guest mounts and folders that are gone
+bool CWinDirStatModel::IsUnsafeDirectory(const CItem* item) noexcept
 {
-    const auto& roots = GetAllSelected();
-    if (roots.empty()) return;
+    if (!item->IsTypeOrFlag(IT_DIRECTORY)) return false;
 
-    const auto isUnsafeDirectory = [](const CItem* item) noexcept
-    {
-        if (!item->IsTypeOrFlag(IT_DIRECTORY)) return false;
+    const DWORD attributes = item->GetAttributes();
+    return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        (item->IsTypeOrFlag(ITF_WSL) && item->GetIndex() == FinderWsl::MountIndex);
+}
 
-        const DWORD attributes = item->GetAttributes();
-        return attributes == INVALID_FILE_ATTRIBUTES || (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-            (item->IsTypeOrFlag(ITF_WSL) && item->GetIndex() == FinderWsl::MountIndex);
-    };
-
+std::vector<CItem*> CWinDirStatModel::CollectEmptyFolders(const std::vector<CItem*>& roots)
+{
     // Collect every filesystem directory whose entire subtree contains no files (GetFilesCount() == 0).
     // Do not enter reparse-point branches: excluded links have no modeled files, while followed
     // links expose directories outside the selected physical tree. Each item is recorded before
@@ -1680,7 +1692,7 @@ void CWinDirStatModel::OnCleanupRemoveEmpty()
     {
         if (!root->SupportsFilesystemApis()) continue;
         const CItem* ancestor = root;
-        while (ancestor != nullptr && !isUnsafeDirectory(ancestor)) ancestor = ancestor->GetParent();
+        while (ancestor != nullptr && !IsUnsafeDirectory(ancestor)) ancestor = ancestor->GetParent();
         if (ancestor == nullptr) stack.push_back(root);
     }
     std::unordered_set<CItem*> visited;
@@ -1688,7 +1700,7 @@ void CWinDirStatModel::OnCleanupRemoveEmpty()
     {
         CItem* item = stack.back();
         stack.pop_back();
-        if (!visited.insert(item).second || isUnsafeDirectory(item)) continue;
+        if (!visited.insert(item).second || IsUnsafeDirectory(item)) continue;
         if (item->IsTypeOrFlag(IT_DIRECTORY) && !item->IsRootItem() && !item->IsWslRoot() && item->GetFilesCount() == 0)
             emptyDirs.push_back(item);
 
@@ -1699,7 +1711,20 @@ void CWinDirStatModel::OnCleanupRemoveEmpty()
             if (!child->IsLeaf() && (!child->IsWslRoot() || child->IsScanRoot())) stack.push_back(child);
         }
     }
+    return emptyDirs;
+}
 
+void CWinDirStatModel::OnCleanupSearchEmpty()
+{
+    const auto& items = GetAllSelected();
+    if (items.empty()) return;
+    CFileSearchControl::Get()->SearchEmptyFolders(items);
+    CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Search);
+}
+
+void CWinDirStatModel::OnCleanupRemoveEmpty()
+{
+    auto emptyDirs = CollectEmptyFolders(GetAllSelected());
     if (emptyDirs.empty()) return;
     if (!ConfirmOperation(IDS_MENU_REMOVE_EMPTY, COptions::ShowRemoveEmptyFoldersPrompt, emptyDirs)) return;
 
