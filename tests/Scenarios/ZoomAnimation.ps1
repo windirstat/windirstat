@@ -1,12 +1,14 @@
 ﻿$script:ZoomLength = 2000
 
 function Start-ZoomApp {
-    param([string] $Folder = 'alpha', [string] $Command = 'ID_VIEW_TREEMAP_ROWS', [int] $Length = $script:ZoomLength)
+    param([string] $Folder = 'alpha', [string] $File, [string] $Command = 'ID_VIEW_TREEMAP_ROWS',
+        [int] $Length = $script:ZoomLength)
     Add-Cleanup 'Windows animation setting' { param($value) [void] [TestDesktop]::ClientAreaAnimation($value) } `
         @([TestDesktop]::ClientAreaAnimation($true))
     $app = Start-TestApp @($script:Context.Fixture) -Settings @{ Options = @{ GraphViewZoomAnimationLength = $Length } }
     $tree = Get-AppList $app -AllFiles
-    Select-AppRows $app $tree @($Folder)
+    if ($File) { Expand-AppDirectory $app $tree $Folder $File }
+    Select-AppRows $app $tree @($File ? $File : $Folder)
     Invoke-AppCommand $app $Command
     [TestDesktop]::ParkCursor($app.Window)
     return [pscustomobject]@{ App = $app; Tree = $tree; Graph = Get-GraphWindow $app }
@@ -33,10 +35,13 @@ function Assert-ZoomAnimates {
         'The graph starts to change' | Out-Null
     Start-Sleep -Milliseconds 100
     $during = [TestDesktop]::Capture($Zoom.Graph)
+    Start-Sleep -Milliseconds ($script:ZoomLength * 0.8)
+    $ending = [TestDesktop]::Capture($Zoom.Graph)
     $after = Get-SettledZoomFrame $Zoom
     $direction = if ($Out) { 'out' } else { 'in' }
     Assert-True ([TestDesktop]::Difference($Before, $during) -gt 0.01) "Zooming $direction leaves the old graph"
     Assert-True ([TestDesktop]::Difference($after, $during) -gt 0.01) "Zooming $direction shows intermediate frames"
+    Assert-True ([TestDesktop]::Difference($after, $ending) -lt 0.01) "Zooming $direction ends on the final graph"
     return $after
 }
 
@@ -57,7 +62,7 @@ function Test-ZoomTransition {
             New-TestFile (Join-Path $Context.Fixture "shallow\file-$index.f$index") (8192 * $index) $index | Out-Null
         }
     } else { New-TestTree | Out-Null }
-    $zoom = Start-ZoomApp $Case.Folder $Case.Command
+    $zoom = Start-ZoomApp $Case.Folder $Case.File $Case.Command
     $baseline = Assert-GraphRendered $zoom.App
     $zoomed = Assert-ZoomAnimates $zoom $baseline
     if ($Case.Folder -eq 'shallow') {
@@ -139,10 +144,10 @@ function Test-ZoomResources {
 }
 
 foreach ($view in @(
-    @{ Id = 'rows'; Command = 'ID_VIEW_TREEMAP_ROWS'; Folder = 'alpha' }
-    @{ Id = 'flame'; Command = 'ID_VIEW_FLAMEGRAPH'; Folder = 'alpha' }
-    @{ Id = 'flame-scrollbar'; Command = 'ID_VIEW_FLAMEGRAPH'; Folder = 'shallow' }
-    @{ Id = 'sunburst'; Command = 'ID_VIEW_SUNBURST'; Folder = 'alpha' }
+    @{ Id = 'rows'; Command = 'ID_VIEW_TREEMAP_ROWS'; Folder = 'alpha'; File = 'selected-b.bin' }
+    @{ Id = 'flame'; Command = 'ID_VIEW_FLAMEGRAPH'; Folder = 'alpha'; File = 'selected-b.bin' }
+    @{ Id = 'flame-scrollbar'; Command = 'ID_VIEW_FLAMEGRAPH'; Folder = 'shallow'; File = 'file-3.f3' }
+    @{ Id = 'sunburst'; Command = 'ID_VIEW_SUNBURST'; Folder = 'alpha'; File = 'selected-b.bin' }
 )) {
     Register-Scenario "zoom.animate.$($view.Id)" Rendering 'Zooming animates between graphs and settles cleanly' `
         Test-ZoomTransition -Tags Desktop,Rendering -Requires Windows,Desktop -Data $view

@@ -187,7 +187,7 @@ void CTreeMapView::OnRenderCacheTrimmed()
     m_treeMap.TrimMemory();
 }
 
-CRect CTreeMapView::GetTransitionRect(const CItem* item) const
+CRect CTreeMapView::GetTransitionRect(const CItem* item, bool /*withChildren*/) const
 {
     CRect rect;
     return m_treeMap.TryGetItemRectangle(item, rect) ? rect + m_layoutOrigin : rect;

@@ -42,7 +42,7 @@ public:
     void ClearVisualizationLayout() override;
     void OnRenderCacheTrimmed() override;
     void DrillDown(CItem* item) override;
-    CRect GetTransitionRect(const CItem* item) const override;
+    CRect GetTransitionRect(const CItem* item, bool withChildren) const override;
 
     static constexpr int ZoomFrameWidth = 4;
     CPoint m_layoutOrigin{ 0, 0 };

@@ -133,7 +133,8 @@ void CGraphView::OnDraw(CDC* pDC)
         m_dimmedSize = { 0, 0 };
 
         // Time a zoom transition from when its new graph is ready
-        m_zoomAfter = GetTransitionRect(std::exchange(m_zoomFolder, nullptr));
+        m_zoomAfter = GetTransitionRect(std::exchange(m_zoomFolder, nullptr), true);
+        m_highlightAfter = GetZoomHighlight(m_zoomAfter);
         m_zoomStart = std::chrono::steady_clock::now();
     }
 
@@ -420,14 +421,28 @@ bool CGraphView::StartZoomTransition(const CItem* previousZoom)
     // Keep the old graph and locate the zoomed folder in it
     m_zoomingIn = previousZoom->IsAncestorOf(zoom);
     m_zoomFolder = m_zoomingIn ? zoom : zoom->IsAncestorOf(previousZoom) ? previousZoom : nullptr;
-    m_zoomBefore = GetTransitionRect(m_zoomFolder);
+    m_zoomBefore = GetTransitionRect(m_zoomFolder, true);
+    m_highlightBefore = GetZoomHighlight(m_zoomBefore);
     m_zoomBitmap = std::move(m_bitmap);
     m_zoomBitmapSize = m_size;
     m_zoomStart = std::chrono::steady_clock::now();
     return true;
 }
 
-void CGraphView::DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect) const
+CRect CGraphView::GetZoomHighlight(const CRect& folder) const
+{
+    // Follow the selected item, or the zoomed folder where that item is not drawn
+    const auto items = CWinDirStatModel::Get()->GetSelectedItemsView();
+    CRect rect = items.size() == 1 ? GetTransitionRect(GetDisplayItem(items.front()), false) : CRect();
+    if (rect.IsEmpty()) rect = folder;
+
+    // Surround the item as the highlight of a single selection does
+    rect.Inflate(1, 1);
+    rect.Intersect(rect, GetClientRect());
+    return rect;
+}
+
+void CGraphView::DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect)
 {
     const std::chrono::duration<float, std::milli> elapsed = std::chrono::steady_clock::now() - m_zoomStart;
     const float progress = std::min(1.0f, elapsed.count() / COptions::GraphViewZoomAnimationLength);
@@ -447,28 +462,39 @@ void CGraphView::DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect) 
             { .BlendOp = AC_SRC_OVER, .SourceConstantAlpha = static_cast<BYTE>(std::lround(opacity * 255.0f)) });
     };
 
-    // Draw the parent graph, or fade between graphs when the folder is not drawn in both
-    const bool fade = m_zoomBefore.IsEmpty() || m_zoomAfter.IsEmpty();
-    if (fade || m_zoomingIn)
+    // Fade between the graphs when the folder is not drawn in both
+    CRect oldRect(0, 0, m_zoomBitmapSize.cx, m_zoomBitmapSize.cy);
+    if (m_zoomBefore.IsEmpty() || m_zoomAfter.IsEmpty())
     {
-        const CRect oldRect(0, 0, m_zoomBitmapSize.cx, m_zoomBitmapSize.cy);
         if (oldRect != rect) pDC->FillSolidRect(rect, GetBackgroundColor());
         draw(m_zoomBitmap, oldRect, oldRect, 1.0f);
-        if (fade) draw(m_bitmap, rect, rect, eased);
+        draw(m_bitmap, rect, rect, eased);
+        DrawHighlights(pDC);
+        return;
     }
-    else draw(m_bitmap, rect, rect, 1.0f);
-    if (fade) return;
 
-    // Move the folder's own graph between its place in the parent and the whole view
-    const auto lerp = [eased](const LONG from, const LONG to)
+    // Keep the parent graph in place, inside the new graph's frame or breadcrumbs
+    draw(m_bitmap, rect, rect, 1.0f);
+    oldRect.Intersect(oldRect, m_zoomAfter);
+    if (m_zoomingIn) draw(m_zoomBitmap, oldRect, oldRect, 1.0f);
+
+    // Move the folder between its place in the parent and the whole view, and the highlight along with it
+    const auto lerp = [eased](const CRect& from, const CRect& to)
     {
-        return static_cast<int>(std::lround(std::lerp(static_cast<float>(from), static_cast<float>(to), eased)));
+        const auto edge = [eased](const LONG a, const LONG b)
+        {
+            return static_cast<int>(std::lround(std::lerp(static_cast<float>(a), static_cast<float>(b), eased)));
+        };
+        return CRect(edge(from.left, to.left), edge(from.top, to.top),
+            edge(from.right, to.right), edge(from.bottom, to.bottom));
     };
-    const CRect folder(lerp(m_zoomBefore.left, m_zoomAfter.left), lerp(m_zoomBefore.top, m_zoomAfter.top),
-        lerp(m_zoomBefore.right, m_zoomAfter.right), lerp(m_zoomBefore.bottom, m_zoomAfter.bottom));
-    const float opacity = std::min(1.0f, (m_zoomingIn ? progress : 1.0f - progress) / 0.3f);
-    draw(m_zoomingIn ? m_bitmap : m_zoomBitmap, m_zoomingIn ? m_zoomAfter : m_zoomBefore, folder, opacity);
-    RenderHighlightRectangle(pDC, folder);
+
+    // Change to the folder's new graph during the first half so that the motion ends on the final pixels
+    const CRect folder = lerp(m_zoomBefore, m_zoomAfter);
+    const float opacity = std::min(1.0f, progress * 2.0f);
+    if (opacity < 1.0f) draw(m_zoomBitmap, m_zoomBefore, folder, 1.0f);
+    draw(m_bitmap, m_zoomAfter, folder, opacity);
+    RenderHighlightRectangle(pDC, lerp(m_highlightBefore, m_highlightAfter));
 }
 
 void CGraphView::CancelZoomTransition()

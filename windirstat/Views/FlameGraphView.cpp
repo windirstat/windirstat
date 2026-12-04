@@ -405,17 +405,16 @@ bool CFlameGraphView::CanReuseVisualizationLayout(const MODEL_CHANGE change) con
     return change == MODEL_CHANGE_TREEMAP_STYLE;
 }
 
-CRect CFlameGraphView::GetTransitionRect(const CItem* item) const
+CRect CFlameGraphView::GetTransitionRect(const CItem* item, const bool withChildren) const
 {
     CRect rect;
     if (!m_flameGraph.TryGetItemRectangle(item, rect)) return rect;
 
-    // Include the visible rows stacked below the folder
+    // Only the folder's own children are stacked below it
     rect.Offset(0, -m_scrollPos);
-    const CRect visible(rect.left, std::max<LONG>(rect.top, m_flameGraph.GetBreadcrumbHeight()),
-        rect.right, GetClientRect().bottom);
-    m_flameGraph.VisitItemsIntersecting(visible, CPoint(0, -m_scrollPos),
-        [&rect](const CItem*, const CRect& row) { rect.bottom = std::max(rect.bottom, row.bottom); });
+    CRect visible = GetClientRect();
+    if (withChildren) rect.bottom = visible.bottom;
+    visible.top += m_flameGraph.GetBreadcrumbHeight();
     rect.Intersect(rect, visible);
     return rect;
 }

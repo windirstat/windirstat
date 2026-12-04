@@ -54,8 +54,8 @@ protected:
     {
         return false;
     }
-    // Visible area of a folder in the current layout; empty when it is not drawn
-    virtual CRect GetTransitionRect(const CItem* /*item*/) const { return {}; }
+    // Visible area of an item in the current layout, optionally with its children; empty when it is not drawn
+    virtual CRect GetTransitionRect(const CItem* /*item*/, bool /*withChildren*/) const { return {}; }
     virtual void OnVisualizationChanged(MODEL_CHANGE change, const CItem* previousZoom);
     virtual void DrillDown(CItem* item);
     void ResetZoom(CPoint point);
@@ -84,7 +84,8 @@ private:
     void PaintEmptyView(CDC* pDC);
     bool DrawDimmedView(CDC* pDC);
     bool StartZoomTransition(const CItem* previousZoom);
-    void DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect) const;
+    CRect GetZoomHighlight(const CRect& folder) const;
+    void DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect);
     void DiscardRenderCache(bool clearLayout = true);
     void ResetInputState();
 
@@ -101,7 +102,7 @@ protected:
     CSize m_dimmedSize{ 0, 0 };
     CBitmap m_dimmed;
 
-    // Graph shown before a zoom and the zoomed folder's area in the old and new graphs
+    // Graph shown before a zoom, and the areas of the zoomed folder and the highlight in the old and new graphs
     static constexpr UINT_PTR ZoomTimerId = 1;
     CBitmap m_zoomBitmap;
     CSize m_zoomBitmapSize{ 0, 0 };
@@ -109,6 +110,8 @@ protected:
     bool m_zoomingIn = false;
     CRect m_zoomBefore;
     CRect m_zoomAfter;
+    CRect m_highlightBefore;
+    CRect m_highlightAfter;
     std::chrono::steady_clock::time_point m_zoomStart;
 
 public:
