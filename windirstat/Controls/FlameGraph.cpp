@@ -284,14 +284,14 @@ void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc, const int depth
     }
 }
 
-void CFlameGraph::Draw(CDC* pdc, const bool breadcrumbs) const
+void CFlameGraph::Draw(CDC* pdc, const bool breadcrumbs, const bool details) const
 {
     if (!pdc || (breadcrumbs ? m_breadcrumbs.empty() : !m_layoutRoot || m_renderArea.IsEmpty())) return;
     GdiObjectSelection font(pdc, GetAppFont());
     ScopedBkMode bkMode(pdc, TRANSPARENT);
     const CRect clip = pdc->GetClipBox().value_or(m_renderArea);
 
-    VisitRowItems(clip, CPoint(0, 0), [this, pdc, breadcrumbs](const RowItem& entry,
+    VisitRowItems(clip, CPoint(0, 0), [this, pdc, breadcrumbs, details](const RowItem& entry,
         const CRect& rectangle)
     {
         if (entry.breadcrumb != breadcrumbs) return;
@@ -301,12 +301,12 @@ void CFlameGraph::Draw(CDC* pdc, const bool breadcrumbs) const
         }
         else
         {
-            RenderItem(pdc, entry.item, rectangle);
+            RenderItem(pdc, entry.item, rectangle, details);
         }
     });
 }
 
-void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle) const
+void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle, const bool details) const
 {
     CRect rc = rectangle;
     if (rc.Width() <= 0 || rc.Height() <= 0) return;
@@ -314,14 +314,14 @@ void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle
     const COLORREF drawColor = m_folderColors.GetItemColor(item);
     pdc->FillSolidRect(rc, drawColor);
 
-    RenderLabel(pdc, item, rc, drawColor);
+    if (details) RenderLabel(pdc, item, rc, drawColor);
 
     // Each item owns its right and bottom separators. Solid strips avoid a GDI
     // pen allocation per tile and remain crisp at every scaled row height.
     const int separator = std::min({ SEPARATOR_THICKNESS, rc.Width(), rc.Height() });
     if (separator > 0 && rc.Width() > separator && rc.Height() > separator)
     {
-        pdc->FillSolidRect(CRect(rc.right - separator, rc.top,
+        if (details) pdc->FillSolidRect(CRect(rc.right - separator, rc.top,
             rc.right, rc.bottom), DarkMode::SystemColor(COLOR_WINDOW));
         pdc->FillSolidRect(CRect(rc.left, rc.bottom - separator,
             rc.right, rc.bottom), DarkMode::SystemColor(COLOR_WINDOW));

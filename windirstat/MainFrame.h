@@ -278,6 +278,8 @@ protected:
     void OnUpdateViewTreeMapStyle(CCmdUI* pCmdUI) const;
     void OnViewGraphPreset(UINT commandId);
     void OnUpdateViewGraphPreset(CCmdUI* pCmdUI) const;
+    void OnViewZoomAnimation() const;
+    void OnUpdateViewZoomAnimation(CCmdUI* pCmdUI) const;
     void OnViewGraphPane(UINT commandId);
     void OnUpdateViewGraphPane(CCmdUI* pCmdUI) const;
     void OnViewTreeMapSize(UINT commandId);
@@ -390,6 +392,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Command<&OnViewShowVisualization>(ID_VIEW_SHOWVISUALIZATION),
         Route::Command<&OnViewTreeMapStyle>(ID_VIEW_TREEMAP_ROWS, ID_VIEW_TREEMAP_MOORE),
         Route::Command<&OnViewGraphPreset>(ID_VIEW_GRAPH_PRESET_CLASSIC, ID_VIEW_GRAPH_PRESET_CUSTOM),
+        Route::Command<&OnViewZoomAnimation>(ID_VIEW_ZOOM_ANIMATION),
         Route::Command<&OnViewGraphPane>(ID_VIEW_FLAMEGRAPH),
         Route::Command<&OnViewGraphPane>(ID_VIEW_SUNBURST),
         Route::Command<&OnViewTreeMapSize>(ID_TREEMAP_LOGICAL_SIZE, ID_TREEMAP_PHYSICAL_SIZE),
@@ -403,6 +406,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Update<&OnUpdateViewShowVisualization>(ID_VIEW_SHOWVISUALIZATION),
         Route::Update<&OnUpdateViewTreeMapStyle>(ID_VIEW_TREEMAP_ROWS, ID_VIEW_TREEMAP_MOORE),
         Route::Update<&OnUpdateViewGraphPreset>(ID_VIEW_GRAPH_PRESET_CLASSIC, ID_VIEW_GRAPH_PRESET_CUSTOM),
+        Route::Update<&OnUpdateViewZoomAnimation>(ID_VIEW_ZOOM_ANIMATION),
         Route::Update<&OnUpdateViewGraphPane>(ID_VIEW_FLAMEGRAPH),
         Route::Update<&OnUpdateViewGraphPane>(ID_VIEW_SUNBURST),
         Route::Update<&OnUpdateViewShowFileTypes>(ID_VIEW_SHOWFILETYPES),

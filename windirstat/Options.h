@@ -226,6 +226,9 @@ public:
     inline static Setting<bool> ShowStatusBar{ OptionsGeneral, L"ShowStatusBar", true };
     inline static Setting<bool> ShowTimeSpent{ OptionsFileTree, L"ShowTimeSpent", true };
     inline static Setting<bool> ShowToolBar{ OptionsGeneral, L"ShowToolBar", true };
+    inline static Setting<bool> GraphViewZoomAnimation{ OptionsGeneral, L"GraphViewZoomAnimation", true };
+    inline static Setting<int> GraphViewZoomAnimationLength{ OptionsGeneral,
+        L"GraphViewZoomAnimationLength", 280, 1, 2000 };
     inline static Setting<int> ToolBarSizePercent{ OptionsGeneral, L"ToolBarSizePercent", 0, 0, 200 };
     inline static Setting<bool> ShowVisualization{ OptionsTreeMap, L"ShowVisualization", true };
     inline static Setting<bool> ShowUnknown{ OptionsGeneral, L"ShowUnknown", false };

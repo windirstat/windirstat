@@ -871,11 +871,11 @@ void CWinDirStatModel::SetZoomItem(CItem* item)
 {
     if (item == nullptr) return;
 
-    m_zoomItem = item;
+    CItem* const previousZoom = std::exchange(m_zoomItem, item);
     CTreeListControl* pControl = GetFocusControl();
     pControl->Invalidate();
     pControl->UpdateWindow();
-    NotifyPanes(MODEL_CHANGE_ZOOM);
+    NotifyPanes(MODEL_CHANGE_ZOOM, previousZoom);
 }
 
 // Starts a refresh of an item.

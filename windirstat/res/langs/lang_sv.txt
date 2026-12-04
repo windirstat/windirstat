@@ -190,6 +190,7 @@ IDS_MENU_TREEMAP_SQUARIFIED=S&quarified
 IDS_MENU_TREEMAP=&Trädkarta
 IDS_MENU_VIEW=&Visa
 IDS_MENU_WATCHER=Starta filövervakning
+IDS_MENU_ZOOM_ANIMATION=Zoo&m-animation
 IDS_MENU_ZOOMIN=Zooma &in
 IDS_MENU_ZOOMOUT=Zooma &ut
 IDS_MENU_ZOOMRESET=&Återställ zoom
