@@ -170,10 +170,23 @@ public static class TestDesktop
     [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr dc);
     [DllImport("dwmapi.dll")] private static extern int DwmFlush();
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+    private static extern bool GetSystemParameter(uint action, uint parameter, out int value, uint flags);
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)]
+    private static extern bool SetSystemParameter(uint action, uint parameter, IntPtr value, uint flags);
 
     // Preserve the caller's input and DPI context around desktop scenarios.
     public static IntPtr DpiContext(IntPtr context) => SetThreadDpiAwarenessContext(context);
     public static uint GdiObjects(IntPtr process) => GetGuiResources(process, 0);
+
+    // Change the Windows animation setting for this logon session and return its previous value.
+    public static bool ClientAreaAnimation(bool enable)
+    {
+        if (!GetSystemParameter(0x1042, 0, out int previous, 0) ||
+            !SetSystemParameter(0x1043, 0, (IntPtr)(enable ? 1 : 0), 0))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        return previous != 0;
+    }
 
     public static int[] CursorPosition()
     {

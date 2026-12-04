@@ -48,21 +48,20 @@ bool CTreeMapView::CreateRenderBitmap(CDC* pDC, const CSize size)
         .biWidth = size.cx, .biHeight = -size.cy, .biPlanes = 1,
         .biBitCount = 32, .biCompression = BI_RGB } };
     void* bits = nullptr;
-    if (m_bitmap = CBitmap(CreateDIBSection(pDC->Handle(), &bitmapInfo, DIB_RGB_COLORS, &bits, nullptr, 0)); m_bitmap)
+    if (CBitmap bitmap((CreateDIBSection(pDC->Handle(), &bitmapInfo, DIB_RGB_COLORS, &bits, nullptr, 0))); bitmap)
+    {
+        m_bitmap = std::move(bitmap);
         return true;
+    }
     return CGraphView::CreateRenderBitmap(pDC, size);
 }
 
-void CTreeMapView::RenderVisualization(CDC* pDC, CRect rect, CDC* targetDc)
+void CTreeMapView::RenderVisualization(CDC* pDC, CRect rect)
 {
-    const CRect fullRect = rect;
     if (CWinDirStatModel::Get()->IsZoomed()) DrawZoomFrame(pDC, rect);
+    m_layoutOrigin = rect.TopLeft();
     m_treeMap.DrawTreeMap(pDC->Handle(), rect,
-        CWinDirStatModel::Get()->GetZoomItem(), &COptions::TreeMapOptions,
-        targetDc != nullptr ? std::function<void()>([&]
-        {
-            targetDc->BitBlt(0, 0, fullRect.Width(), fullRect.Height(), pDC, 0, 0, SRCCOPY);
-        }) : std::function<void()>{});
+        CWinDirStatModel::Get()->GetZoomItem(), &COptions::TreeMapOptions);
 }
 
 void CTreeMapView::DrawZoomFrame(CDC* pdc, CRect& rc) const
@@ -188,12 +187,10 @@ void CTreeMapView::OnRenderCacheTrimmed()
     m_treeMap.TrimMemory();
 }
 
-std::optional<CRect> CTreeMapView::GetTransitionRect(const CItem* item) const
+CRect CTreeMapView::GetTransitionRect(const CItem* item) const
 {
     CRect rect;
-    if (item == nullptr || !m_treeMap.TryGetItemRectangle(item, rect)) return std::nullopt;
-    rect.Offset(m_treeMap.GetLayoutOrigin());
-    return rect.IsEmpty() ? std::nullopt : std::optional(rect);
+    return m_treeMap.TryGetItemRectangle(item, rect) ? rect + m_layoutOrigin : rect;
 }
 
 void CTreeMapView::DrillDown(CItem* item)

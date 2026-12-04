@@ -274,8 +274,7 @@ public:
     void RecurseCheckTree(const CItem* item);
 
     // Create and draw a treemap
-    void DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options = nullptr,
-        const std::function<void()>& onBeforeLabels = {});
+    void DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options = nullptr);
 
     // In the resulting treemap, find the item below a given coordinate.
     // Returns nullptr if the item or hit-test geometry is unavailable, or the point lies outside the item.
@@ -284,7 +283,6 @@ public:
     // Access and clear only geometry from the most recent treemap render.
     bool HasValidLayout(const CItem* root) const;
     bool TryGetItemRectangle(const CItem* item, CRect& rectangle) const;
-    CPoint GetLayoutOrigin() const noexcept { return m_layoutOrigin; }
     std::span<const VisibleItem> GetVisibleItems() const { return m_visibleItems; }
     void ClearLayout();
     void TrimMemory();
@@ -294,9 +292,11 @@ public:
 
 protected:
 
-    struct BitmapView { COLORREF* bits; std::size_t stride; };
-    struct ExtensionLabelCandidate { const CItem* item = nullptr; CRect rc; std::array<double, 4> surface{}; };
-    static bool TryGetDibBitmapView(HDC dc, const CRect& area, BitmapView& bitmap) noexcept;
+    struct BitmapView
+    {
+        COLORREF* bits;
+        std::size_t stride;
+    };
 
     // Returns true if height and scaleFactor are > 0 and ambientLight is < 1.0
     bool IsCushionShading() const;
@@ -318,8 +318,7 @@ protected:
     static void AddRidge(const CRect& rc, std::array<double, 4>& surface, double h);
 
     // Draws file extension/filename labels on leaf items
-    void DrawTreeMapLabels(HDC dc, const CPoint& offset, BitmapView bitmap,
-        std::span<const ExtensionLabelCandidate> candidates) const;
+    void DrawTreeMapLabels(HDC dc, const CPoint& offset, BitmapView bitmap) const;
 
     void AddVisibleItem(CItem* item, const CRect& rectangle, int depth);
     void BuildHitTestIndex();
@@ -367,7 +366,6 @@ protected:
     static constexpr int HitTestCellSize = 16;
     CFolderColors m_folderColors;
     const CItem* m_layoutRoot = nullptr;
-    CPoint m_layoutOrigin{ 0, 0 };
     CRect m_layoutArea;
     int m_hitTestColumns = 0;
     int m_hitTestRows = 0;

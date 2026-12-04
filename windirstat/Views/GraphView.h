@@ -36,8 +36,7 @@ protected:
     virtual void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) = 0;
     virtual bool CreateRenderBitmap(CDC* pDC, CSize size);
     virtual bool PrepareDrawing(CDC* pDC, CRect& rect);
-    // Renders the view into pDC; when targetDc is non-null, also writes a label-free full-rect snapshot into targetDc (including on empty-root early exits).
-    virtual void RenderVisualization(CDC* pDC, CRect rect, CDC* targetDc = nullptr) = 0;
+    virtual void RenderVisualization(CDC* pDC, CRect rect) = 0;
     virtual void DrawSelection(CDC* pDC) = 0;
     virtual void DrawHover(CDC* pDC) = 0;
     virtual void DrawHighlightExtension(CDC* pDC) = 0;
@@ -55,9 +54,9 @@ protected:
     {
         return false;
     }
-    virtual std::optional<CRect> GetTransitionRect(const CItem* /*item*/) const { return std::nullopt; }
-    virtual CRect GetTransitionBounds(const CRect& viewport) const { return viewport; }
-    virtual void OnVisualizationChanged(MODEL_CHANGE change);
+    // Visible area of a folder in the current layout; empty when it is not drawn
+    virtual CRect GetTransitionRect(const CItem* /*item*/) const { return {}; }
+    virtual void OnVisualizationChanged(MODEL_CHANGE change, const CItem* previousZoom);
     virtual void DrillDown(CItem* item);
     void ResetZoom(CPoint point);
 
@@ -66,8 +65,14 @@ protected:
     void DrawHighlights(CDC* pDC);
     void Inactivate(bool clearLayout = true);
     void EmptyView();
-    void CancelZoomTransition(bool clearZoomItem = false) noexcept;
-    void OnAppearanceChanged() override { CancelZoomTransition(); DiscardRenderCache(false); m_dimmed.Reset(); Invalidate(); }
+    void CancelZoomTransition();
+    void OnAppearanceChanged() override
+    {
+        CancelZoomTransition();
+        DiscardRenderCache(false);
+        m_dimmed.Reset();
+        Invalidate();
+    }
 
     CItem* ResolveItemAtPoint(CPoint point, bool isScreenCoords = false);
     void ClearHover();
@@ -78,22 +83,12 @@ protected:
 private:
     void PaintEmptyView(CDC* pDC);
     bool DrawDimmedView(CDC* pDC);
+    bool StartZoomTransition(const CItem* previousZoom);
+    void DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect) const;
     void DiscardRenderCache(bool clearLayout = true);
     void ResetInputState();
-    void ResolvePendingZoomTransition(const CRect& rect, CBitmap target);
-    bool StartZoomTransition();
-    static const CItem* GetSingleSelectedDisplayItem();
 
 protected:
-    struct PendingTransition
-    {
-        enum class Kind : std::uint8_t { None, ZoomIn, ZoomOut };
-        Kind kind = Kind::None;
-        const CItem* item = nullptr; // ZoomIn: optional settle descendant; ZoomOut: old zoom root
-        bool buildTarget = false;
-    };
-
-    static constexpr UINT_PTR ZoomTransitionTimerId = 1;
     std::wstring m_paneTextOverride;
     ULONGLONG m_paneSizeOverride = 0;
     bool m_drawingSuspended = false;
@@ -101,13 +96,20 @@ protected:
     int m_navigationWheelDeltaRemainder = 0;
     int m_zoomWheelDeltaRemainder = 0;
     const CItem* m_hoverItem = nullptr;
-    const CItem* m_lastZoomItem = nullptr;
-    PendingTransition m_pendingTransition;
     CSize m_size{ 0, 0 };
     CBitmap m_bitmap;
     CSize m_dimmedSize{ 0, 0 };
     CBitmap m_dimmed;
-    CViewTransition m_zoomTransition;
+
+    // Graph shown before a zoom and the zoomed folder's area in the old and new graphs
+    static constexpr UINT_PTR ZoomTimerId = 1;
+    CBitmap m_zoomBitmap;
+    CSize m_zoomBitmapSize{ 0, 0 };
+    const CItem* m_zoomFolder = nullptr;
+    bool m_zoomingIn = false;
+    CRect m_zoomBefore;
+    CRect m_zoomAfter;
+    std::chrono::steady_clock::time_point m_zoomStart;
 
 public:
     static std::span<const RouteEntry> Routes();

@@ -451,7 +451,6 @@ void CTreeMap::ClearLayout()
 {
     m_folderColors.Clear();
     m_layoutRoot = nullptr;
-    m_layoutOrigin = { 0, 0 };
     m_layoutArea.Clear();
     m_hitTestColumns = 0;
     m_hitTestRows = 0;
@@ -654,8 +653,7 @@ void CTreeMap::RecurseCheckTree(const CItem* item)
     }
 }
 
-void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options,
-    const std::function<void()>& onBeforeLabels)
+void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options)
 {
     ClearLayout();
 
@@ -681,39 +679,46 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
 
     if (!PrepareRenderArea(dc, rc, !m_options.grid))
     {
-        if (onBeforeLabels) onBeforeLabels();
         return;
     }
 
+    GdiObjectSelection selectFont(dc, GetAppFont());
+
+    TEXTMETRIC tm{};
+    GetTextMetricsW(dc, &tm);
+    const int headerHeight = tm.tmHeight + 2;
     constexpr int frameWidth = 1;
-    int headerHeight = 1;
-    const GdiObjectSelection selectFont(m_options.showFolderFrames ? dc : nullptr,
-        m_options.showFolderFrames ? GetAppFont() : nullptr);
-    if (m_options.showFolderFrames)
-    {
-        TEXTMETRIC tm{};
-        GetTextMetricsW(dc, &tm);
-        headerHeight = tm.tmHeight + 2;
-    }
 
     const int renderWidth = rc.Width();
     const int renderHeight = rc.Height();
     m_layoutRoot = root;
-    m_layoutOrigin = rc.TopLeft();
     m_layoutArea = CRect(0, 0, renderWidth, renderHeight);
 
     if (root->TmiGetSize() == 0)
     {
         AddVisibleItem(root, m_layoutArea, 0);
         BuildHitTestIndex();
-        if (onBeforeLabels) onBeforeLabels();
         return;
     }
 
     const size_t pixelCount = static_cast<size_t>(renderWidth) * static_cast<size_t>(renderHeight);
     BitmapView bitmap{};
-    const bool rendersIntoDc = TryGetDibBitmapView(dc, rc, bitmap);
-    if (!rendersIntoDc)
+    bool rendersIntoDc = false;
+    DIBSECTION dibSection{};
+    const HGDIOBJ selectedBitmap = GetCurrentObject(dc, OBJ_BITMAP);
+    if (selectedBitmap != nullptr
+        && ::GetObject(selectedBitmap, sizeof(dibSection), &dibSection) == sizeof(dibSection)
+        && dibSection.dsBm.bmBits != nullptr && dibSection.dsBm.bmBitsPixel == 32
+        && dibSection.dsBmih.biHeight < 0 && rc.left >= 0 && rc.top >= 0
+        && rc.right <= dibSection.dsBm.bmWidth && rc.bottom <= dibSection.dsBm.bmHeight)
+    {
+        GdiFlush();
+        bitmap.stride = static_cast<size_t>(dibSection.dsBm.bmWidthBytes) / sizeof(COLORREF);
+        bitmap.bits = static_cast<COLORREF*>(dibSection.dsBm.bmBits)
+            + static_cast<size_t>(rc.top) * bitmap.stride + rc.left;
+        rendersIntoDc = true;
+    }
+    else
     {
         m_bitmapBits.resize(pixelCount);
         bitmap = { m_bitmapBits.data(), static_cast<size_t>(renderWidth) };
@@ -737,9 +742,7 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
         bool showHeader;
     };
     std::vector<FolderDrawInfo> foldersToDraw;
-    if (m_options.showFolderFrames) foldersToDraw.reserve(128);
-    std::vector<ExtensionLabelCandidate> extensionCandidates;
-    if (m_options.showExtensions) extensionCandidates.reserve(128);
+    foldersToDraw.reserve(128);
 
     auto pushChildState = [this, &stack](CItem* child, const CRect& childRect,
         const DrawStateInfo& parentState,
@@ -795,8 +798,6 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
         if (item->TmiIsLeaf())
         {
             RenderLeaf(bitmap, item, state.rc, state.surface);
-            if (m_options.showExtensions && state.rc.Width() >= 16 && state.rc.Height() >= 16)
-                extensionCandidates.push_back({ item, state.rc, state.surface });
             continue;
         }
 
@@ -827,47 +828,42 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
 
     if (!rendersIntoDc) BlitBitmap(dc, rc, m_bitmapBits);
 
-    // Render directory frames and solid header fills before capturing any label-free snapshot
-    if (m_options.showFolderFrames)
-    {
-        const CPoint rcOffset = rc.TopLeft();
-        const auto borderBrush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-        for (const auto& folder : foldersToDraw)
-        {
-            CRect rcFolder = folder.rc + rcOffset;
-            if (rcFolder.Width() <= 2 || rcFolder.Height() <= 2) continue;
-            const COLORREF branchColor = m_folderColors.GetColor(folder.item);
-            SetDCBrushColor(dc, CColorSpace::DimColor(branchColor));
-            FrameRect(dc, &rcFolder, borderBrush);
-            rcFolder.Deflate(frameWidth, frameWidth);
-            if (folder.showHeader)
-                FillSolidRect(dc, { rcFolder.left, rcFolder.top, rcFolder.right, rcFolder.top + headerHeight }, branchColor);
-        }
-    }
-
-    if (onBeforeLabels) onBeforeLabels();
-
+    // Render directory frames and labels
     if (m_options.showFolderFrames)
     {
         ScopedBkMode backgroundMode(dc, TRANSPARENT);
         const ScopedTextColor textColor(dc, DarkMode::SystemColor(COLOR_WINDOWTEXT));
         const CPoint rcOffset = rc.TopLeft();
+        const auto borderBrush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+
         for (const auto& folder : foldersToDraw)
         {
-            if (!folder.showHeader) continue;
             CRect rcFolder = folder.rc + rcOffset;
-            if (rcFolder.Width() <= 2 || rcFolder.Height() <= 2) continue;
-            rcFolder.Deflate(frameWidth, frameWidth);
-            CRect rcText(rcFolder.left + 3, rcFolder.top, rcFolder.right - 3, rcFolder.top + headerHeight);
-            const std::wstring_view label = folder.item->GetNameView(true);
-            DrawTextW(dc, label.data(), static_cast<int>(label.size()), &rcText,
-                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS);
+
+            if (rcFolder.Width() > 2 && rcFolder.Height() > 2)
+            {
+                const COLORREF branchColor = m_folderColors.GetColor(folder.item);
+                SetDCBrushColor(dc, CColorSpace::DimColor(branchColor));
+                FrameRect(dc, &rcFolder, borderBrush);
+                rcFolder.Deflate(frameWidth, frameWidth);
+
+                if (folder.showHeader)
+                {
+                    const CRect rcHeader(rcFolder.left, rcFolder.top, rcFolder.right, rcFolder.top + headerHeight);
+                    FillSolidRect(dc, rcHeader, branchColor);
+
+                    CRect rcText(rcHeader.left + 3, rcHeader.top, rcHeader.right - 3, rcHeader.bottom);
+                    const std::wstring_view label = folder.item->GetNameView(true);
+                    DrawTextW(dc, label.data(), static_cast<int>(label.size()), &rcText,
+                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS);
+                }
+            }
         }
     }
 
     if (m_options.showExtensions)
     {
-        DrawTreeMapLabels(dc, rc.TopLeft(), bitmap, extensionCandidates);
+        DrawTreeMapLabels(dc, rc.TopLeft(), bitmap);
     }
 }
 
@@ -1086,8 +1082,7 @@ void CTreeMap::AddRidge(const CRect& rc, std::array<double, 4>& surface, const d
     surface[1] -= hf;
 }
 
-void CTreeMap::DrawTreeMapLabels(HDC dc, const CPoint& offset, const BitmapView bitmap,
-    const std::span<const ExtensionLabelCandidate> candidates) const
+void CTreeMap::DrawTreeMapLabels(HDC dc, const CPoint& offset, const BitmapView bitmap) const
 {
     assert(dc != nullptr);
     if (dc == nullptr) return;
@@ -1098,12 +1093,18 @@ void CTreeMap::DrawTreeMapLabels(HDC dc, const CPoint& offset, const BitmapView 
 
     std::unordered_map<std::wstring, CSize> textExtentCache;
 
-    for (const ExtensionLabelCandidate& candidate : candidates)
+    for (const VisibleItem& visible : m_visibleItems)
     {
-        const CItem* item = candidate.item;
-        const CRect rc = candidate.rc + offset;
+        const CItem* item = visible.item;
+        if (!item->TmiIsLeaf()) continue;
 
-        std::wstring label = item->GetExtension();
+        const CRect rc = visible.rectangle + offset;
+
+        // Fast size check to avoid string copies, lowercasing, and caching for tiny cushions
+        if (rc.Height() < 16 || rc.Width() < 16) continue;
+
+        std::wstring label = m_options.showExtensions ? item->GetExtension() : L"";
+
         if (label.empty()) continue;
 
         auto [cacheIt, inserted] = textExtentCache.try_emplace(label);
@@ -1117,31 +1118,12 @@ void CTreeMap::DrawTreeMapLabels(HDC dc, const CPoint& offset, const BitmapView 
         COLORREF background = CLR_INVALID;
         if (m_options.contrastLabels)
         {
-            const CPoint center = candidate.rc.Center();
+            const CPoint center = visible.rectangle.Center();
             const COLORREF pixel = bitmap.bits[static_cast<size_t>(center.y) * bitmap.stride + center.x];
             background = RGB(GetBValue(pixel), GetGValue(pixel), GetRValue(pixel));
         }
         DrawShadowedExtensionText(dc, label, rc, background);
     }
-}
-
-bool CTreeMap::TryGetDibBitmapView(HDC dc, const CRect& area, BitmapView& bitmap) noexcept
-{
-    DIBSECTION dibSection{};
-    const HGDIOBJ selectedBitmap = GetCurrentObject(dc, OBJ_BITMAP);
-    if (selectedBitmap == nullptr
-        || ::GetObject(selectedBitmap, sizeof(dibSection), &dibSection) != sizeof(dibSection)
-        || dibSection.dsBm.bmBits == nullptr || dibSection.dsBm.bmBitsPixel != 32
-        || dibSection.dsBmih.biHeight >= 0 || area.left < 0 || area.top < 0
-        || area.right > dibSection.dsBm.bmWidth || area.bottom > dibSection.dsBm.bmHeight)
-    {
-        return false;
-    }
-
-    GdiFlush();
-    const size_t stride = static_cast<size_t>(dibSection.dsBm.bmWidthBytes) / sizeof(COLORREF);
-    bitmap = { static_cast<COLORREF*>(dibSection.dsBm.bmBits) + static_cast<size_t>(area.top) * stride + area.left, stride };
-    return true;
 }
 
 /////////////////////////////////////////////////////////////////////////////

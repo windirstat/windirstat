@@ -116,13 +116,12 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
     return true;
 }
 
-void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect, CDC* targetDc)
+void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect)
 {
     RenderViewport(pDC, rect);
-    if (targetDc != nullptr) RenderViewport(targetDc, rect, false);
 }
 
-void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip, const bool drawLabels) const
+void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
 {
     CRect client = GetClientRect();
     if (!clip.Intersect(clip, client)) return;
@@ -143,7 +142,7 @@ void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip, const bool drawLabels
         // Layout coordinates cover the full graph; the cached bitmap contains
         // only the visible client-sized viewport below the sticky header.
         pDC->SetViewportOrg(0, -m_scrollPos);
-        m_flameGraph.Draw(pDC, false, drawLabels);
+        m_flameGraph.Draw(pDC, false);
     }
 
     if (CRect breadcrumbClip(0, 0, client.Width(), breadcrumbHeight);
@@ -406,29 +405,27 @@ bool CFlameGraphView::CanReuseVisualizationLayout(const MODEL_CHANGE change) con
     return change == MODEL_CHANGE_TREEMAP_STYLE;
 }
 
-std::optional<CRect> CFlameGraphView::GetTransitionRect(const CItem* item) const
+CRect CFlameGraphView::GetTransitionRect(const CItem* item) const
 {
-    CRect rc, rect;
-    if (item == nullptr || !m_flameGraph.TryGetSubtreeRectangle(item, rc)) return std::nullopt;
-    rc.Offset(0, -m_scrollPos);
-    CRect graphArea = GetClientRect();
-    graphArea.top = std::min(m_flameGraph.GetBreadcrumbHeight(), graphArea.Height());
-    return (rect.Intersect(rc, graphArea) && !rect.IsEmpty()) ? std::optional(rect) : std::nullopt;
+    CRect rect;
+    if (!m_flameGraph.TryGetItemRectangle(item, rect)) return rect;
+
+    // Include the visible rows stacked below the folder
+    rect.Offset(0, -m_scrollPos);
+    const CRect visible(rect.left, std::max<LONG>(rect.top, m_flameGraph.GetBreadcrumbHeight()),
+        rect.right, GetClientRect().bottom);
+    m_flameGraph.VisitItemsIntersecting(visible, CPoint(0, -m_scrollPos),
+        [&rect](const CItem*, const CRect& row) { rect.bottom = std::max(rect.bottom, row.bottom); });
+    rect.Intersect(rect, visible);
+    return rect;
 }
 
-CRect CFlameGraphView::GetTransitionBounds(const CRect& viewport) const
-{
-    CRect bounds = viewport;
-    bounds.top = std::min(m_flameGraph.GetBreadcrumbHeight(), viewport.Height());
-    if (const LONG visibleBottom = static_cast<LONG>(m_fullHeight) - m_scrollPos; visibleBottom > bounds.top)
-        bounds.bottom = std::min<LONG>(viewport.bottom, visibleBottom);
-    return bounds.IsEmpty() ? viewport : bounds;
-}
-
-void CFlameGraphView::OnVisualizationChanged(const MODEL_CHANGE change)
+void CFlameGraphView::OnVisualizationChanged(const MODEL_CHANGE change, const CItem* previousZoom)
 {
     m_forceScrollBarVisible = false;
-    CGraphView::OnVisualizationChanged(change);
+    CGraphView::OnVisualizationChanged(change, previousZoom);
+
+    // The zoom transition reads the old layout at its old scroll position
     if (change == MODEL_CHANGE_ZOOM)
     {
         m_scrollPos = 0;

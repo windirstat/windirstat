@@ -149,29 +149,6 @@ bool CFlameGraph::TryGetItemRectangle(const CItem* item, CRect& rectangle) const
     return true;
 }
 
-bool CFlameGraph::TryGetSubtreeRectangle(const CItem* item, CRect& rectangle) const
-{
-    const auto found = m_layout.find(item);
-    if (found == m_layout.end() || found->second.breadcrumb) return false;
-
-    rectangle = found->second.rectangle;
-    const LONG relativeTop = rectangle.top - m_renderArea.top;
-    if (relativeTop < 0 || m_rowHeight <= 0) return true;
-
-    for (std::size_t rowIndex = static_cast<std::size_t>(relativeTop / m_rowHeight) + 1;
-        rowIndex < m_rows.size(); ++rowIndex)
-    {
-        const auto& row = m_rows[rowIndex];
-        const auto entry = std::ranges::upper_bound(row, rectangle.left,
-            std::ranges::less{}, [](const RowItem& rowItem) {
-                return rowItem.rectangle.right;
-            });
-        if (entry == row.end() || entry->rectangle.left >= rectangle.right) break;
-        rectangle.bottom = entry->rectangle.bottom;
-    }
-    return true;
-}
-
 CFlameGraph::LayoutEntry& CFlameGraph::AddLayoutEntry(const CItem* item,
     const CRect rectangle, const int depth, const bool breadcrumb)
 {
@@ -307,15 +284,14 @@ void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc, const int depth
     }
 }
 
-void CFlameGraph::Draw(CDC* pdc, const bool breadcrumbs, const bool drawLabels) const
+void CFlameGraph::Draw(CDC* pdc, const bool breadcrumbs) const
 {
     if (!pdc || (breadcrumbs ? m_breadcrumbs.empty() : !m_layoutRoot || m_renderArea.IsEmpty())) return;
-    CDC* const textDc = (drawLabels || breadcrumbs) ? pdc : nullptr;
-    const GdiObjectSelection font(textDc, textDc != nullptr ? GetAppFont() : nullptr);
-    const ScopedBkMode bkMode(textDc, TRANSPARENT);
+    GdiObjectSelection font(pdc, GetAppFont());
+    ScopedBkMode bkMode(pdc, TRANSPARENT);
     const CRect clip = pdc->GetClipBox().value_or(m_renderArea);
 
-    VisitRowItems(clip, CPoint(0, 0), [this, pdc, breadcrumbs, drawLabels](const RowItem& entry,
+    VisitRowItems(clip, CPoint(0, 0), [this, pdc, breadcrumbs](const RowItem& entry,
         const CRect& rectangle)
     {
         if (entry.breadcrumb != breadcrumbs) return;
@@ -325,19 +301,18 @@ void CFlameGraph::Draw(CDC* pdc, const bool breadcrumbs, const bool drawLabels) 
         }
         else
         {
-            RenderItem(pdc, entry.item, rectangle, drawLabels);
+            RenderItem(pdc, entry.item, rectangle);
         }
     });
 }
 
-void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle, const bool drawLabels) const
+void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle) const
 {
     CRect rc = rectangle;
     if (rc.Width() <= 0 || rc.Height() <= 0) return;
 
     const COLORREF drawColor = m_folderColors.GetItemColor(item);
     pdc->FillSolidRect(rc, drawColor);
-    if (!drawLabels) return;
 
     RenderLabel(pdc, item, rc, drawColor);
 

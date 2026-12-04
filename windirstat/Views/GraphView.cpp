@@ -17,7 +17,6 @@ void CGraphView::SuspendRecalculationDrawing(const bool suspend)
         // Refresh scans can remove items immediately after this call. Drop all
         // cached item pointers and renderer geometry before mutation starts.
         ResetInputState();
-        CancelZoomTransition(true);
         OnSuspending();
         Inactivate();
     }
@@ -48,7 +47,7 @@ bool CGraphView::PreCreateWindow(CREATESTRUCT& cs)
 void CGraphView::TrimRenderCache()
 {
     ResetInputState();
-    CancelZoomTransition(true);
+    CancelZoomTransition();
     ClearHover();
     m_bitmap.Reset();
     m_dimmed.Reset();
@@ -129,40 +128,29 @@ void CGraphView::OnDraw(CDC* pDC)
         }
 
         GdiObjectSelection selectBitmap(&memoryDc, &m_bitmap);
-        CBitmap target;
-        if (std::exchange(m_pendingTransition.buildTarget, false))
-        {
-            if (CDC targetDc(pDC); targetDc && target.CreateCompatible(pDC, rect.Width(), rect.Height()))
-            {
-                const GdiObjectSelection selectTarget(&targetDc, &target);
-                RenderVisualization(&memoryDc, rect, &targetDc);
-            }
-            else RenderVisualization(&memoryDc, rect);
-        }
-        else RenderVisualization(&memoryDc, rect);
-        m_lastZoomItem = CWinDirStatModel::Get()->GetZoomItem();
-        ResolvePendingZoomTransition(rect, std::move(target));
+        RenderVisualization(&memoryDc, rect);
         m_dimmed.Reset();
         m_dimmedSize = { 0, 0 };
+
+        // Time a zoom transition from when its new graph is ready
+        m_zoomAfter = GetTransitionRect(std::exchange(m_zoomFolder, nullptr));
+        m_zoomStart = std::chrono::steady_clock::now();
     }
 
     // Present the cached graph and its overlays together to avoid highlight flicker.
     CBufferedDC frameDc(*pDC, this);
-    if (m_zoomTransition.Paint(frameDc, memoryDc, rect, m_bitmap)) return;
-
-    if (IsDrawn())
+    if (m_zoomBitmap)
+    {
+        DrawZoomTransition(&frameDc, &memoryDc, rect);
+        return;
+    }
     {
         GdiObjectSelection selectBitmap(&memoryDc, &m_bitmap);
         frameDc.BitBlt(rect.left, rect.top, rect.Width(), rect.Height(),
             &memoryDc, 0, 0, SRCCOPY);
-        DrawHighlights(&frameDc);
     }
-    else
-    {
-        CancelZoomTransition();
-        frameDc.FillSolidRect(rect, GetBackgroundColor());
-        Invalidate(false);
-    }
+
+    DrawHighlights(&frameDc);
 }
 
 bool CGraphView::DrawDimmedView(CDC* pDC)
@@ -257,6 +245,9 @@ void CGraphView::RenderHighlightRectangle(CDC* pDC, CRect rect, const bool hover
 
 CItem* CGraphView::ResolveItemAtPoint(CPoint point, const bool isScreenCoords)
 {
+    // The layout does not match the pixels on screen until a zoom transition ends
+    if (m_zoomBitmap) return nullptr;
+
     const CItem* root = CWinDirStatModel::Get()->GetRootItem();
     if (root == nullptr || !root->IsDone() || !HasValidLayout()) return nullptr;
 
@@ -272,8 +263,10 @@ void CGraphView::OnSize(UINT /*nType*/, const int cx, const int cy)
 
     OnBeforeSizeChanged();
     ResetInputState();
-    CancelZoomTransition();
-    Inactivate();
+
+    // Preparing a zoomed graph can toggle its scroll bar, which must not end the pending transition
+    if (m_zoomBitmap && !IsDrawn()) ClearVisualizationLayout();
+    else Inactivate();
     m_size = size;
     if (!m_drawingSuspended) Invalidate();
 }
@@ -317,7 +310,7 @@ void CGraphView::ResetZoom(const CPoint point)
 void CGraphView::Inactivate(const bool clearLayout)
 {
     ClearHover();
-    CancelZoomTransition(true);
+    CancelZoomTransition();
     if (clearLayout) ClearVisualizationLayout();
     if (m_bitmap.m_hObject == nullptr) return;
 
@@ -351,7 +344,7 @@ void CGraphView::EmptyView()
 {
     ClearHover();
     ResetInputState();
-    CancelZoomTransition(true);
+    CancelZoomTransition();
     ClearVisualizationLayout();
     m_bitmap.Reset();
     m_dimmed.Reset();
@@ -392,7 +385,7 @@ void CGraphView::OnUpdate(CWnd* sender, const MODEL_CHANGE change, CItem* item)
     case MODEL_CHANGE_ZOOM:
     case MODEL_CHANGE_NONE:
     case MODEL_CHANGE_SIZE_MODE:
-        OnVisualizationChanged(change);
+        OnVisualizationChanged(change, item);
         CWinDirStatPane::OnUpdate(sender, change, item);
         break;
 
@@ -401,7 +394,7 @@ void CGraphView::OnUpdate(CWnd* sender, const MODEL_CHANGE change, CItem* item)
     }
 }
 
-void CGraphView::OnVisualizationChanged(const MODEL_CHANGE change)
+void CGraphView::OnVisualizationChanged(const MODEL_CHANGE change, const CItem* previousZoom)
 {
     ResetInputState();
     if (!IsWindowVisible())
@@ -409,115 +402,88 @@ void CGraphView::OnVisualizationChanged(const MODEL_CHANGE change)
         TrimRenderCache();
         return;
     }
-    if (change == MODEL_CHANGE_ZOOM && StartZoomTransition())
-    {
-        DiscardRenderCache();
-        return;
-    }
-    CancelZoomTransition();
-    Inactivate(!CanReuseVisualizationLayout(change));
+    if (change == MODEL_CHANGE_ZOOM && StartZoomTransition(previousZoom)) DiscardRenderCache();
+    else Inactivate(!CanReuseVisualizationLayout(change));
 }
 
-void CGraphView::CancelZoomTransition(const bool clearZoomItem) noexcept
+bool CGraphView::StartZoomTransition(const CItem* previousZoom)
 {
-    m_pendingTransition = {};
-    if (clearZoomItem) m_lastZoomItem = nullptr;
-    m_zoomTransition.Cancel(*this);
-}
+    // Remote sessions without animation clear the Windows setting, and SystemStatusFlag reports battery saver
+    BOOL animationsEnabled = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animationsEnabled, 0);
+    SYSTEM_POWER_STATUS power{};
+    GetSystemPowerStatus(&power);
+    const CItem* zoom = CWinDirStatModel::Get()->GetZoomItem();
+    if (!COptions::GraphViewZoomAnimation || !animationsEnabled || power.SystemStatusFlag != 0 ||
+        !IsDrawn() || previousZoom == zoom || SetTimer(ZoomTimerId, 15) == 0) return false;
 
-const CItem* CGraphView::GetSingleSelectedDisplayItem()
-{
-    if (CMainFrame::Get()->GetLogicalFocus() == LF_EXTLIST) return nullptr;
-    const auto selected = CWinDirStatModel::Get()->GetAllSelected();
-    return selected.size() == 1 && selected.front() != nullptr ? GetDisplayItem(selected.front()) : nullptr;
-}
-
-void CGraphView::ResolvePendingZoomTransition(const CRect& rect, CBitmap target)
-{
-    const PendingTransition pending = std::exchange(m_pendingTransition, {});
-    const CItem* settle = nullptr;
-    if (pending.kind == PendingTransition::Kind::ZoomIn)
-    {
-        m_zoomTransition.SetOuterRect(GetTransitionBounds(rect));
-        settle = pending.item;
-    }
-    else if (pending.kind == PendingTransition::Kind::ZoomOut)
-    {
-        const auto focusRect = GetTransitionRect(pending.item);
-        if (!focusRect)
-        {
-            if (m_zoomTransition.IsWireframe()) CancelZoomTransition();
-            return;
-        }
-        m_zoomTransition.SetFocusRect(*focusRect);
-        m_zoomTransition.ClearPrevious();
-        settle = GetSingleSelectedDisplayItem();
-    }
-    if (target) m_zoomTransition.SetTargetBitmap(std::move(target));
-    if (const auto settleRect = GetTransitionRect(settle))
-        m_zoomTransition.SetSettleRect(*settleRect);
-}
-
-bool CGraphView::StartZoomTransition()
-{
-    const ZoomAnimationMode mode = COptions::GetZoomAnimationMode();
-    const int durationMs = COptions::GraphViewZoomAnimationLength;
-    if (mode == ZoomAnimationMode::Off || durationMs <= 0 || !IsDrawn() || m_size != GetClientRect().Size())
-        return false;
-
-    const bool wireframe = mode == ZoomAnimationMode::Wireframe;
-    const CItem* const newZoom = CWinDirStatModel::Get()->GetZoomItem();
-    const CItem* const oldZoom = m_lastZoomItem;
-    if (oldZoom == nullptr || newZoom == nullptr || oldZoom == newZoom) return false;
-
-    using enum CViewTransition::Style;
-    auto style = CrossFade;
-    CRect focusRect;
-    CRect outerRect;
-    PendingTransition pending;
-    m_pendingTransition = {};
-    if (oldZoom->IsAncestorOf(newZoom))
-    {
-        style = ZoomIn;
-        focusRect = GetTransitionRect(newZoom).value_or(CRect{});
-        const CItem* const display = GetSingleSelectedDisplayItem();
-        pending = {
-            .kind = PendingTransition::Kind::ZoomIn,
-            .item = (display != nullptr && display != newZoom && newZoom->IsAncestorOf(display)) ? display : nullptr,
-            .buildTarget = !wireframe && !focusRect.IsEmpty(),
-        };
-    }
-    else if (newZoom->IsAncestorOf(oldZoom))
-    {
-        style = ZoomOut;
-        pending = {
-            .kind = PendingTransition::Kind::ZoomOut,
-            .item = oldZoom,
-            .buildTarget = !wireframe,
-        };
-        outerRect = GetTransitionBounds(GetClientRect());
-    }
-
-    if (!m_zoomTransition.Start(*this, ZoomTransitionTimerId, m_bitmap, {
-        .style = style,
-        .focusRect = focusRect,
-        .outerRect = outerRect,
-        .highlightColor = COptions::TreeMapHighlightColor,
-        .contrastColor = CColorSpace::GetContrastingColor(COptions::TreeMapHighlightColor),
-        .durationMs = static_cast<DWORD>(durationMs),
-        .wireframe = wireframe,
-    }))
-    {
-        return false;
-    }
-
-    m_pendingTransition = pending;
+    // Keep the old graph and locate the zoomed folder in it
+    m_zoomingIn = previousZoom->IsAncestorOf(zoom);
+    m_zoomFolder = m_zoomingIn ? zoom : zoom->IsAncestorOf(previousZoom) ? previousZoom : nullptr;
+    m_zoomBefore = GetTransitionRect(m_zoomFolder);
+    m_zoomBitmap = std::move(m_bitmap);
+    m_zoomBitmapSize = m_size;
+    m_zoomStart = std::chrono::steady_clock::now();
     return true;
 }
 
-void CGraphView::OnTimer(const UINT_PTR nIDEvent)
+void CGraphView::DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect) const
 {
-    if (!m_zoomTransition.Advance(*this, nIDEvent)) CallDefaultHandler();
+    const std::chrono::duration<float, std::milli> elapsed = std::chrono::steady_clock::now() - m_zoomStart;
+    const float progress = std::min(1.0f, elapsed.count() / COptions::GraphViewZoomAnimationLength);
+    const float eased = 1.0f - std::pow(1.0f - progress, 3.0f);
+
+    const auto draw = [&](const CBitmap& bitmap, const CRect& source, const CRect& target, const float opacity)
+    {
+        const GdiObjectSelection selectBitmap(memoryDc, &bitmap);
+        if (opacity >= 1.0f && source.Size() == target.Size())
+        {
+            pDC->BitBlt(target.left, target.top, target.Width(), target.Height(),
+                memoryDc, source.left, source.top, SRCCOPY);
+            return;
+        }
+        pDC->AlphaBlend(target.left, target.top, target.Width(), target.Height(),
+            memoryDc, source.left, source.top, source.Width(), source.Height(),
+            { .BlendOp = AC_SRC_OVER, .SourceConstantAlpha = static_cast<BYTE>(std::lround(opacity * 255.0f)) });
+    };
+
+    // Draw the parent graph, or fade between graphs when the folder is not drawn in both
+    const bool fade = m_zoomBefore.IsEmpty() || m_zoomAfter.IsEmpty();
+    if (fade || m_zoomingIn)
+    {
+        const CRect oldRect(0, 0, m_zoomBitmapSize.cx, m_zoomBitmapSize.cy);
+        if (oldRect != rect) pDC->FillSolidRect(rect, GetBackgroundColor());
+        draw(m_zoomBitmap, oldRect, oldRect, 1.0f);
+        if (fade) draw(m_bitmap, rect, rect, eased);
+    }
+    else draw(m_bitmap, rect, rect, 1.0f);
+    if (fade) return;
+
+    // Move the folder's own graph between its place in the parent and the whole view
+    const auto lerp = [eased](const LONG from, const LONG to)
+    {
+        return static_cast<int>(std::lround(std::lerp(static_cast<float>(from), static_cast<float>(to), eased)));
+    };
+    const CRect folder(lerp(m_zoomBefore.left, m_zoomAfter.left), lerp(m_zoomBefore.top, m_zoomAfter.top),
+        lerp(m_zoomBefore.right, m_zoomAfter.right), lerp(m_zoomBefore.bottom, m_zoomAfter.bottom));
+    const float opacity = std::min(1.0f, (m_zoomingIn ? progress : 1.0f - progress) / 0.3f);
+    draw(m_zoomingIn ? m_bitmap : m_zoomBitmap, m_zoomingIn ? m_zoomAfter : m_zoomBefore, folder, opacity);
+    RenderHighlightRectangle(pDC, folder);
+}
+
+void CGraphView::CancelZoomTransition()
+{
+    if (!m_zoomBitmap) return;
+    KillTimer(m_hWnd, ZoomTimerId);
+    m_zoomBitmap.Reset();
+    m_zoomFolder = nullptr;
+}
+
+void CGraphView::OnTimer(UINT_PTR /*nIDEvent*/)
+{
+    if (std::chrono::steady_clock::now() - m_zoomStart >=
+        std::chrono::milliseconds(COptions::GraphViewZoomAnimationLength.Obj())) CancelZoomTransition();
+    Invalidate(false);
 }
 
 void CGraphView::ResetInputState()
@@ -565,6 +531,7 @@ void CGraphView::OnContextMenu(WindowRef /*pWnd*/, const CPoint point)
         ID_TREEMAP_RESELECT_CHILD,
         ID_VIEW_GROUP_TYPES,
         ID_TREEMAP_SHOW_EXTENSIONS,
+        ID_VIEW_ZOOM_ANIMATION,
         ID_TREEMAP_LOGICAL_SIZE,
         ID_TREEMAP_PHYSICAL_SIZE,
         ID_VIEW_GRAPH_PRESET_CLASSIC,
@@ -588,8 +555,6 @@ void CGraphView::OnMouseMove(UINT /*nFlags*/, const CPoint point)
         };
         m_trackingMouse = TrackMouseEvent(&trackMouseEvent) != 0;
     }
-
-    if (m_zoomTransition.IsActive()) return;
 
     const CItem* item = ResolveItemAtPoint(point);
     const bool itemChanged = item != m_hoverItem;
