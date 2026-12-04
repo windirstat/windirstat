@@ -59,7 +59,7 @@ enum MODEL_CHANGE : std::uint8_t
     MODEL_CHANGE_SELECTION_REFRESH,   // Inform all views to redraw based on current selections
     MODEL_CHANGE_SELECTION_STYLE,     // Only update selection in TreeMapView
     MODEL_CHANGE_EXTENSION_SELECTION, // Type list selected a new extension
-    MODEL_CHANGE_ZOOM,                // Only zoom item has changed.
+    MODEL_CHANGE_ZOOM,                // Only zoom item has changed (item is the previous one)
     MODEL_CHANGE_LIST_STYLE,          // Options: List style (grid/stripes) or treelist colors changed
     MODEL_CHANGE_TREEMAP_STYLE,       // Options: Treemap style (grid, colors etc.) changed
     MODEL_CHANGE_SIZE_MODE            // Options: Size mode (logical vs physical) changed

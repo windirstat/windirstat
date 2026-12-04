@@ -23,7 +23,7 @@ protected:
         return L"WinDirStatSunburstClass";
     }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
-    void RenderVisualization(CDC* pDC, CRect rect) override;
+    void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;
     void DrawHighlightExtension(CDC* pDC) override;
     void DrawSelection(CDC* pDC) override;
     void DrawHover(CDC* pDC) override;

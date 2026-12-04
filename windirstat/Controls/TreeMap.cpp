@@ -653,7 +653,7 @@ void CTreeMap::RecurseCheckTree(const CItem* item)
     }
 }
 
-void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options)
+void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options, HDC previewDc)
 {
     ClearLayout();
 
@@ -828,15 +828,13 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
 
     if (!rendersIntoDc) BlitBitmap(dc, rc, m_bitmapBits);
 
-    // Render directory frames and labels
+    // Render directory frames and headers
     if (m_options.showFolderFrames)
     {
-        ScopedBkMode backgroundMode(dc, TRANSPARENT);
-        const ScopedTextColor textColor(dc, DarkMode::SystemColor(COLOR_WINDOWTEXT));
         const CPoint rcOffset = rc.TopLeft();
         const auto borderBrush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
 
-        for (const auto& folder : foldersToDraw)
+        for (auto& folder : foldersToDraw)
         {
             CRect rcFolder = folder.rc + rcOffset;
 
@@ -851,13 +849,26 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
                 {
                     const CRect rcHeader(rcFolder.left, rcFolder.top, rcFolder.right, rcFolder.top + headerHeight);
                     FillSolidRect(dc, rcHeader, branchColor);
-
-                    CRect rcText(rcHeader.left + 3, rcHeader.top, rcHeader.right - 3, rcHeader.bottom);
-                    const std::wstring_view label = folder.item->GetNameView(true);
-                    DrawTextW(dc, label.data(), static_cast<int>(label.size()), &rcText,
-                        DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS);
+                    folder.rc = CRect(rcHeader.left + 3, rcHeader.top, rcHeader.right - 3, rcHeader.bottom);
                 }
             }
+        }
+    }
+
+    if (previewDc != nullptr)
+        BitBlt(previewDc, rc.left, rc.top, renderWidth, renderHeight, dc, rc.left, rc.top, SRCCOPY);
+
+    // Render directory names in their headers
+    if (m_options.showFolderFrames)
+    {
+        ScopedBkMode backgroundMode(dc, TRANSPARENT);
+        const ScopedTextColor textColor(dc, DarkMode::SystemColor(COLOR_WINDOWTEXT));
+        for (auto& folder : foldersToDraw)
+        {
+            if (!folder.showHeader) continue;
+            const std::wstring_view label = folder.item->GetNameView(true);
+            DrawTextW(dc, label.data(), static_cast<int>(label.size()), &folder.rc,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_PATH_ELLIPSIS);
         }
     }
 

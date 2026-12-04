@@ -116,9 +116,15 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
     return true;
 }
 
-void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect)
+void CFlameGraphView::RenderVisualization(CDC* pDC, const CRect rect, CDC* previewDc)
 {
     RenderViewport(pDC, rect);
+    if (previewDc == nullptr) return;
+
+    // Start at the zoomed folder, whose rows can end up below the view
+    const ScopedDcState dcState(previewDc);
+    previewDc->SetViewportOrg(0, -m_scrollPos - GetZoomRect(m_zoomFolder).top);
+    m_flameGraph.Draw(previewDc, false, false);
 }
 
 void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
@@ -310,6 +316,7 @@ void CFlameGraphView::SetScrollPosition(const int position)
     // The status-pane item beneath the cursor becomes stale when the logical
     // viewport moves, so clear it before updating the scroll position.
     ClearHover();
+    CancelZoomTransition();
     const int oldPosition = m_scrollPos;
     m_scrollPos = newPosition;
     if (!ScrollCachedViewport(oldPosition)) m_bitmap.Reset();
@@ -404,14 +411,24 @@ bool CFlameGraphView::CanReuseVisualizationLayout(const MODEL_CHANGE change) con
     return change == MODEL_CHANGE_TREEMAP_STYLE;
 }
 
-void CFlameGraphView::OnVisualizationChanged(const MODEL_CHANGE change)
+CRect CFlameGraphView::GetTransitionRect(const CItem* item) const
+{
+    CRect rect;
+    if (m_flameGraph.TryGetItemRectangle(item, rect) && !m_flameGraph.IsBreadcrumb(item))
+        rect.Offset(0, -m_scrollPos);
+    return rect;
+}
+
+void CFlameGraphView::OnVisualizationChanged(const MODEL_CHANGE change, const CItem* previousZoom)
 {
     m_forceScrollBarVisible = false;
+    CGraphView::OnVisualizationChanged(change, previousZoom);
+
+    // The zoom transition reads the old layout at its old scroll position
     if (change == MODEL_CHANGE_ZOOM)
     {
         m_scrollPos = 0;
     }
-    CGraphView::OnVisualizationChanged(change);
 }
 
 bool CFlameGraphView::OnMouseWheel(const UINT nFlags, const short zDelta, const CPoint pt)

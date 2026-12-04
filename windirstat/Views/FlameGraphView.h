@@ -31,7 +31,7 @@ protected:
     }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
     bool PrepareDrawing(CDC* pDC, CRect& rect) override;
-    void RenderVisualization(CDC* pDC, CRect rect) override;
+    void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;
 
     void DrawHighlightExtension(CDC* pdc) override;
     void DrawSelection(CDC* pdc) override;
@@ -47,7 +47,9 @@ protected:
     void OnInputStateReset() override { m_scrollWheelDeltaRemainder = 0; }
     void OnRenderCacheTrimmed() override;
     bool CanReuseVisualizationLayout(MODEL_CHANGE change) const override;
-    void OnVisualizationChanged(MODEL_CHANGE change) override;
+    CRect GetTransitionRect(const CItem* item) const override;
+    bool StacksChildren() const override { return true; }
+    void OnVisualizationChanged(MODEL_CHANGE change, const CItem* previousZoom) override;
 
     void DiscardBase(bool invalidateFullHeight);
     void RenderViewport(CDC* pDC, CRect clip) const;

@@ -29,7 +29,7 @@ public:
     }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
     bool CreateRenderBitmap(CDC* pDC, CSize size) override;
-    void RenderVisualization(CDC* pDC, CRect rect) override;
+    void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;
 
     void DrawZoomFrame(CDC* pdc, CRect& rc) const;
     void DrawHighlightExtension(CDC* pdc) override;
@@ -42,8 +42,10 @@ public:
     void ClearVisualizationLayout() override;
     void OnRenderCacheTrimmed() override;
     void DrillDown(CItem* item) override;
+    CRect GetTransitionRect(const CItem* item) const override;
 
     static constexpr int ZoomFrameWidth = 4;
+    CPoint m_layoutOrigin{ 0, 0 };
 
     CTreeMap m_treeMap;               // Treemap generator
 

@@ -36,7 +36,8 @@ protected:
     virtual void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) = 0;
     virtual bool CreateRenderBitmap(CDC* pDC, CSize size);
     virtual bool PrepareDrawing(CDC* pDC, CRect& rect);
-    virtual void RenderVisualization(CDC* pDC, CRect rect) = 0;
+    // Draws the graph, and again without text into previewDc, if any
+    virtual void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) = 0;
     virtual void DrawSelection(CDC* pDC) = 0;
     virtual void DrawHover(CDC* pDC) = 0;
     virtual void DrawHighlightExtension(CDC* pDC) = 0;
@@ -54,7 +55,11 @@ protected:
     {
         return false;
     }
-    virtual void OnVisualizationChanged(MODEL_CHANGE change);
+    // Area of an item in the current layout, empty when it is not drawn
+    virtual CRect GetTransitionRect(const CItem* /*item*/) const { return {}; }
+    // Whether children are drawn below their folder rather than inside it. If so, the preview starts at the folder.
+    virtual bool StacksChildren() const { return false; }
+    virtual void OnVisualizationChanged(MODEL_CHANGE change, const CItem* previousZoom);
     virtual void DrillDown(CItem* item);
     void ResetZoom(CPoint point);
 
@@ -63,7 +68,15 @@ protected:
     void DrawHighlights(CDC* pDC);
     void Inactivate(bool clearLayout = true);
     void EmptyView();
-    void OnAppearanceChanged() override { DiscardRenderCache(false); m_dimmed.Reset(); Invalidate(); }
+    void CancelZoomTransition();
+    CRect GetZoomRect(const CItem* item) const;
+    void OnAppearanceChanged() override
+    {
+        CancelZoomTransition();
+        DiscardRenderCache(false);
+        m_dimmed.Reset();
+        Invalidate();
+    }
 
     CItem* ResolveItemAtPoint(CPoint point, bool isScreenCoords = false);
     void ClearHover();
@@ -74,6 +87,9 @@ protected:
 private:
     void PaintEmptyView(CDC* pDC);
     bool DrawDimmedView(CDC* pDC);
+    bool StartZoomTransition(const CItem* previousZoom);
+    CRect GetZoomHighlight(const CRect& folder) const;
+    void DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect);
     void DiscardRenderCache(bool clearLayout = true);
     void ResetInputState();
 
@@ -90,6 +106,21 @@ protected:
     CSize m_dimmedSize{ 0, 0 };
     CBitmap m_dimmed;
 
+    // Graph shown before a zoom, the new graph without text, and the areas of the zoomed folder and the highlight
+    // in both. The text appears after the folder has moved.
+    static constexpr UINT_PTR ZoomTimerId = 1;
+    static constexpr int ZoomTextLength = 100;
+    CBitmap m_zoomBitmap;
+    CBitmap m_zoomPreview;
+    CSize m_zoomBitmapSize{ 0, 0 };
+    const CItem* m_zoomFolder = nullptr;
+    bool m_zoomingIn = false;
+    CRect m_zoomBefore;
+    CRect m_zoomAfter;
+    CRect m_highlightBefore;
+    CRect m_highlightAfter;
+    std::chrono::steady_clock::time_point m_zoomStart;
+
 public:
     static std::span<const RouteEntry> Routes();
 
@@ -103,6 +134,7 @@ protected:
     void OnMouseMove(UINT nFlags, CPoint point);
     void OnMouseLeave();
     bool OnMouseWheel(UINT nFlags, short zDelta, CPoint pt);
+    void OnTimer(UINT_PTR nIDEvent);
     void OnFontSizeChanged(int, int) override { TrimRenderCache(); Invalidate(false); }
 };
 
@@ -119,6 +151,7 @@ inline std::span<const RouteEntry> CGraphView::Routes()
         Route::Window<&OnMouseMove>(WM_MOUSEMOVE),
         Route::Window<&OnMouseLeave>(WM_MOUSELEAVE),
         Route::Window<&OnMouseWheel>(WM_MOUSEWHEEL),
+        Route::Window<&OnTimer>(WM_TIMER),
     };
     return entries;
 }

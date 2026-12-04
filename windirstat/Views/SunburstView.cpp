@@ -50,7 +50,7 @@ void CSunburstView::DrawEmptyPlaceholder(CDC* pDC, const CRect& rect)
     }
 }
 
-void CSunburstView::RenderVisualization(CDC* pDC, const CRect rect)
+void CSunburstView::RenderVisualization(CDC* pDC, const CRect rect, CDC* /*previewDc*/)
 {
     m_sunburst.DrawSunburst(pDC, rect,
         CWinDirStatModel::Get()->GetZoomItem(), COptions::TreeMapMaxDepth);
