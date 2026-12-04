@@ -144,6 +144,7 @@ IDS_MENU_HELP=सहायता (&H)
 IDS_MENU_LOAD_RESULTS=CSV/JSON से परिणाम लोड करें...
 IDS_MENU_LOGICAL_SIZE=तार्किक आकार का उपयोग करें (&L)
 IDS_MENU_MOVE_TO=यहाँ ले जाएँ... (&M)
+IDS_MENU_OPEN_NEW_INSTANCE=&नए विंडो में खोलें
 IDS_MENU_OPEN=खोलें... (&O)
 IDS_MENU_OPTIMIZE_VHD=VHD फ़ाइलें अनुकूलित करें
 IDS_MENU_OPTIONS=विकल्प (&O)

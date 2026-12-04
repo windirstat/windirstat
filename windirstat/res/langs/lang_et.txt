@@ -144,6 +144,7 @@ IDS_MENU_HELP=&Abi
 IDS_MENU_LOAD_RESULTS=Laadi tulemused CSV/JSON-failist...
 IDS_MENU_LOGICAL_SIZE=Kasuta l&oogilist suurust
 IDS_MENU_MOVE_TO=&Teisalda...
+IDS_MENU_OPEN_NEW_INSTANCE=Ava &uues aknas
 IDS_MENU_OPEN=&Ava
 IDS_MENU_OPTIMIZE_VHD=VHD-failide optimeerimine
 IDS_MENU_OPTIONS=&Seaded

@@ -242,6 +242,7 @@ protected:
     void OnExplorerSelect();
     void OnCommandPromptHere();
     void OnPowerShellHere();
+    void OnOpenNewInstance();
     void OnCleanupDelete(UINT id);
     void OnSearch();
     void OnUpdateUserDefinedCleanup(CCmdUI* pCmdUI);
@@ -300,6 +301,8 @@ inline std::span<const RouteEntry> CWinDirStatModel::Routes()
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_IN_CONSOLE),
         Route::Command<&OnPowerShellHere>(ID_CLEANUP_OPEN_IN_PWSH),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_IN_PWSH),
+        Route::Command<&OnOpenNewInstance>(ID_CLEANUP_OPEN_NEW_INSTANCE),
+        Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_NEW_INSTANCE),
         Route::Command<&OnCleanupDelete>(ID_CLEANUP_DELETE_BIN),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_DELETE_BIN),
         Route::Command<&OnCleanupDelete>(ID_CLEANUP_DELETE),
