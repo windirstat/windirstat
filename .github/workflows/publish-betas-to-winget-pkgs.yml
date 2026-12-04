@@ -9,24 +9,18 @@ jobs:
       - name: Get version
         id: get-version
         run: |
-          Write-Host "github.ref_name: ${{ github.ref_name }}"
-          Write-Host "github.ref: ${{ github.ref }}"        
+          Write-Host "github.ref_name: $env:GITHUB_REF_NAME"
+          Write-Host "github.ref: $env:GITHUB_REF"
           # Finding the version from beta tag name
-          if ("${{ github.ref_name }}" -imatch "^beta/")
+          if ($env:GITHUB_REF_NAME -imatch '\Abeta/v?([0-9]+\.[0-9]+\.[0-9]+)/([0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2})\z')
           {
-              $VERSION="${{ github.ref_name }}" -ireplace '^beta/v?' -ireplace '/', '.'
-              "version=$VERSION" >> $env:GITHUB_OUTPUT
-              "skip=false" >> $env:GITHUB_OUTPUT
-          }
-          else
-          {
-              "skip=true" >> $env:GITHUB_OUTPUT
+              "version=$($Matches[1]).$($Matches[2])" >> $env:GITHUB_OUTPUT
           }
         shell: pwsh
       - uses: actions/checkout@v7.0.1
-        if: ${{ steps.get-version.outputs.skip != 'true' }}
+        if: ${{ steps.get-version.outputs.version != '' }}
       - name: Install WinGet validator
-        if: ${{ steps.get-version.outputs.skip != 'true' }}
+        if: ${{ steps.get-version.outputs.version != '' }}
         run: |
           Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
           Repair-WinGetPackageManager -Latest -Force | Out-Null
@@ -39,11 +33,11 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - uses: cargo-bins/cargo-binstall@7bebc2e59eb8820162b7ac8f62a92bfdb2732447 # v1.25.1
-        if: ${{ steps.get-version.outputs.skip != 'true' }}
+        if: ${{ steps.get-version.outputs.version != '' }}
         with:
           version: v1.25.1
       - name: Install Komac 2.16.0
-        if: ${{ steps.get-version.outputs.skip != 'true' }}
+        if: ${{ steps.get-version.outputs.version != '' }}
         # Generate manifests locally so installer and locale checks can run before submission.
         run: |
           cargo binstall komac@2.16.0 --no-confirm
@@ -52,17 +46,18 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Validate and publish WinGet manifests
-        if: ${{ steps.get-version.outputs.skip != 'true' }}
+        if: ${{ steps.get-version.outputs.version != '' }}
         run: |
           $Parameters = @{
               PackageIdentifier = "WinDirStat.WinDirStat.Beta"
-              PackageVersion = "${{ steps.get-version.outputs.version }}"
-              ReleaseRepository = "${{ github.repository }}"
-              ReleaseTag = "${{ github.ref_name }}"
+              PackageVersion = $env:RELEASE_VERSION
+              ReleaseRepository = $env:GITHUB_REPOSITORY
+              ReleaseTag = $env:GITHUB_REF_NAME
           }
           .\.github\scripts\Publish-WinGetPackage.ps1 @Parameters
         shell: pwsh
         env:
+          RELEASE_VERSION: ${{ steps.get-version.outputs.version }}
           GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
           KOMAC_FORK_OWNER: ${{ github.repository_owner }}

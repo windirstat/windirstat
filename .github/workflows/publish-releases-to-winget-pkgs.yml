@@ -9,26 +9,19 @@ jobs:
     runs-on: windows-latest
     outputs:
       version: ${{ steps.get-version.outputs.version }}
-      skip: ${{ steps.get-version.outputs.skip }}
     steps:
       - name: Get version
         id: get-version
         run: |
-          if ("${{ github.ref_name }}" -imatch "^release/")
+          if ($env:GITHUB_REF_NAME -imatch '\Arelease/v?([0-9]+\.[0-9]+\.[0-9]+)\z')
           {
-              $VERSION="${{ github.ref_name }}" -ireplace '^release/v?'
-              "version=$VERSION" >> $env:GITHUB_OUTPUT
-              "skip=false" >> $env:GITHUB_OUTPUT
-          }
-          else
-          {
-              "skip=true" >> $env:GITHUB_OUTPUT
+              "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
           }
         shell: pwsh
 
   publish-winget:
     needs: get-version
-    if: ${{ needs.get-version.outputs.skip != 'true' }}
+    if: ${{ needs.get-version.outputs.version != '' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -59,22 +52,23 @@ jobs:
         run: |
           $Parameters = @{
               PackageIdentifier = "WinDirStat.WinDirStat"
-              PackageVersion = "${{ needs.get-version.outputs.version }}"
-              ReleaseRepository = "${{ github.repository }}"
-              ReleaseTag = "${{ github.ref_name }}"
+              PackageVersion = $env:RELEASE_VERSION
+              ReleaseRepository = $env:GITHUB_REPOSITORY
+              ReleaseTag = $env:GITHUB_REF_NAME
               ReleaseNotesUrl = "https://github.com/windirstat/windirstat/blob/master/CHANGELOG.md" +
-                  "#windirstat-${{ needs.get-version.outputs.version }}"
+                  "#windirstat-$env:RELEASE_VERSION"
           }
           .\.github\scripts\Publish-WinGetPackage.ps1 @Parameters
         shell: pwsh
         env:
+          RELEASE_VERSION: ${{ needs.get-version.outputs.version }}
           GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
           KOMAC_FORK_OWNER: ${{ github.repository_owner }}
 
   publish-chocolatey:
     needs: get-version
-    if: ${{ needs.get-version.outputs.skip != 'true' }}
+    if: ${{ needs.get-version.outputs.version != '' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -82,18 +76,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download "${{ github.ref_name }}" --pattern "WinDirStat-x86.msi" --pattern "WinDirStat-x64.msi" --dir publish --clobber
+          gh release download $env:GITHUB_REF_NAME --dir publish --clobber `
+              --pattern "WinDirStat-x86.msi" --pattern "WinDirStat-x64.msi"
           $missing = "publish\WinDirStat-x86.msi", "publish\WinDirStat-x64.msi" | Where-Object { -not (Test-Path -LiteralPath $_) }
           if ($missing) { throw "Missing release asset(s): $($missing -join ', ')" }
         shell: pwsh
       - name: Build Chocolatey package
+        env:
+          RELEASE_VERSION: ${{ needs.get-version.outputs.version }}
         run: |
           Set-Location setup\chocolatey
           .\update.cmd
           if ($LASTEXITCODE -ne 0) { throw "update.cmd failed with exit code $LASTEXITCODE." }
 
           [xml]$nuspec = Get-Content -LiteralPath WinDirStat.nuspec
-          $releaseVersion = "${{ needs.get-version.outputs.version }}"
+          $releaseVersion = $env:RELEASE_VERSION
           if ($nuspec.package.metadata.version -ne $releaseVersion)
           {
               throw "Chocolatey package version '$($nuspec.package.metadata.version)' does not match release tag '$releaseVersion'."
