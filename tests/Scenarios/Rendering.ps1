@@ -398,6 +398,48 @@ function Test-EmptyGraphTransitions {
     Assert-ScanSnapshot (Save-AppReport $app 'emptied') @() $root -Physical
 }
 
+function Get-FramePixel {
+    param([TestFrame] $Frame, [int] $X, [int] $Y)
+    $offset = ($Y * $Frame.Width + $X) * 4
+    return $Frame.Pixels[$offset] -bor ($Frame.Pixels[$offset + 1] -shl 8) -bor ($Frame.Pixels[$offset + 2] -shl 16)
+}
+
+function Test-FlameBreadcrumbColors {
+    param($Context, $Case)
+    $root = Join-Path $Context.Root 'flame-breadcrumbs'
+    New-TestFile (Join-Path $root 'alpha\sub\leaf.bin') 2048 | Out-Null
+    New-TestFile (Join-Path $root 'beta\other.bin') 1024 | Out-Null
+    $app = Start-TestApp @($root) -Settings @{ Options = @{ GraphViewZoomAnimation = 0 } }
+    $list = Get-AppList $app -AllFiles
+    Invoke-AppCommand $app 'ID_VIEW_FLAMEGRAPH'
+    [TestDesktop]::ParkCursor($app.Window)
+    $graph = Get-GraphWindow $app
+    $unzoomed = Assert-GraphRendered $app
+
+    $rootColor = Get-FramePixel $unzoomed 2 2
+    $row1Y = -1
+    for ($y = 3; $y -lt [Math]::Min(80, $unzoomed.Height); ++$y) {
+        $pixel = Get-FramePixel $unzoomed 2 $y
+        if ($pixel -ne $rootColor -and (Get-FramePixel $unzoomed 2 ($y + 2)) -eq $pixel) {
+            $row1Y = $y + 2
+            break
+        }
+    }
+    Assert-True ($row1Y -gt 0) 'Unzoomed flame graph renders a colored child row below the root row'
+    $alphaColor = Get-FramePixel $unzoomed 2 $row1Y
+
+    Expand-AppDirectory $app $list 'alpha' -Child 'sub'
+    Select-AppRows $app $list @('sub')
+    Invoke-AppCommand $app 'ID_TREEMAP_ZOOMIN'
+    Wait-Until { (Get-AppCommandState $app 'ID_TREEMAP_ZOOMOUT').Enabled } 'Zooming into nested folder enables Zoom Out' | Out-Null
+    $zoomed = Get-StableFrame $graph
+    $crumbRootColor = Get-FramePixel $zoomed 2 2
+    $crumbAlphaColor = Get-FramePixel $zoomed ($zoomed.Width - 4) 2
+    Assert-Equal $crumbRootColor $rootColor 'Root breadcrumb keeps the scan-root color'
+    Assert-Equal $crumbAlphaColor $alphaColor 'Folder breadcrumb matches its level color from the flame graph'
+    Assert-True ($crumbAlphaColor -ne $crumbRootColor) 'Folder breadcrumb color differs from the neutral root color'
+}
+
 foreach ($graph in $script:GraphCases) {
     Register-Scenario "render.$($graph.Id)" Rendering 'Selection overlays, repaint, occlusion, restore, and resize' `
         Test-RepaintContract -Tags Desktop,Rendering -Requires Windows,Desktop -Data $graph
@@ -428,3 +470,5 @@ Register-Scenario render.resources Rendering 'Repeated renderer changes release 
     Test-GraphResourceCycles -Tags Desktop,Rendering,Extended -Requires Windows,Desktop
 Register-Scenario render.empty-transitions Rendering 'Empty and zero-byte models render, populate, and clear without stale pixels' `
     Test-EmptyGraphTransitions -Tags Desktop,Rendering,External -Requires Windows,Desktop
+Register-Scenario render.flame-breadcrumbs Rendering 'Flame graph breadcrumbs match the color of each ancestor level' `
+    Test-FlameBreadcrumbColors -Tags Desktop,Rendering -Requires Windows,Desktop

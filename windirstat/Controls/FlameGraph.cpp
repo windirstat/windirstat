@@ -337,8 +337,7 @@ void CFlameGraph::RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rec
     CRect fillRc = rc;
     fillRc.right -= separator;
     fillRc.bottom -= separator;
-    const COLORREF color = CColorSpace::BlendColor(DarkMode::SystemColor(COLOR_WINDOW),
-        DarkMode::SystemColor(COLOR_WINDOWTEXT), 0.08);
+    const COLORREF color = m_folderColors.GetItemColor(item);
     if (!fillRc.IsEmpty())
     {
         pdc->FillSolidRect(fillRc, color);
