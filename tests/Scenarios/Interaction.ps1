@@ -639,6 +639,44 @@ function Test-ContextSelection {
         'Cancelling the popup does not retain mouse capture'
 }
 
+function Test-ListIncrementalSearch {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    $names = @('qalpha.bin', 'qbeta.bin', 'qbravo.bin', 'qbrisk.bin')
+    for ($i = 0; $i -lt $names.Count; ++$i) {
+        New-TestFile (Join-Path $root $names[$i]) (8192 - $i * 1024) | Out-Null
+    }
+    $app = Start-TestApp @($root)
+    $list = Get-AppList $app -AllFiles
+    Select-AppRows $app $list @('qalpha.bin')
+
+    function Wait-SelectedRow([string] $Name, [string] $Reason) {
+        $row = Find-AppRow $list $Name
+        Wait-Until {
+            [NativeListViewHelper]::GetSelectedCount($list) -eq 1 -and
+            [TestDesktop]::Message($list, 0x102C, $row, 2).ToInt32() -eq 2
+        } $Reason | Out-Null
+        Assert-Equal ([TestDesktop]::Message($list, 0x102C, $row, 2).ToInt32()) 2 $Reason
+    }
+
+    # Case-insensitive multi-character prefix match from the focused row.
+    Invoke-AppKeys $app 'QBR'
+    Wait-SelectedRow 'qbravo.bin' 'Typing a prefix selects the first case-insensitive match'
+
+    # Extending the prefix narrows to the next match; Backspace removes the last character.
+    Invoke-AppKeys $app 'i'
+    Wait-SelectedRow 'qbrisk.bin' 'Extending the prefix narrows selection to the deeper match'
+    Invoke-AppKeys $app '{BACKSPACE}a'
+    Wait-SelectedRow 'qbravo.bin' 'Backspace trims the active query so subsequent characters re-match'
+
+    # Waiting past the 1-second timeout resets the query; repeating a single letter cycles and wraps.
+    Start-Sleep -Milliseconds 1150
+    Invoke-AppKeys $app 'qq'
+    Wait-SelectedRow 'qbrisk.bin' 'Repeating the same letter after timeout cycles to the next match'
+    Invoke-AppKeys $app 'q'
+    Wait-SelectedRow 'qalpha.bin' 'Continuing to repeat the same letter wraps back to the first match'
+}
+
 function Test-GraphDeselect {
     param($Context, $Case)
     New-TestFile (Join-Path $Context.Fixture 'large.bin') 1MB | Out-Null
@@ -1840,5 +1878,7 @@ Register-Scenario interaction.recycle-short-root Interaction 'Recycling below a 
     Test-RecycleShortRoot -Tags Desktop,Filesystem,External -Requires Windows,Desktop
 Register-Scenario interaction.delete-prompt-race Interaction 'A deletion ending during another deletion prompt' `
     Test-DeletionPromptRace -Tags Desktop,Filesystem,Race -Requires Windows,Desktop
+Register-Scenario interaction.list-incremental-search Interaction 'Incremental keyboard search matches prefixes, handles Backspace, and cycles on repeat' `
+    Test-ListIncrementalSearch -Tags Desktop -Requires Windows,Desktop
 Register-Scenario interaction.delete-linked-root Interaction 'Deletion below a scan root reached through a junction' `
     Test-LinkedRootDeletion -Tags Desktop,Filesystem -Requires Windows,Desktop

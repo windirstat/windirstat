@@ -1098,6 +1098,79 @@ void CWdsListControl::OnLvnGetDispInfo(NMHDR* pNMHDR, LRESULT* pResult) const
     }
 }
 
+void CWdsListControl::OnChar(const UINT nChar, const UINT /*nRepCnt*/, const UINT /*nFlags*/)
+{
+    if (IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU)) return;
+
+    const int count = GetItemCount();
+    if (count <= 0) return;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (now - m_typeAheadTime > std::chrono::seconds(1))
+    {
+        m_typeAheadQuery.clear();
+    }
+    m_typeAheadTime = now;
+
+    if (nChar == VK_BACK)
+    {
+        if (m_typeAheadQuery.empty()) return;
+        m_typeAheadQuery.pop_back();
+        if (m_typeAheadQuery.empty()) return;
+    }
+    else if (nChar >= L' ' && (nChar != VK_SPACE || !m_typeAheadQuery.empty()))
+    {
+        m_typeAheadQuery.push_back(static_cast<wchar_t>(nChar));
+    }
+    else
+    {
+        return;
+    }
+
+    const auto findMatch = [&](const std::wstring_view query, const int start)
+    {
+        const int queryLen = static_cast<int>(query.size());
+        for (int offset = 0; offset < count; ++offset)
+        {
+            const int idx = (start + offset) % count;
+            const auto* item = GetItem(idx);
+            if (item == nullptr) continue;
+            const std::wstring text = item->GetText(0);
+            if (text.size() >= query.size() &&
+                CompareStringOrdinal(text.data(), queryLen, query.data(), queryLen, TRUE) == CSTR_EQUAL)
+            {
+                return idx;
+            }
+        }
+        return -1;
+    };
+
+    const int focused = GetNextItem(-1, LVNI_FOCUSED);
+    int match = findMatch(m_typeAheadQuery, std::max(focused, 0));
+    if (match < 0 && m_typeAheadQuery.size() > 1)
+    {
+        const wchar_t first = m_typeAheadQuery.front();
+        const bool sameChar = std::ranges::all_of(m_typeAheadQuery, [first](const wchar_t ch)
+        {
+            return CompareStringOrdinal(&ch, 1, &first, 1, TRUE) == CSTR_EQUAL;
+        });
+        if (sameChar)
+        {
+            match = findMatch(std::wstring_view(&first, 1), focused >= 0 ? (focused + 1) % count : 0);
+        }
+    }
+
+    if (match < 0) return;
+
+    if (match != focused || GetSelectedCount() != 1)
+    {
+        SetItemState(-1, 0, LVIS_SELECTED);
+        SetItemState(match, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        SetSelectionMark(match);
+    }
+    EnsureVisible(match, false);
+}
+
 void CWdsListControl::OnHdnItemClick(NMHDR* pNMHDR, LRESULT* pResult)
 {
     const auto* phdr = reinterpret_cast<LPNMHEADER>(pNMHDR);
