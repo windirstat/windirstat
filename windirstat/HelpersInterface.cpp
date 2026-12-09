@@ -347,6 +347,25 @@ std::wstring JoinString(const std::vector<std::wstring>& items, const WCHAR deli
     return result;
 }
 
+// Quotes one argument so that CommandLineToArgvW-compatible parsers read it back unchanged.
+std::wstring QuoteArgument(const std::wstring_view argument)
+{
+    if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == std::wstring_view::npos)
+        return std::wstring(argument);
+
+    std::wstring quoted = L"\"";
+    size_t backslashes = 0;
+    for (const wchar_t c : argument)
+    {
+        if (c == L'\\') { ++backslashes; continue; }
+        quoted.append(c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
+        backslashes = 0;
+        quoted += c;
+    }
+    quoted.append(backslashes * 2, L'\\');
+    return quoted + L'"';
+}
+
 std::vector<std::wstring> SplitString(const std::wstring& string, const WCHAR delim)
 {
     std::vector<std::wstring> selections;
@@ -523,7 +542,7 @@ std::wstring GetLocalizedMenuText(const std::wstring_view textId, const std::wst
 PIDLIST_ABSOLUTE CreateShellPidl(const std::wstring& path)
 {
     // Strip the app's MTP marker so the shell can parse the underlying namespace path
-    const std::wstring shellPath = FinderMtp::IsPath(path) ? FinderMtp::StripPrefix(path) : path;
+    const std::wstring shellPath = FinderMtp::StripPrefix(path);
     PIDLIST_ABSOLUTE pidl = nullptr;
     if (FAILED(SHParseDisplayName(shellPath.c_str(), nullptr, &pidl, 0, nullptr))) return nullptr;
     return pidl;
@@ -554,8 +573,8 @@ CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, 
     pidlHolders.reserve(items.size());
     pidls.reserve(items.size());
 
-    // Parsing a full path binds every ancestor folder, so consecutive sibling files share one parsed parent; folders
-    // are parsed in full because a known folder resolves to its own namespace identity
+    // Share one parent binding across consecutive sibling files. Parse folders in full to preserve
+    // the shell identity of known folders.
     const CItem* boundParent = nullptr;
     SmartPointer<LPITEMIDLIST, decltype(&CoTaskMemFree)> parentPidl(CoTaskMemFree);
     CComPtr<IShellFolder> folder;
@@ -584,8 +603,11 @@ CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, 
             }
         }
         if (pidl == nullptr) pidl = CreateShellPidl(item);
-        if (!pidl && partial) continue;
-        if (!pidl) return {};
+        if (!pidl)
+        {
+            if (partial) continue;
+            return {};
+        }
         pidlHolders.emplace_back(CoTaskMemFree, pidl);
         pidls.push_back(pidl);
     }

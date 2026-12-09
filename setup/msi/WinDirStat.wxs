@@ -118,11 +118,18 @@
       </Component>
     </DirectoryRef>
     <Component Id="Component_ContextMenuEntry" Directory="TARGETDIR" Guid="{7B6A2A2E-BF9E-4F37-8EAA-0E7E6B98D87A}" Condition="CONTEXTMENU_ENTRY">
+      <RegistryKey Root="HKCR" Key="CLSID\{2F25718A-11B5-424B-9079-1241A540A4AF}" ForceDeleteOnUninstall="yes">
+        <RegistryKey Key="LocalServer32">
+          <RegistryValue Value="&quot;[INSTALLFOLDER]WinDirStat.exe&quot;" Type="string"/>
+        </RegistryKey>
+      </RegistryKey>
       <RegistryKey Root="HKCR" Key="Directory\shell\WinDirStat" ForceDeleteOnUninstall="yes">
-        <RegistryValue Name="Icon" Value="[INSTALLFOLDER]WinDirStat.exe" Type="string"/>
+        <RegistryValue Name="Icon" Value="[INSTALLFOLDER]WinDirStat.exe" Type="string" KeyPath="yes"/>
         <RegistryValue Value="WinDirStat" Type="string"/>
+        <RegistryValue Name="MultiSelectModel" Value="Player" Type="string"/>
         <RegistryKey Key="command">
           <RegistryValue Value="&quot;[INSTALLFOLDER]WinDirStat.exe&quot; &quot;%1&quot;" Type="string"/>
+          <RegistryValue Name="DelegateExecute" Value="{2F25718A-11B5-424B-9079-1241A540A4AF}" Type="string"/>
         </RegistryKey>
       </RegistryKey>
       <RegistryKey Root="HKCR" Key="Directory\Background\shell\WinDirStat" ForceDeleteOnUninstall="yes">
@@ -135,8 +142,10 @@
       <RegistryKey Root="HKCR" Key="Drive\shell\WinDirStat" ForceDeleteOnUninstall="yes">
         <RegistryValue Name="Icon" Value="[INSTALLFOLDER]WinDirStat.exe" Type="string"/>
         <RegistryValue Value="WinDirStat" Type="string"/>
+        <RegistryValue Name="MultiSelectModel" Value="Player" Type="string"/>
         <RegistryKey Key="command">
           <RegistryValue Value="&quot;[INSTALLFOLDER]WinDirStat.exe&quot; %1" Type="string"/>
+          <RegistryValue Name="DelegateExecute" Value="{2F25718A-11B5-424B-9079-1241A540A4AF}" Type="string"/>
         </RegistryKey>
       </RegistryKey>
     </Component>

@@ -84,25 +84,6 @@ static std::wstring GetWslExecutable()
     return windows + (wow64 ? L"\\Sysnative\\wsl.exe" : L"\\System32\\wsl.exe");
 }
 
-// Quotes one argument so that CommandLineToArgvW-compatible parsers read it back unchanged.
-static std::wstring QuoteArgument(const std::wstring_view argument)
-{
-    if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == std::wstring_view::npos)
-        return std::wstring(argument);
-
-    std::wstring quoted = L"\"";
-    size_t backslashes = 0;
-    for (const wchar_t c : argument)
-    {
-        if (c == L'\\') { ++backslashes; continue; }
-        quoted.append(c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
-        backslashes = 0;
-        quoted += c;
-    }
-    quoted.append(backslashes * 2, L'\\');
-    return quoted + L'"';
-}
-
 static std::wstring Utf8ToWide(const std::string_view text)
 {
     const int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);

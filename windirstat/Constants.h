@@ -44,6 +44,7 @@ namespace wds
     inline constexpr auto chrAttributeSparse       = L'Z'; /*FILE_ATTRIBUTE_SPARSE*/
 
     inline constexpr auto strWinDirStat = L"WinDirStat";
+    inline constexpr auto strShellVerbClsid = L"{2F25718A-11B5-424B-9079-1241A540A4AF}";
     inline constexpr std::wstring_view strAlpha{ L"ABCDEFGHIJKLMNOPQRSTUVWXYZ" };
     inline constexpr int alphaSize = std::ssize(strAlpha);
 
