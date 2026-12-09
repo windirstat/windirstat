@@ -295,6 +295,66 @@ function Test-SettingsTransaction {
     Close-AppDialog $dialog
 }
 
+function Test-ExplorerMultiSelect {
+    param($Context, $Case)
+    # Elevated instances register machine-wide; others only while no machine-wide entry exists
+    $elevated = -not (Get-CapabilityReason Elevated)
+    if (-not $elevated -and (Test-Path -LiteralPath 'HKLM:\Software\Classes\Drive\shell\WinDirStat')) {
+        Skip-Scenario 'A machine-wide WinDirStat context menu can only be replaced from an elevated session.'
+    }
+
+    # Replace existing context menu registrations for the test and restore them afterwards
+    $keys = @(foreach ($hive in @('HKCU') + @('HKLM' | Where-Object { $elevated })) {
+        foreach ($class in 'Drive', 'Directory', 'Directory\Background') {
+            "${hive}:\Software\Classes\$class\shell\WinDirStat"
+        }
+        "${hive}:\Software\Classes\CLSID\{2F25718A-11B5-424B-9079-1241A540A4AF}"
+    })
+    $saved = @(for ($index = 0; $index -lt $keys.Count; ++$index) {
+        $file = Join-Path $Context.Root "registration-$index.reg"
+        if (Test-Path -LiteralPath $keys[$index]) {
+            & reg.exe export $keys[$index].Replace(':', '') $file /y | Out-Null
+            if ($LASTEXITCODE) { throw "Could not back up $($keys[$index])" }
+            $file
+        }
+    })
+    Add-Cleanup 'Restore the context menu' {
+        param([string[]] $Keys, [string[]] $Saved)
+        Remove-Item -LiteralPath $Keys -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($file in $Saved) {
+            & reg.exe import $file 2>$null
+            if ($LASTEXITCODE) { throw "Could not restore $file" }
+        }
+    } @($keys, $saved)
+    Remove-Item -LiteralPath $keys -Recurse -Force -ErrorAction SilentlyContinue
+
+    # Register through the settings page, then close so only the verb can start WinDirStat
+    $first = New-TestTree (Join-Path $Context.Fixture 'first')
+    $second = New-TestTree (Join-Path $Context.Fixture 'second')
+    $app = Start-TestApp @($first)
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'General'
+    Set-DialogCheck $settings 'IDC_CONTEXT_MENU' $true
+    Close-AppDialog $settings 1
+    Stop-TestApp $app
+
+    # Explorer invokes the verb once for the whole selection through the folder's context menu
+    Assert-Equal ([WdsShellVerb]::Invoke(@($first, $second), 'WinDirStat')) 0 `
+        'The shell runs the WinDirStat verb on a two-folder selection'
+    $find = { @(Get-Process -Name WinDirStat -ErrorAction SilentlyContinue | Where-Object Path -eq $app.Runner.Exe) }
+    Wait-Until { @(& $find).Count } 'The selection starts WinDirStat' -StableMilliseconds 2000 | Out-Null
+    $started = @(& $find)
+    # Hold a handle so the exit code of a process the shell started stays readable after shutdown
+    foreach ($process in $started) { [void] $process.Handle; $Context.Processes.Add($process) }
+    Assert-Equal $started.Count 1 'A two-folder selection starts one WinDirStat process'
+    $selection = Start-TestApp -Process $started[0] -Runner $app.Runner -Roots @($first, $second)
+    $rows = Save-AppReport $selection 'explorer-selection'
+    foreach ($root in $first, $second) {
+        Assert-Equal @($rows | Where-Object { $_.Name.TrimEnd('\') -ieq $root }).Count 1 `
+            "The single window scans $root"
+    }
+}
+
 function Test-SearchRecovery {
     param($Context, $Case)
     $root = New-TestTree
@@ -1688,6 +1748,9 @@ Register-Scenario interaction.settings-roundtrip Interaction `
 Register-Scenario interaction.settings-transaction Interaction `
     'Cross-page validation applies display settings atomically and persists them' `
     Test-SettingsTransaction -Tags Desktop,Persistence -Requires Windows,Desktop
+Register-Scenario interaction.explorer-multiselect Interaction `
+    'An Explorer verb on several folders opens one window scanning all of them' `
+    Test-ExplorerMultiSelect -Tags Desktop,Persistence -Requires Windows,Desktop
 Register-Scenario interaction.search-recovery Interaction `
     'Invalid search criteria recover without destroying the previous results' `
     Test-SearchRecovery -Tags Desktop -Requires Windows,Desktop

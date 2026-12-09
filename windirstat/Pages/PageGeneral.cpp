@@ -21,11 +21,26 @@ bool CPageGeneral::SetContextMenuRegistration(const bool enable)
 {
     // Elevated instances manage the system-level entry; otherwise use a per-user entry
     const HKEY root = IsElevationActive() ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
+    const std::wstring exePath = GetAppFileName();
 
-    // Explorer supplies the selection for item verbs and the open folder for background verbs.
-    for (const auto& [rootSubKey, argument] : {
-        std::pair{ L"Drive", L"%1" }, std::pair{ L"Directory", L"%1" },
-        std::pair{ LR"(Directory\Background)", L"%V" } })
+    // Register the COM server that receives a whole item selection in one process
+    const std::wstring serverKey = std::format(LR"(Software\Classes\CLSID\{})", wds::strShellVerbClsid);
+    if (!enable)
+    {
+        RegDeleteTree(root, serverKey.c_str());
+        RegDeleteTree(HKEY_CURRENT_USER, serverKey.c_str());
+    }
+    else if (CRegKey key; key.Create(root, (serverKey + LR"(\LocalServer32)").c_str()) != ERROR_SUCCESS ||
+        key.SetStringValue(nullptr, std::format(LR"("{}")", exePath).c_str()) != ERROR_SUCCESS)
+    {
+        SetContextMenuRegistration(false);
+        return false;
+    }
+
+    // Explorer delegates item selections to the COM server and supplies the open folder for background verbs.
+    for (const auto& [rootSubKey, argument, delegate] : {
+        std::tuple{ L"Drive", L"%1", true }, std::tuple{ L"Directory", L"%1", true },
+        std::tuple{ LR"(Directory\Background)", L"%V", false } })
     {
         const std::wstring baseKey = std::format(LR"(Software\Classes\{}\shell\{})",
             rootSubKey, wds::strWinDirStat);
@@ -41,10 +56,10 @@ bool CPageGeneral::SetContextMenuRegistration(const bool enable)
 
         // Create/open the base key
         CRegKey key;
-        const std::wstring exePath = GetAppFileName();
         if (key.Create(root, baseKey.c_str()) != ERROR_SUCCESS ||
             key.SetStringValue(nullptr, wds::strWinDirStat) != ERROR_SUCCESS ||
-            key.SetStringValue(L"Icon", exePath.c_str()) != ERROR_SUCCESS)
+            key.SetStringValue(L"Icon", exePath.c_str()) != ERROR_SUCCESS ||
+            (delegate && key.SetStringValue(L"MultiSelectModel", L"Player") != ERROR_SUCCESS))
         {
             SetContextMenuRegistration(false);
             return false;
@@ -54,7 +69,8 @@ bool CPageGeneral::SetContextMenuRegistration(const bool enable)
         const std::wstring cmdKey = baseKey + L"\\command";
         const std::wstring cmdVal = std::format(LR"("{}" "{}")", exePath, argument);
         if (key.Create(root, cmdKey.c_str()) != ERROR_SUCCESS ||
-            key.SetStringValue(nullptr, cmdVal.c_str()) != ERROR_SUCCESS)
+            key.SetStringValue(nullptr, cmdVal.c_str()) != ERROR_SUCCESS ||
+            (delegate && key.SetStringValue(L"DelegateExecute", wds::strShellVerbClsid) != ERROR_SUCCESS))
         {
             SetContextMenuRegistration(false);
             return false;

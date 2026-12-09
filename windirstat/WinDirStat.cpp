@@ -211,6 +211,80 @@ DWORD CDirStatApp::SetPortableMode(const bool enable, const bool onlyOpen)
     return error;
 }
 
+// Receives the whole Explorer selection when the context menu verb activates this process as its COM server
+class CShellVerbServer final : public IClassFactory, public IExecuteCommand, public IObjectWithSelection
+{
+    CComPtr<IShellItemArray> m_selection;
+
+public:
+    std::wstring m_arguments;
+    bool m_executed = false;
+
+    // The single instance lives for the whole process, so references are not counted
+    IFACEMETHODIMP QueryInterface(REFIID riid, void** ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IClassFactory) *ppv = static_cast<IClassFactory*>(this);
+        else if (riid == IID_IExecuteCommand) *ppv = static_cast<IExecuteCommand*>(this);
+        else if (riid == IID_IObjectWithSelection) *ppv = static_cast<IObjectWithSelection*>(this);
+        else { *ppv = nullptr; return E_NOINTERFACE; }
+        return S_OK;
+    }
+    IFACEMETHODIMP_(ULONG) AddRef() override { return 2; }
+    IFACEMETHODIMP_(ULONG) Release() override { return 1; }
+    IFACEMETHODIMP CreateInstance(IUnknown* outer, REFIID riid, void** ppv) override
+    {
+        return outer == nullptr ? QueryInterface(riid, ppv) : CLASS_E_NOAGGREGATION;
+    }
+    IFACEMETHODIMP LockServer(BOOL) override { return S_OK; }
+    IFACEMETHODIMP SetKeyState(DWORD) override { return S_OK; }
+    IFACEMETHODIMP SetParameters(LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP SetPosition(POINT) override { return S_OK; }
+    IFACEMETHODIMP SetShowWindow(int) override { return S_OK; }
+    IFACEMETHODIMP SetNoShowUI(BOOL) override { return S_OK; }
+    IFACEMETHODIMP SetDirectory(LPCWSTR) override { return S_OK; }
+    IFACEMETHODIMP SetSelection(IShellItemArray* items) override { m_selection = items; return S_OK; }
+    IFACEMETHODIMP GetSelection(REFIID riid, void** ppv) override
+    {
+        *ppv = nullptr;
+        return m_selection == nullptr ? E_NOINTERFACE : m_selection->QueryInterface(riid, ppv);
+    }
+    IFACEMETHODIMP Execute() override
+    {
+        // Pass the items as ordinary path arguments so elevation relaunches receive them too
+        DWORD count = 0;
+        if (m_selection != nullptr) (void)m_selection->GetCount(&count);
+        for (DWORD i = 0; i < count; ++i)
+        {
+            CComPtr<IShellItem> item;
+            CComHeapPtr<WCHAR> path;
+            if (SUCCEEDED(m_selection->GetItemAt(i, &item)) &&
+                SUCCEEDED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &path)))
+                m_arguments += QuoteArgument(path.m_pData) + L' ';
+        }
+        m_executed = true;
+        return S_OK;
+    }
+
+    static std::wstring ReceiveArguments()
+    {
+        static CShellVerbServer server;
+        CLSID clsid{};
+        DWORD cookie = 0;
+        if (FAILED(CLSIDFromString(wds::strShellVerbClsid, &clsid)) || FAILED(CoRegisterClassObject(clsid,
+            static_cast<IClassFactory*>(&server), CLSCTX_LOCAL_SERVER, REGCLS_SINGLEUSE, &cookie))) return {};
+
+        // Explorer executes as soon as the class is registered; stop waiting if it never does
+        for (ULONGLONG now = GetTickCount64(), end = now + 30000; !server.m_executed && now < end;
+            now = GetTickCount64())
+        {
+            MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(end - now), QS_ALLINPUT);
+            for (MSG msg; PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE);) DispatchMessage(&msg);
+        }
+        CoRevokeClassObject(cookie);
+        return std::move(server.m_arguments);
+    }
+};
+
 class CWinDirStatCommandLineInfo final
 {
     std::wstring m_pendingFlag;
@@ -230,8 +304,8 @@ public:
     CWinDirStatCommandLineInfo()
     {
         int argc = 0;
-        const std::unique_ptr<wchar_t*, decltype(&LocalFree)> argv(
-            CommandLineToArgvW(GetCommandLineW(), &argc), LocalFree);
+        const std::unique_ptr<wchar_t*, decltype(&LocalFree)> argv(CommandLineToArgvW(
+            std::format(L"_ {}", CDirStatApp::Get()->m_lpCmdLine).c_str(), &argc), LocalFree);
         if (argv == nullptr) return;
 
         const std::span args(argv.get(), argc);
@@ -404,6 +478,15 @@ bool CDirStatApp::InitInstance()
     ULONG_PTR gdiplusToken;
     Gdiplus::GdiplusStartup(&gdiplusToken, &gdiplusStartupInput, nullptr);
 
+    // Explorer hands a multi-selection to one COM server process instead of starting one process per item
+    static std::wstring shellArguments;
+    if (_wcsicmp(m_lpCmdLine, L"-Embedding") == 0)
+    {
+        shellArguments = CShellVerbServer::ReceiveArguments();
+        if (shellArguments.empty()) ExitProcess(1);
+        m_lpCmdLine = shellArguments.data();
+    }
+
     const CWinDirStatCommandLineInfo cmdInfo;
     if (cmdInfo.HasMalformedCommandLine()) ExitProcess(1);
 
@@ -568,9 +651,7 @@ void CDirStatApp::OnUpdateRunElevated(CCmdUI* pCmdUI)
 void CDirStatApp::OnRunElevated()
 {
     const std::wstring& pathSpec = CWinDirStatModel::Get()->GetScanPathSpec();
-    const size_t last = pathSpec.find_last_not_of(L'\\');
-    const size_t trailing = last == std::wstring::npos ? pathSpec.size() : pathSpec.size() - last - 1;
-    RunElevated(pathSpec.empty() ? std::wstring{} : std::format(L"\"{}{}\"", pathSpec, std::wstring(trailing, L'\\')));
+    RunElevated(pathSpec.empty() ? std::wstring{} : QuoteArgument(pathSpec));
 }
 
 void CDirStatApp::OnFilter()

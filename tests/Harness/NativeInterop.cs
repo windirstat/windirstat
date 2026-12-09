@@ -52,6 +52,69 @@ public static class WdsNativeCredentials
     }
 }
 
+public static class WdsShellVerb
+{
+    [ComImport, Guid("b63ea76d-1f85-456f-a19c-48159efa858b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemArray
+    {
+        void BindToHandler(IntPtr context, [MarshalAs(UnmanagedType.LPStruct)] Guid handler,
+            [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.Interface)] out object result);
+    }
+
+    [ComImport, Guid("000214e4-0000-0000-c000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IContextMenu
+    {
+        [PreserveSig] int QueryContextMenu(IntPtr menu, uint index, uint first, uint last, uint flags);
+        [PreserveSig] int InvokeCommand(ref InvokeInfo info);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+    private struct InvokeInfo
+    {
+        public int Size;
+        public uint Mask;
+        public IntPtr Window;
+        public string Verb, Parameters, Directory;
+        public int Show;
+        public uint HotKey;
+        public IntPtr Icon;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+    private static extern void SHParseDisplayName(string name, IntPtr context, out IntPtr pidl, uint query, out uint attributes);
+
+    [DllImport("shell32.dll", PreserveSig = false)]
+    private static extern IShellItemArray SHCreateShellItemArrayFromIDLists(uint count, IntPtr[] pidls);
+
+    [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
+    [DllImport("user32.dll")] private static extern bool DestroyMenu(IntPtr menu);
+
+    // Invokes a verb once on a multi-selection through the parent folder's context menu, as Explorer does
+    public static int Invoke(string[] paths, string verb)
+    {
+        var pidls = new IntPtr[paths.Length];
+        IntPtr menu = CreatePopupMenu();
+        try
+        {
+            for (int i = 0; i < paths.Length; ++i) SHParseDisplayName(paths[i], IntPtr.Zero, out pidls[i], 0, out _);
+            object handler;
+            SHCreateShellItemArrayFromIDLists((uint)paths.Length, pidls).BindToHandler(IntPtr.Zero,
+                new Guid("3981e225-f559-11d3-8e3a-00c04f6837d5"), typeof(IContextMenu).GUID, out handler);
+            var contextMenu = (IContextMenu)handler;
+            int result = contextMenu.QueryContextMenu(menu, 0, 1, 0x7FFF, 0);
+            if (result < 0) return result;
+            // CMIC_MASK_FLAG_NO_UI returns failures instead of showing a blocking shell error
+            var info = new InvokeInfo { Size = Marshal.SizeOf<InvokeInfo>(), Mask = 0x400, Verb = verb, Show = 1 };
+            return contextMenu.InvokeCommand(ref info);
+        }
+        finally
+        {
+            DestroyMenu(menu);
+            foreach (IntPtr pidl in pidls) Marshal.FreeCoTaskMem(pidl);
+        }
+    }
+}
+
 public static class WdsNativeFs
 {
     [DllImport("kernel32.dll")]

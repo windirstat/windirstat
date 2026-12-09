@@ -7,11 +7,11 @@ function Start-TestApp {
     param(
         [string[]] $Roots = @(), [object] $Runner, [hashtable] $Settings = @{},
         [string] $Report, [switch] $DuringScan, [string[]] $LanguageLines = @(),
-        [int] $Width = 1100, [int] $Height = 760, [switch] $Hidden
+        [int] $Width = 1100, [int] $Height = 760, [switch] $Hidden, [Diagnostics.Process] $Process
     )
     if (-not $Runner) { $Runner = New-TestRunner $Settings $LanguageLines }
     $arguments = if ($Report) { '/loadfrom', [IO.Path]::Combine($script:Context.Root, $Report) } else { $Roots }
-    $process = Start-TestProcess $Runner $arguments -Hidden:$Hidden
+    $process = if ($Process) { $Process } else { Start-TestProcess $Runner $arguments -Hidden:$Hidden }
     $app = [pscustomobject]@{
         Process = $process; Runner = $Runner; Window = [IntPtr]::Zero; Roots = $Roots
         ExpectExit = $false; TreeList = [IntPtr]::Zero; ExtensionList = [IntPtr]::Zero

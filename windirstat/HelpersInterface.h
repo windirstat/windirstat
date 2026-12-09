@@ -65,6 +65,7 @@ std::wstring& TrimString(std::wstring& s, wchar_t c = L' ', bool endOnly = false
 std::wstring MakeLower(const std::wstring& s);
 std::wstring JoinString(const std::vector<std::wstring>& items, WCHAR delim = wds::chrPipe);
 std::vector<std::wstring> SplitString(const std::wstring& string, WCHAR delim = wds::chrPipe);
+std::wstring QuoteArgument(std::wstring_view argument);
 
 // Attribute parsing
 DWORD ParseAttributes(const std::wstring_view& attributes) noexcept;
