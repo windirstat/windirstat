@@ -350,10 +350,10 @@ std::wstring JoinString(const std::vector<std::wstring>& items, const WCHAR deli
 // Quotes one argument so that CommandLineToArgvW-compatible parsers read it back unchanged.
 std::wstring QuoteArgument(const std::wstring_view argument)
 {
-    if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == std::wstring_view::npos)
-        return std::wstring(argument);
+    if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == argument.npos) return std::wstring(argument);
 
     std::wstring quoted = L"\"";
+    quoted.reserve(argument.size() + 2);
     size_t backslashes = 0;
     for (const wchar_t c : argument)
     {
@@ -362,8 +362,8 @@ std::wstring QuoteArgument(const std::wstring_view argument)
         backslashes = 0;
         quoted += c;
     }
-    quoted.append(backslashes * 2, L'\\');
-    return quoted + L'"';
+    quoted.append(backslashes * 2, L'\\').push_back(L'"');
+    return quoted;
 }
 
 std::vector<std::wstring> SplitString(const std::wstring& string, const WCHAR delim)
