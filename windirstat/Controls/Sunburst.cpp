@@ -411,6 +411,7 @@ void CSunburst::RenderLayout(CDC* pdc) const
     const std::wstring& fontFamilyName = GetUiFontFamilyName();
     Gdiplus::FontFamily uiFontFamily(fontFamilyName.c_str());
     const Gdiplus::FontFamily* fontFamily = SelectUiFontFamily(uiFontFamily);
+    if (fontFamily == nullptr) return;
     std::vector<Gdiplus::PointF> points;
     std::vector<BYTE> types;
     struct LabelCandidate
@@ -418,9 +419,8 @@ void CSunburst::RenderLayout(CDC* pdc) const
         double priority;
         const LayoutEntry* entry;
     };
-    std::vector<LabelCandidate> directoryLabels;
+    std::size_t drawnLabels = 0;
     std::vector<LabelCandidate> leafLabels;
-    directoryLabels.reserve(std::min<std::size_t>(m_entries.size(), 128));
     leafLabels.reserve(std::min<std::size_t>(m_entries.size(), 256));
     for (const LayoutEntry& entry : m_entries)
     {
@@ -430,7 +430,11 @@ void CSunburst::RenderLayout(CDC* pdc) const
         const bool directory = entry.depth == 0
             || entry.item->IsTypeOrFlag(IT_DIRECTORY)
             || !entry.item->TmiIsLeaf();
-        (directory ? directoryLabels : leafLabels).push_back({ priority, &entry });
+        if (directory)
+        {
+            if (RenderLabel(graphics, fontFamily, entry, points, types)) ++drawnLabels;
+        }
+        else leafLabels.push_back({ priority, &entry });
     }
 
     const auto byPriority = [](const LabelCandidate& left, const LabelCandidate& right)
@@ -448,12 +452,6 @@ void CSunburst::RenderLayout(CDC* pdc) const
     // Directory context is the main navigational value of a sunburst, so never
     // discard it because file labels filled a global budget. Exact-fit testing
     // still rejects names that cannot be drawn inside their own sectors.
-    std::size_t drawnLabels = 0;
-    for (const LabelCandidate& candidate : directoryLabels)
-    {
-        if (RenderLabel(graphics, fontFamily, *candidate.entry, points, types))
-            ++drawnLabels;
-    }
     if (drawnLabels >= labelBudget) return;
 
     // Sorting filename candidates is unnecessary when directory context has
@@ -500,8 +498,6 @@ bool CSunburst::RenderLabel(Gdiplus::Graphics& graphics,
     const Gdiplus::FontFamily* fontFamily, const LayoutEntry& entry,
     std::vector<Gdiplus::PointF>& points, std::vector<BYTE>& types) const
 {
-    if (fontFamily == nullptr || GetLabelPriority(entry) <= 0.0) return false;
-
     std::wstring_view name = entry.remainderSize != 0
         ? std::wstring_view{ L"\u2026" } : entry.item->GetNameView(true);
     // Drive list names include free-space statistics that needlessly crowd out the ring title.
