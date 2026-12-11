@@ -124,10 +124,7 @@ void CFileSearchControl::ProcessSearch(CItem* item, const SearchCriteria& criter
 
             // Descend into child items
             if (qitem->IsLeaf() || qitem->IsTypeOrFlag(IT_HLINKS)) continue;
-            for (const auto& child : qitem->GetChildren())
-            {
-                queue.push_back(child);
-            }
+            queue.append_range(qitem->GetChildren());
         }
         totals = CItemSearch::CalculateTotals(matchedItems, [pdlg] { return pdlg->IsCancelled(); });
 

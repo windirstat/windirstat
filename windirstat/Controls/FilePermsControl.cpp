@@ -84,7 +84,7 @@ std::vector<const CItem*> CFilePermsControl::BuildScanList(const CItem* docRoot)
         const CItem* item = stack.back();
         stack.pop_back();
         if (!item->SupportsFilesystemApis()) continue;
-        if (!item->IsLeaf()) for (const CItem* child : item->GetChildren()) stack.push_back(child);
+        if (!item->IsLeaf()) stack.append_range(item->GetChildren());
         if (item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY, IT_FILE) && !item->IsTypeOrFlag(ITF_RESERVED)) items.push_back(item);
     }
     return items;
