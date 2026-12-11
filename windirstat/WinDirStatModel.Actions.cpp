@@ -1169,14 +1169,11 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     // Vanished items are detached together after the loop
     std::unordered_set<CItem*> vanished;
     std::unordered_set<CItem*> recalcParents;
-    for (auto item : std::vector(items))
+    for (CItem* item : items)
     {
         // Record current visual arrangement to reapply afterward
         if (item->IsVisible())
-        {
-            visualInfo[item].isSelected = selectedItems.contains(item);
-            visualInfo[item].wasExpanded = item->IsExpanded();
-        }
+            visualInfo[item] = { item->IsExpanded(), selectedItems.contains(item) };
 
         // Skip pruning if it is a new element
         if (!doneItems.contains(item)) continue;
@@ -1262,9 +1259,9 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     }
 
     // Discover WSL disks and start the workers off the UI thread.
-    m_thread = std::jthread([this, items, visualInfo, recalcParents = std::move(recalcParents),
-        affectedWslRoots = std::move(affectedWslRoots), requestedWslDisks = std::move(requestedWslDisks),
-        folderContexts = std::move(folderContexts)] () mutable
+    m_thread = std::jthread([this, items = std::move(items), visualInfo = std::move(visualInfo),
+        recalcParents = std::move(recalcParents), affectedWslRoots = std::move(affectedWslRoots),
+        requestedWslDisks = std::move(requestedWslDisks), folderContexts = std::move(folderContexts)] () mutable
     {
         // Virtual disks of running WSL distributions are shown as their files when met during the scan
         std::vector<WslDistro> wslDisks;
