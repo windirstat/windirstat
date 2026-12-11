@@ -190,19 +190,17 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
             return {};
         if (slash != address.npos) target.prefix = RemoteDecode(address.substr(slash + 1));
         if ((azure ? target.prefix.size() : RemoteUtf8(target.prefix).size()) > 1024) return {};
-        std::set<std::wstring> seen;
         if (!options.empty()) for (const auto part : std::views::split(options.substr(1), L'&'))
         {
             const std::wstring_view field(part.begin(), part.end());
             const auto equal = field.find(L'=');
             if (equal == field.npos) return {};
-            const std::wstring name(field.substr(0, equal));
-            if (!seen.insert(name).second) return {};
-            const auto value = RemoteDecode(field.substr(equal + 1));
-            if (std::ranges::any_of(value, [](wchar_t c) { return c < 32 || c == 127; })) return {};
-            if (name == L"region" && !azure) target.region = value;
-            else if (name == L"endpoint") target.endpoint = value;
-            else return {};
+            const auto name = field.substr(0, equal);
+            auto* value = name == L"endpoint" ? &target.endpoint :
+                !azure && name == L"region" ? &target.region : nullptr;
+            if (value == nullptr || !value->empty()) return {};
+            *value = RemoteDecode(field.substr(equal + 1));
+            if (value->empty() || std::ranges::any_of(*value, [](wchar_t c) { return c < 32 || c == 127; })) return {};
         }
         if (target.endpoint.empty() || !azure && target.region.empty()) return {};
         RemoteEndpoint(target.endpoint, azure);
