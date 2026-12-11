@@ -61,16 +61,16 @@ std::wstring RemoteDecode(const std::wstring_view value)
         if (c >= 'A' && c <= 'F') return c - 'A' + 10;
         return -1;
     };
-    std::string result;
-    const std::string bytes = RemoteUtf8(value);
+    std::string bytes = RemoteUtf8(value);
+    size_t written = 0;
     for (size_t i = 0; i < bytes.size(); ++i)
     {
-        if (bytes[i] != '%') { result += bytes[i]; continue; }
+        if (bytes[i] != '%') { bytes[written++] = bytes[i]; continue; }
         RemoteCheck(i + 2 < bytes.size() && hex(bytes[i + 1]) >= 0 && hex(bytes[i + 2]) >= 0);
-        result += static_cast<char>((hex(bytes[i + 1]) << 4) | hex(bytes[i + 2]));
+        bytes[written++] = static_cast<char>((hex(bytes[i + 1]) << 4) | hex(bytes[i + 2]));
         i += 2;
     }
-    return RemoteWide(result);
+    return RemoteWide(std::string_view(bytes).substr(0, written));
 }
 
 URL_COMPONENTS RemoteEndpoint(const std::wstring& endpoint, const bool allowPath)
