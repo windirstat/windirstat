@@ -23,20 +23,25 @@ public:
             static_cast<BYTE>(GetBValue(color) * (1.0 - amount) + GetBValue(background) * amount));
     }
 
+    static COLORREF ContrastingColorForLuminance(const double luminance)
+    {
+        return luminance > 0.179 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    }
+
     static COLORREF GetContrastingColor(const COLORREF color)
     {
-        return GetRelativeLuminance(color) > 0.179 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        return ContrastingColorForLuminance(GetRelativeLuminance(color));
     }
 
     static COLORREF GetTextColor(const COLORREF background, const COLORREF preferred)
     {
-        const double backgroundLuminance = GetRelativeLuminance(background) + 0.05;
-        const double textLuminance = GetRelativeLuminance(preferred) + 0.05;
-        const double contrast = std::max(backgroundLuminance, textLuminance)
-            / std::min(backgroundLuminance, textLuminance);
+        const double backgroundLuminance = GetRelativeLuminance(background);
+        const double textLuminance = GetRelativeLuminance(preferred);
+        const double contrast = (std::max(backgroundLuminance, textLuminance) + 0.05)
+            / (std::min(backgroundLuminance, textLuminance) + 0.05);
 
         // Favor consistent theme text until its contrast drops below 3:1.
-        return contrast >= 3.0 ? preferred : GetContrastingColor(background);
+        return contrast >= 3.0 ? preferred : ContrastingColorForLuminance(backgroundLuminance);
     }
 
     static constexpr double GraphPaletteBrightness = 0.6;
