@@ -466,7 +466,7 @@ FinderRemote::Page FinderRemote::ReadS3Page(const bool recursive, const unsigned
                     &time.wDay, &time.wHour, &time.wMinute, &time.wSecond) == 6 &&
                 SystemTimeToFileTime(&time, &entry.modified));
         }
-        RemoteCheck(recursive || entry.key.substr(m_target.prefix.size()).find(L'/') == std::wstring::npos);
+        RemoteCheck(recursive || entry.key.find(L'/', m_target.prefix.size()) == std::wstring::npos);
         page.entries.push_back(std::move(entry));
     }
     return page;
@@ -637,7 +637,7 @@ FinderRemote::Page FinderRemote::ReadAzurePage(const bool recursive, const bool 
             if (entry.key + L"/" == m_target.prefix) continue;
         }
         RemoteCheck(recursive || entry.key.starts_with(m_target.prefix) &&
-            entry.key.substr(m_target.prefix.size()).find(L'/') == std::wstring::npos);
+            entry.key.find(L'/', m_target.prefix.size()) == std::wstring::npos);
         page.entries.push_back(std::move(entry));
     }
     page.nextToken = marker->text;
@@ -731,7 +731,7 @@ FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
             }
         }
         RemoteCheck(entry.key.starts_with(m_target.prefix) && entry.key.size() > m_target.prefix.size() &&
-            entry.key.substr(m_target.prefix.size()).find(L'/') == std::wstring::npos);
+            entry.key.find(L'/', m_target.prefix.size()) == std::wstring::npos);
         page.entries.push_back(std::move(entry));
     });
     RemoteCheck(document.name == L"multistatus" && document.space == L"DAV:" && self);
