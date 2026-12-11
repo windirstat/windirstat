@@ -336,15 +336,17 @@ std::wstring MakeLower(const std::wstring& s)
 std::wstring JoinString(const std::vector<std::wstring>& items, const WCHAR delim)
 {
     if (items.empty()) return {};
-    size_t len = 0;
-    for (const auto& item : items) len += item.size() + 1;
+    size_t len = items.size();
+    for (const auto& item : items) len += item.size();
     std::wstring result;
-    result.reserve(len);
-    for (const auto& item : items)
-    {
-        if (!result.empty()) result += delim;
-        result += item;
-    }
+    result.resize_and_overwrite(len, [&](wchar_t* out, const size_t size) noexcept {
+        for (const auto& item : items)
+        {
+            out = std::copy(item.begin(), item.end(), out);
+            *out++ = delim;
+        }
+        return size - 1;
+    });
     return result;
 }
 
