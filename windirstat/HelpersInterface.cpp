@@ -326,9 +326,8 @@ std::wstring& TrimString(std::wstring& s, const wchar_t c, const bool endOnly) n
     return s;
 }
 
-std::wstring MakeLower(const std::wstring& s)
+std::wstring MakeLower(std::wstring lower)
 {
-    std::wstring lower = s;
     _wcslwr_s(lower.data(), lower.size() + 1);
     return lower;
 }

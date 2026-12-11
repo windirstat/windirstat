@@ -425,7 +425,7 @@ private:
             m_malformedFlag = true;
             return;
         }
-        param = MakeLower(param);
+        param = MakeLower(std::move(param));
         static constexpr std::array operationFlags{ saveToFlag, saveDupesToFlag, savePermsToFlag, loadFromFlag };
         if (std::ranges::contains(operationFlags, param))
         {
