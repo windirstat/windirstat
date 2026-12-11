@@ -803,6 +803,14 @@ bool CSelectDrivesDlg::OnInitDialog()
     m_addFolderButton.SetIcon(m_addFolderIcon);
     UpdateFilterButton();
 
+    // Describe the icon-only actions when the pointer hovers over them.
+    if (m_toolTip.Create(this))
+    {
+        m_toolTip.AddTool(&m_browseButton, GetLocalizedMenuText(IDS_MENU_SELECT));
+        m_toolTip.AddTool(&m_addFolderButton, Localization::Lookup(IDS_DRIVES_ADD_FOLDERS));
+        m_toolTip.AddTool(&m_filterButton, Localization::Lookup(IDS_PAGE_FILTERING_TITLE));
+    }
+
     ShowWindow(SW_SHOWNORMAL);
     UpdateWindow();
     BringWindowToTop();

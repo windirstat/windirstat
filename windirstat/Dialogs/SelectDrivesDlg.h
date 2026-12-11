@@ -132,6 +132,7 @@ protected:
     CStatic m_browseButton;
     CStatic m_addFolderButton;
     CStatic m_filterButton;
+    CToolTipCtrl m_toolTip;
     SmartPointer<HICON, decltype(&DestroyIcon)> m_browseIcon{ &DestroyIcon };
     SmartPointer<HICON, decltype(&DestroyIcon)> m_addFolderIcon{ &DestroyIcon };
     SmartPointer<HICON, decltype(&DestroyIcon)> m_filterIcon{ &DestroyIcon };

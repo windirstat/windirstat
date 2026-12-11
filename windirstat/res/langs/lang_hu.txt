@@ -60,6 +60,7 @@ IDS_DELETE_TITLE=Figyelmeztetés
 IDS_DELETE_WARNING=Az alábbi fájlokat törölni készül a számítógépéről. Önt terheli a felelősség annak ellenőrzéséért, hogy ezen fájlok törlése biztonságos-e. Fontos rendszerfájlok törlése rendszerhibához vezethet.\n\nFolytatja?
 IDS_DONT_SHOW_AGAIN=Ne jelenjen meg többé ez az üzenet.
 IDS_DRIVE_ITEM_FREEsTOTALs={} szabad a(z) {} -ból
+IDS_DRIVES_ADD_FOLDERS=Mappák hozzáadása a kijelöléshez
 IDS_DRIVES_ALL=Minden helyi megh&ajtó
 IDS_DRIVES_FOLDER=Ma&ppák
 IDS_DRIVES_SUBSET=&Kijelölt meghajtó(k)

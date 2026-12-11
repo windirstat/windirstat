@@ -532,7 +532,7 @@ bool ExecuteCommandInConsole(const std::wstring& command, const std::wstring& ti
 
 std::wstring GetLocalizedMenuText(const std::wstring_view textId, const std::wstring_view detail)
 {
-    static const std::wregex decorations(LR"(\s*\(&.\)(?:\t.*)?$|\t.*$|&(&?))",
+    static const std::wregex decorations(LR"(\s*\(&[^&]\)(?=\.{3}|…|\t|$)|\t.*$|&(&?))",
         std::regex_constants::optimize);
     std::wstring text = std::regex_replace(Localization::Lookup(textId), decorations, L"$1");
     return detail.empty() ? text : std::format(L"{} ({})", text, detail);
