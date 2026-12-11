@@ -127,7 +127,7 @@ void CFileWatcherControl::WatchDirectory(const std::wstring& path, const std::st
     if (watching && --m_activeWatches == 0) PostWatcherChange();
 }
 
-void CFileWatcherControl::AddChange(const std::wstring& path, const DWORD action)
+void CFileWatcherControl::AddChange(std::wstring path, const DWORD action)
 {
     if (Handle() == nullptr) return;
 
@@ -142,7 +142,7 @@ void CFileWatcherControl::AddChange(const std::wstring& path, const DWORD action
     static auto verbs = SplitString(Localization::Lookup(IDS_WATCHER_VERBS), L',');
     if (action == 0 || action > verbs.size()) return;
 
-    const auto item = new CWatcherItem(path, verbs[action - 1], fileTime,
+    const auto item = new CWatcherItem(std::move(path), verbs[action - 1], fileTime,
         ULARGE_INTEGER{ .u = { fileAttr.nFileSizeLow, fileAttr.nFileSizeHigh } }.QuadPart, fileAttr.dwFileAttributes);
     m_pendingItems.push(item);
     PostWatcherChange();

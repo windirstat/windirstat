@@ -20,8 +20,10 @@ enum ITEMWATCHCOLUMNS : std::uint8_t
 class CWatcherItem final : public CTreeListItem
 {
 public:
-    CWatcherItem(const std::wstring& path, const std::wstring& action, const FILETIME& timestamp, const ULONGLONG fileSize, const DWORD attributes)
-        : m_path(path), m_action(action), m_timestamp(timestamp), m_fileSize(fileSize), m_attributes(attributes) {}
+    CWatcherItem(std::wstring path, const std::wstring& action, const FILETIME& timestamp,
+        const ULONGLONG fileSize, const DWORD attributes)
+        : m_path(std::move(path)), m_action(action), m_timestamp(timestamp),
+          m_fileSize(fileSize), m_attributes(attributes) {}
 
     ~CWatcherItem() override = default;
 
@@ -94,7 +96,7 @@ protected:
     static constexpr DWORD WM_WATCHER_CHANGE = WM_APP + 2;
 
     void WatchDirectory(const std::wstring& path, const std::stop_token& stopToken);
-    void AddChange(const std::wstring& path, DWORD action);
+    void AddChange(std::wstring path, DWORD action);
     void ClearPendingItems();
     void PostWatcherChange();
 
