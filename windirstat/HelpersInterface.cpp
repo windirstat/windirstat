@@ -460,13 +460,17 @@ FILETIME CurrentSystemFileTime() noexcept
 std::wstring GetCOMSPEC()
 {
     std::array<WCHAR, MAX_PATH> cmd;
-    if (::GetEnvironmentVariable(L"COMSPEC", cmd.data(), std::ssize(cmd)) == 0)
-    {
-        VTRACE(L"COMSPEC not set.");
-        return L"cmd.exe";
-    }
+    DWORD size = GetEnvironmentVariable(L"COMSPEC", cmd.data(), std::ssize(cmd));
+    if (size != 0 && size < cmd.size()) return { cmd.data(), size };
 
-    return cmd.data();
+    for (std::wstring path; size != 0; )
+    {
+        path.resize(size);
+        size = GetEnvironmentVariable(L"COMSPEC", path.data(), size);
+        if (size != 0 && size < path.size()) { path.resize(size); return path; }
+    }
+    VTRACE(L"COMSPEC not set.");
+    return L"cmd.exe";
 }
 
 const std::wstring& GetSysDirectory() noexcept
