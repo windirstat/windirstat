@@ -644,7 +644,10 @@ FinderRemote::Page FinderRemote::ReadAzurePage(const bool recursive, const bool 
 
     // A concrete directory sorts first among names sharing its text, so one result finds it without its siblings.
     if (recursive && !probe && m_token.empty() && m_target.prefix.ends_with(L'/'))
-        page.entries.append_range(ReadAzurePage(true, true).entries);
+    {
+        auto probePage = ReadAzurePage(true, true);
+        page.entries.append_range(probePage.entries | std::views::as_rvalue);
+    }
     return page;
 }
 

@@ -1285,7 +1285,11 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
             // Starting a stopped distribution takes seconds and memory, so only a request opens one
             auto shown = std::move(requestedWslDisks);
-            if (COptions::ScanWslDisks && !wslDisks.empty()) shown.append_range(FinderWsl::GetRunningDistros());
+            if (COptions::ScanWslDisks && !wslDisks.empty())
+            {
+                auto running = FinderWsl::GetRunningDistros();
+                shown.append_range(running | std::views::as_rvalue);
+            }
             std::erase_if(wslDisks, [&](const WslDistro& distro) { return !std::ranges::any_of(shown,
                 [&](const auto& name) { return _wcsicmp(name.c_str(), distro.name.c_str()) == 0; }); });
         }
