@@ -280,7 +280,7 @@ bool FinderBasic::FindFile(const std::wstring & strFolder, const std::wstring& s
 
     // normalize any long-path prefix back to a clean Win32 path so m_base stays
     // canonical for display and concatenation; the NT form is derived below
-    if (m_base.starts_with(s_longUNCPath)) m_base = L"\\\\" + m_base.substr(s_longUNCPath.length());
+    if (m_base.starts_with(s_longUNCPath)) m_base.replace(0, s_longUNCPath.size(), L"\\\\");
     else if (m_base.starts_with(s_longPath)) m_base.erase(0, s_longPath.length());
 
     // ensure base ends with a separator so concatenation with the name is exact
@@ -288,9 +288,9 @@ bool FinderBasic::FindFile(const std::wstring & strFolder, const std::wstring& s
 
     // derive the NT-namespace path used to open the directory
     m_isUncPath = m_base.starts_with(L"\\\\");
-    if (m_isUncPath) m_baseNt = s_dosUNCPath.data() + m_base.substr(2);
+    if (m_isUncPath) m_baseNt.assign(s_dosUNCPath).append(m_base, 2);
     else if ((m_base.size() >= 3 && m_base[1] == L':' && m_base[2] == L'\\') ||
-        m_base.starts_with(L"Volume{")) m_baseNt = s_dosPath.data() + m_base;
+        m_base.starts_with(L"Volume{")) m_baseNt.assign(s_dosPath).append(m_base);
     else m_baseNt = m_base;
 
     UNICODE_STRING path
