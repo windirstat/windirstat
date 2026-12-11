@@ -1110,8 +1110,7 @@ void CItem::SetDone()
 
     if (SupportsSpaceItems())
     {
-        UpdateFreeSpaceItem();
-        UpdateUnknownItem();
+        UpdateSpaceItems(true);
     }
 
     // Sort and set finish time

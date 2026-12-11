@@ -273,9 +273,8 @@ public:
     CItem* FindRecyclerItem() const;
     void CreateSpaceItem(ITEMTYPE type);
     CItem* FindChildByType(ITEMTYPE type) const;
-    void UpdateFreeSpaceItem();
+    void UpdateSpaceItems(bool updateUnknown = false);
     void RemoveSpaceItem(CItem* child);
-    void UpdateUnknownItem() const;
     void UpwardDrivePacman() const;
 
     // WSL trees and the virtual disks shown as the distribution's files

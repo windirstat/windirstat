@@ -666,13 +666,13 @@ CItem* CItem::FindChildByType(const ITEMTYPE type) const
     return it != children.end() ? *it : nullptr;
 }
 
-void CItem::UpdateFreeSpaceItem()
+void CItem::UpdateSpaceItems(const bool updateUnknown)
 {
     if (IsTypeOrFlag(IT_MYCOMPUTER))
     {
         for (const auto& child : GetChildren())
         {
-            if (child->SupportsSpaceItems()) child->UpdateFreeSpaceItem();
+            if (child->SupportsSpaceItems()) child->UpdateSpaceItems(updateUnknown);
         }
     }
     else if (SupportsSpaceItems())
@@ -689,10 +689,20 @@ void CItem::UpdateFreeSpaceItem()
         }
 
         // Update freespace item if it exists
-        if (CItem* freeSpaceItem = FindChildByType(IT_FREESPACE); freeSpaceItem != nullptr)
+        CItem* freeSpaceItem = FindChildByType(IT_FREESPACE);
+        if (freeSpaceItem != nullptr)
         {
             freeSpaceItem->UpwardSubtractSizePhysical(freeSpaceItem->GetSizePhysical());
             freeSpaceItem->UpwardAddSizePhysical(free);
+        }
+
+        // Rebaseline the unknown size against the same volume reading and scanned bytes.
+        CItem* unknown = updateUnknown ? FindChildByType(IT_UNKNOWN) : nullptr;
+        if (unknown != nullptr)
+        {
+            unknown->UpwardSubtractSizePhysical(unknown->GetSizePhysical());
+            const ULONGLONG tallied = GetSizePhysical() - (freeSpaceItem ? freeSpaceItem->GetSizePhysical() : 0);
+            unknown->UpwardAddSizePhysical(tallied > total - free ? 0 : total - free - tallied);
         }
     }
     else assert(false);
@@ -704,27 +714,6 @@ void CItem::RemoveSpaceItem(CItem* child)
     UpwardSetUndone();
     UpwardSubtractSizePhysical(child->GetSizePhysical());
     RemoveChild(child);
-}
-
-void CItem::UpdateUnknownItem() const
-{
-    assert(SupportsSpaceItems());
-
-    CItem* unknown = FindChildByType(IT_UNKNOWN);
-    if (unknown == nullptr)
-    {
-        return;
-    }
-
-    // Rebaseline as if unknown size was not shown
-    unknown->UpwardSubtractSizePhysical(unknown->GetSizePhysical());
-
-    // Get the tallied size, account for whether the freespace item is part of it
-    const CItem* freeSpaceItem = FindChildByType(IT_FREESPACE);
-    const ULONGLONG tallied = GetSizePhysical() - (freeSpaceItem ? freeSpaceItem->GetSizePhysical() : 0);
-
-    auto [total, free] = CDirStatApp::GetFreeDiskSpace(GetPath());
-    unknown->UpwardAddSizePhysical((tallied > total - free) ? 0 : total - free - tallied);
 }
 
 void CItem::AdjustWslHardlinks(const bool restore, const std::vector<CItem*>& refreshed)
