@@ -70,17 +70,9 @@ std::wstring GetLocaleString(const LCTYPE lctype, const std::wstring& localeName
 
 std::wstring GetLocaleLanguage(const LANGID langid)
 {
-    // Check if this is a neutral language (no specific region)
-    if (SUBLANGID(langid) == SUBLANG_NEUTRAL)
-    {
-        // Use just the language name without the full display name
-        const std::wstring s = GetLocaleString(LOCALE_SENGLISHLANGUAGENAME, langid);
-        const std::wstring n = GetLocaleString(LOCALE_SNATIVELANGUAGENAME, langid);
-        return s + L" - " + n;
-    }
-
-    const std::wstring s = GetLocaleString(LOCALE_SENGLISHDISPLAYNAME, langid);
-    const std::wstring n = GetLocaleString(LOCALE_SNATIVEDISPLAYNAME, langid);
+    const bool neutral = SUBLANGID(langid) == SUBLANG_NEUTRAL;
+    const auto s = GetLocaleString(neutral ? LOCALE_SENGLISHLANGUAGENAME : LOCALE_SENGLISHDISPLAYNAME, langid);
+    const auto n = GetLocaleString(neutral ? LOCALE_SNATIVELANGUAGENAME : LOCALE_SNATIVEDISPLAYNAME, langid);
     return s + L" - " + n;
 }
 
