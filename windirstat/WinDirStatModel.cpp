@@ -481,28 +481,20 @@ void CWinDirStatModel::RebuildExtensionData()
     // Each registered extension is colored on its own; when grouping is enabled the
     // unregistered extensions are gathered so the whole group can share one color
     const bool group = COptions::GroupUnregisteredTypes;
-    std::vector<CExtensionData::iterator> individual;
-    std::vector<CExtensionData::iterator> unregistered;
-    individual.reserve(m_extensionData.size());
-    for (auto it = m_extensionData.begin(); it != m_extensionData.end(); ++it)
+    std::vector<std::pair<ULONGLONG, SExtensionRecord*>> units;
+    std::vector<SExtensionRecord*> unregistered;
+    ULONGLONG unregisteredBytes = 0;
+    if (!group) units.reserve(m_extensionData.size());
+    for (auto& [extension, record] : m_extensionData)
     {
-        const bool grouped = group && !it->first.empty() && !IsExtensionRegistered(it->first);
-        (grouped ? unregistered : individual).emplace_back(it);
+        if (group && !extension.empty() && !IsExtensionRegistered(extension))
+        {
+            unregistered.emplace_back(&record);
+            unregisteredBytes += record.GetBytes();
+        }
+        else units.emplace_back(record.GetBytes(), &record);
     }
-
-    // Rank color units by descending bytes; the unregistered group is a single unit
-    // (marked with index 'groupUnit') sized by the sum of its members
-    constexpr size_t groupUnit = SIZE_MAX;
-    const ULONGLONG unregisteredBytes = std::ranges::fold_left(unregistered, ULONGLONG{ 0 },
-        [](const ULONGLONG total, const auto& it) { return total + it->second.GetBytes(); });
-
-    std::vector<std::pair<ULONGLONG, size_t>> units;
-    units.reserve(individual.size() + 1);
-    for (const auto [i, it] : std::views::enumerate(individual))
-    {
-        units.emplace_back(it->second.GetBytes(), static_cast<size_t>(i));
-    }
-    if (!unregistered.empty()) units.emplace_back(unregisteredBytes, groupUnit);
+    if (!unregistered.empty()) units.emplace_back(unregisteredBytes, nullptr);
 
     // Sort the color units based on total bytes in descending order
     std::ranges::sort(units, [](const auto& a, const auto& b) { return a.first > b.first; });
@@ -518,13 +510,13 @@ void CWinDirStatModel::RebuildExtensionData()
     for (const auto [rank, unit] : std::views::enumerate(units))
     {
         const COLORREF color = colors[std::min(static_cast<size_t>(rank), colors.size() - 1)];
-        if (unit.second == groupUnit)
+        if (unit.second == nullptr)
         {
-            for (const auto& it : unregistered) it->second.color = color;
+            for (auto* record : unregistered) record->color = color;
         }
         else
         {
-            individual[unit.second]->second.color = color;
+            unit.second->color = color;
         }
     }
 }
