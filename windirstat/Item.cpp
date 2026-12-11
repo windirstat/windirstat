@@ -862,39 +862,35 @@ int CItem::ComparePath(const CItem* other) const
         return item;
     };
 
-    const CItem* leftRoot = getValid(this);
-    const CItem* rightRoot = getValid(other);
+    const CItem* left = getValid(this);
+    const CItem* right = getValid(other);
+    if (left == right) return 0;
+    if (!left || !right) return left ? 1 : -1;
 
-    if (!leftRoot || !rightRoot) return (leftRoot > rightRoot) - (leftRoot < rightRoot);
-
-    thread_local std::vector<const CItem*> leftPath;
-    thread_local std::vector<const CItem*> rightPath;
-
-    leftPath.clear();
-    rightPath.clear();
-
-    for (const CItem* p = leftRoot; p; p = getValid(p->GetParent())) leftPath.push_back(p);
-    for (const CItem* p = rightRoot; p; p = getValid(p->GetParent())) rightPath.push_back(p);
-
-    size_t leftIdx = leftPath.size();
-    size_t rightIdx = rightPath.size();
-
-    // Walk from root toward leaves by indexing backwards.
-    while (leftIdx > 0 && rightIdx > 0 && leftPath[leftIdx - 1] == rightPath[rightIdx - 1])
+    // Align paths by depth, then compare the two children where the paths first diverge.
+    if (left->GetParent() != right->GetParent())
     {
-        --leftIdx;
-        --rightIdx;
+        const auto depth = [&](const CItem* item)
+        {
+            size_t count = 0;
+            for (; item; item = getValid(item->GetParent())) ++count;
+            return count;
+        };
+        const size_t leftDepth = depth(left), rightDepth = depth(right);
+        for (auto i = leftDepth; i > rightDepth; --i) left = getValid(left->GetParent());
+        for (auto i = rightDepth; i > leftDepth; --i) right = getValid(right->GetParent());
+        if (left == right) return leftDepth < rightDepth ? -1 : 1;
+
+        for (;;)
+        {
+            const auto* leftParent = getValid(left->GetParent());
+            const auto* rightParent = getValid(right->GetParent());
+            if (leftParent == rightParent) break;
+            left = leftParent;
+            right = rightParent;
+        }
     }
 
-    // One path is an ancestor of the other.
-    if (leftIdx == 0 || rightIdx == 0)
-    {
-        if (leftIdx == 0 && rightIdx == 0) return 0;
-        return leftIdx == 0 ? -1 : 1;
-    }
-
-    const CItem* left = leftPath[leftIdx - 1];
-    const CItem* right = rightPath[rightIdx - 1];
     auto getSlice = [](const CItem* item)
     {
         const auto view = item->GetNameView();
