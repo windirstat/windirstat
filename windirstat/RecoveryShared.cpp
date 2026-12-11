@@ -267,7 +267,7 @@ void RecoveryShared::ResolveRecyclePaths(Progress& progress, ScanResult& result,
             if (!info) continue;
             auto key = record.path;
             key[key.size() - record.name.size() + 1] = L'R';
-            const auto [entry, inserted] = recycled.try_emplace(std::move(key), *info);
+            const auto [entry, inserted] = recycled.try_emplace(std::move(key), std::move(*info));
             if (!inserted && (entry->second.size != info->size || entry->second.path != info->path))
                 entry->second.path.clear();
         }
