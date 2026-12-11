@@ -1278,7 +1278,7 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
     for (bool found = finder.FindFile(this); found; found = finder.FindNext())
     {
         queue->WaitIfSuspended();
-        const std::wstring relative = finder.GetRelativeKey();
+        const auto relative = finder.GetRelativeKey();
         size_t start = 0;
         CItem* parent = this;
         for (size_t slash = relative.find(L'/'); slash != relative.npos; slash = relative.find(L'/', start))
@@ -1305,8 +1305,8 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
             if (start == relative.size()) parent->UpwardUpdateLastChange(finder.GetLastWriteTime());
             else
             {
-                const auto prefix = relative + L"/";
-                auto [entry, inserted] = directories.try_emplace(prefix, nullptr);
+                auto prefix = std::wstring(relative) + L"/";
+                auto [entry, inserted] = directories.try_emplace(std::move(prefix), nullptr);
                 if (inserted)
                 {
                     auto* child = CItem::Create(IT_DIRECTORY, StorageSource::EscapeName(finder.GetFileName()));
