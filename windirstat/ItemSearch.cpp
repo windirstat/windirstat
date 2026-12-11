@@ -83,6 +83,7 @@ void CItemSearch::RemoveSearchItemChildren(const std::unordered_set<const CTreeL
 CItemSearch::SizeTotals CItemSearch::CalculateTotals() const
 {
     std::vector<CItem*> items;
+    items.reserve(m_children.size());
     for (const auto* child : m_children)
         if (child->m_item != nullptr) items.push_back(child->m_item);
     return *CalculateTotals(items);
