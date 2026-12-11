@@ -79,8 +79,6 @@ enum : std::uint8_t
     FIELD_ATTRIBUTES_WDS,
     FIELD_INDEX,
     FIELD_OWNER,
-    FIELD_SCAN_OUTCOME,
-    FIELD_SCAN_ERROR,
     FIELD_COUNT
 };
 
@@ -145,9 +143,7 @@ static std::vector<std::wstring> GetScanColumns()
         Localization::Lookup(IDS_COL_LAST_CHANGE),
         Localization::LookupNeutral(IDS_APP_TITLE) + L" " + Localization::Lookup(IDS_COL_ATTRIBUTES),
         Localization::Lookup(IDS_COL_INDEX),
-        Localization::Lookup(IDS_COL_OWNER),
-        L"ScanOutcome",
-        L"ScanError"
+        Localization::Lookup(IDS_COL_OWNER)
     };
 }
 
@@ -195,9 +191,6 @@ static std::string QuoteAndConvert(const std::wstring_view inc)
 
 // ── shared item-construction helper ─────────────────────────────────────────
 
-static constexpr std::array<std::wstring_view, 7> scanOutcomes =
-    { L"not-started", L"complete", L"partial", L"cancelled", L"missing", L"connection-error", L"enumeration-error" };
-
 static void FinalizeImportedResults(CItem* root)
 {
     // Reconstruct known local bytes and scan outcomes after processing each folder's children.
@@ -210,6 +203,11 @@ static void FinalizeImportedResults(CItem* root)
             item->SetSizePhysical(physical);
         }
         item->SortItemsBySize(COptions::TreeMapUseLogical);
+
+        // An incomplete flag belongs to this folder when none of its children account for it.
+        const bool partial = item->IsTypeOrFlag(ITF_SCANERROR) && std::ranges::none_of(item->GetChildren(),
+            [](const CItem* child) { return child->IsTypeOrFlag(ITF_SCANERROR); });
+        item->SetScanResult({ partial ? ScanOutcome::Partial : ScanOutcome::Complete, {} });
         item->ReconcileScanResult();
     }
 }
@@ -219,8 +217,7 @@ static CItem* BuildAndAttachItem(const std::wstring& namePath, const std::wstrin
     const std::wstring_view lastChange, const std::wstring_view sizePhysical, const std::wstring_view sizeLogical,
     const std::wstring_view index, const std::wstring_view attributes, const std::wstring_view files,
     const std::wstring_view folders, CItem*& newroot,
-    std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>>& parentMap,
-    const std::wstring_view scanOutcome = {}, const std::wstring_view scanError = {})
+    std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>>& parentMap)
 {
     const auto type = static_cast<ITEMTYPE>(wcstoull(wdsAttr.data(), nullptr, 16));
     const bool isMtp = (type & ITF_MTP) != 0;
@@ -307,11 +304,6 @@ static CItem* BuildAndAttachItem(const std::wstring& namePath, const std::wstrin
         wcstoull(sizeLogical.data(), nullptr, 10),
         wcstoull(index.data(), nullptr, 16), attrs, wcstoul(files.data(),   nullptr, 10),
         wcstoul(folders.data(), nullptr, 10));
-    const auto outcome = std::ranges::find(scanOutcomes, scanOutcome);
-    newitem->SetScanResult({ outcome != scanOutcomes.end() ?
-        static_cast<ScanOutcome>(outcome - scanOutcomes.begin()) :
-        (type & ITF_SCANERROR) != 0 ? ScanOutcome::Partial : ScanOutcome::Complete,
-        StorageSource::DisplayName(scanError) });
     if (isMtpRoot)
         newitem->SetIndex(FinderMtp::RegisterPath(mtpPath, !mtpName.empty() ? mtpPath : std::wstring{}));
 
@@ -410,9 +402,7 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
             fields[orderMap[FIELD_LAST_CHANGE]], fields[orderMap[FIELD_SIZE_PHYSICAL]],
             fields[orderMap[FIELD_SIZE_LOGICAL]], fields[orderMap[FIELD_INDEX]],
             fields[orderMap[FIELD_ATTRIBUTES]], fields[orderMap[FIELD_FILES]],
-            fields[orderMap[FIELD_FOLDERS]], newroot, parentMap,
-            orderMap[FIELD_SCAN_OUTCOME] < fields.size() ? fields[orderMap[FIELD_SCAN_OUTCOME]] : std::wstring_view{},
-            orderMap[FIELD_SCAN_ERROR] < fields.size() ? fields[orderMap[FIELD_SCAN_ERROR]] : std::wstring_view{}))
+            fields[orderMap[FIELD_FOLDERS]], newroot, parentMap))
         {
             delete newroot;
             return nullptr;
@@ -454,8 +444,7 @@ static CItem* LoadResultsJson(std::ifstream& reader)
         // Each row must describe a named item that can be attached to the tree.
         if (!BuildAndAttachItem(fields[FIELD_NAME], fields[FIELD_ATTRIBUTES_WDS],
             fields[FIELD_LAST_CHANGE], fields[FIELD_SIZE_PHYSICAL], fields[FIELD_SIZE_LOGICAL], fields[FIELD_INDEX],
-            fields[FIELD_ATTRIBUTES], fields[FIELD_FILES], fields[FIELD_FOLDERS], newroot, parentMap,
-            fields[FIELD_SCAN_OUTCOME], fields[FIELD_SCAN_ERROR]))
+            fields[FIELD_ATTRIBUTES], fields[FIELD_FILES], fields[FIELD_FOLDERS], newroot, parentMap))
             reader.setstate(std::ios::failbit);
     }
 
@@ -600,10 +589,6 @@ static bool SaveResultsCsv(std::ofstream& outf, const std::vector<const CItem*>&
             std::to_underlying(itemType),
             index);
         if (includeOwner) std::format_to(std::back_inserter(buffer), ",{}", QuoteAndConvert(item->GetOwner(true)));
-        const auto& result = item->GetScanResult();
-        std::format_to(std::back_inserter(buffer), ",{},{}",
-            QuoteAndConvert(scanOutcomes[static_cast<size_t>(result.outcome)]),
-            QuoteAndConvert(StorageSource::EscapeName(result.error, true)));
     });
 }
 
@@ -663,10 +648,7 @@ static bool SaveResultsJson(std::ofstream& outf,
         if (includeOwner)
             std::format_to(std::back_inserter(buffer), ",\r\n  {}: {}",
                 keys[FIELD_OWNER], JsonQuoteW(item->GetOwner(true)));
-        const auto& result = item->GetScanResult();
-        std::format_to(std::back_inserter(buffer), ",\r\n  {}: {},\r\n  {}: {}\r\n}}",
-            keys[keys.size() - 2], JsonQuoteW(scanOutcomes[static_cast<size_t>(result.outcome)]),
-            keys.back(), JsonQuoteW(StorageSource::EscapeName(result.error, true)));
+        buffer += "\r\n}";
     });
 }
 

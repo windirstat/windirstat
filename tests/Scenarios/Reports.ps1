@@ -117,7 +117,10 @@ function Test-ReportSerialization {
     Assert-ScanSnapshot $csv (Get-DiskSnapshot $root) $root -Physical
     Assert-Equal @($csv | Where-Object { [string]::IsNullOrEmpty($_.Owner) }).Count 0 `
         'Owner columns remain populated throughout a large report'
-    $fields = $csv[0].PSObject.Properties.Name
+    $fields = @('Name', 'Files', 'Folders', 'Logical Size', 'Physical Size', 'Attributes', 'Last Change',
+        'WinDirStat Attributes', 'Index', 'Owner')
+    Assert-Sequence $csv[0].PSObject.Properties.Name $fields 'CSV exports the scan columns in order'
+    Assert-Sequence $json[0].PSObject.Properties.Name $fields 'JSON exports the same scan fields'
     Assert-Sequence (Get-ReportSignature $json $fields) (Get-ReportSignature $csv $fields) `
         'Large CSV and JSON exports retain identical Unicode paths, owners, and metadata'
 }
