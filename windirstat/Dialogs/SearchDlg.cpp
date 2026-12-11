@@ -93,7 +93,7 @@ bool SearchDlg::OnInitDialog()
             flags = term[1] - L'0';
             term.erase(0, 2);
         }
-        if (term.empty() || std::ranges::find(m_searchHistory, term) != m_searchHistory.end()) continue;
+        if (term.empty() || std::ranges::contains(m_searchHistory, term)) continue;
         m_searchTerm.SetItemData(m_searchTerm.AddString(term), flags);
         m_searchHistory.push_back(std::move(term));
     }

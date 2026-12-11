@@ -71,7 +71,7 @@ protected:
     {
         return std::ranges::any_of(bindings, [&](const auto& binding)
         {
-            return std::ranges::find(settings, &binding.setting) != settings.end() && binding.Changed();
+            return std::ranges::contains(settings, &binding.setting) && binding.Changed();
         });
     }
 
