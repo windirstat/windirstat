@@ -147,12 +147,12 @@ function Test-ReportRoundTrip {
     $refreshed = Save-AppReport $app 'refreshed'
     Assert-ScanSnapshot $refreshed (Get-DiskSnapshot $root) $root -Physical
 
-    if ($Case.Format -eq 'json') {
-        $path = Join-Path $Context.Root 'saved.json'
-        [IO.File]::WriteAllText($path, [IO.File]::ReadAllText($path).TrimEnd().TrimEnd(']'))
-        $partial = Start-TestApp -Runner $runner -Report $path -Hidden
-        Assert-True (-not (Get-AppCommandState $partial 'ID_SAVE_RESULTS').Enabled) 'Reject an interrupted JSON report'
-    }
+    $path = Join-Path $Context.Root "saved.$($Case.Format)"
+    $invalid = if ($Case.Format -eq 'json') { [IO.File]::ReadAllText($path).TrimEnd().TrimEnd(']') }
+    else { $source[0].Name = ''; ($source[0] | ConvertTo-Csv) -join "`r`n" }
+    [IO.File]::WriteAllText($path, $invalid)
+    $invalidApp = Start-TestApp -Runner $runner -Report $path -Hidden
+    Assert-True (-not (Get-AppCommandState $invalidApp 'ID_SAVE_RESULTS').Enabled) "Reject the malformed $($Case.Format)"
 }
 
 function Test-QuietFailure {

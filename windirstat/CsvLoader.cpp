@@ -240,7 +240,7 @@ static CItem* BuildAndAttachItem(const std::wstring& namePath, const std::wstrin
     if (itType != IT_MYCOMPUTER && itType != IT_DRIVE && itType != IT_DIRECTORY &&
         itType != IT_FILE && itType != IT_FREESPACE && itType != IT_UNKNOWN) return nullptr;
     const bool isRoot = (type & ITF_ROOTITEM) != 0;
-    if (isRoot && (newroot != nullptr || (itType & IT_CONTAINER) == 0) ||
+    if (namePath.empty() || isRoot && (newroot != nullptr || (itType & IT_CONTAINER) == 0) ||
         !isRoot && itType == IT_MYCOMPUTER) return nullptr;
 
     std::wstring_view displayName = namePath;
@@ -464,7 +464,7 @@ static CItem* LoadResultsJson(std::ifstream& reader)
         if (!JsonReadObject(reader, keyToField, fields)) break;
 
         // Each row must describe a named item that can be attached to the tree.
-        if (fields[FIELD_NAME].empty() || !BuildAndAttachItem(fields[FIELD_NAME], fields[FIELD_ATTRIBUTES_WDS],
+        if (!BuildAndAttachItem(fields[FIELD_NAME], fields[FIELD_ATTRIBUTES_WDS],
             fields[FIELD_LAST_CHANGE], fields[FIELD_SIZE_PHYSICAL], fields[FIELD_SIZE_LOGICAL], fields[FIELD_INDEX],
             fields[FIELD_ATTRIBUTES], fields[FIELD_FILES], fields[FIELD_FOLDERS], newroot, parentMap,
             fields[FIELD_SCAN_OUTCOME], fields[FIELD_SCAN_ERROR]))
