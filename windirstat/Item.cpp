@@ -1043,7 +1043,7 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
     // Split the path into components, filtering out empty strings
     for (const auto part : std::views::split(std::wstring_view(lookupPath).substr(rootLength), wds::chrBackslash))
     {
-        const std::wstring_view component(part.begin(), part.end());
+        const std::wstring_view component(part);
         if (component.empty()) continue;
         if (current->IsLeaf()) return findAncestor ? current : nullptr;
 

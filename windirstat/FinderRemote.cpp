@@ -481,7 +481,7 @@ static std::wstring RemoteEncodePath(const std::wstring_view path)
     {
         if (!first) encoded += '/';
         first = false;
-        const std::wstring_view component(part.begin(), part.end());
+        const std::wstring_view component(part);
         if (component == L".") encoded += "%2E";
         else if (component == L"..") encoded += "%2E%2E";
         else encoded += RemoteEncode(component);
@@ -550,7 +550,7 @@ static RemoteAzureSpec RemoteAzureAuthorize(StorageSource& source, const RemoteT
         std::set<std::wstring> fields;
         for (const auto part : std::views::split(sas, L'&'))
         {
-            const std::wstring_view field(part.begin(), part.end());
+            const std::wstring_view field(part);
             const auto equal = field.find(L'=');
             RemoteCheck(equal != field.npos);
             const std::wstring name(field.substr(0, equal));
@@ -987,7 +987,7 @@ static bool RemoteAzureDeleteBatch(StorageSource& source, const RemoteTarget& ta
         bool writable = false;
         for (const auto part : std::views::split(sas, L'&'))
         {
-            const std::wstring_view field(part.begin(), part.end());
+            const std::wstring_view field(part);
             if (field.starts_with(L"sp=")) writable = RemoteDecode(field.substr(3)).contains(L'w');
         }
         if (!writable) return false;

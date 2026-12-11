@@ -158,7 +158,7 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
             [](wchar_t c) { return c < 32 || c == 127 || c == L'\\'; })) return {};
             for (const auto part : std::views::split(target.prefix, L'/'))
             {
-                const std::wstring_view component(part.begin(), part.end());
+                const std::wstring_view component(part);
                 if (component == L"." || component == L"..") return {};
             }
 
@@ -192,7 +192,7 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
         if ((azure ? target.prefix.size() : RemoteUtf8(target.prefix).size()) > 1024) return {};
         if (!options.empty()) for (const auto part : std::views::split(options.substr(1), L'&'))
         {
-            const std::wstring_view field(part.begin(), part.end());
+            const std::wstring_view field(part);
             const auto equal = field.find(L'=');
             if (equal == field.npos) return {};
             const auto name = field.substr(0, equal);
