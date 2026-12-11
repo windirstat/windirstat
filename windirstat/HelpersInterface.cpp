@@ -279,7 +279,7 @@ std::wstring EscapeGlobLiteral(const std::wstring_view value)
 std::wstring GlobToRegex(const std::wstring& glob, const bool useAnchors)
 {
     // A bracketed wildcard or opening bracket denotes the literal character.
-    std::wstring regex;
+    std::wstring regex = useAnchors ? L"^" : L"";
     for (size_t i = 0; i < glob.size(); ++i)
     {
         wchar_t c = glob[i];
@@ -304,7 +304,8 @@ std::wstring GlobToRegex(const std::wstring& glob, const bool useAnchors)
         regex += c;
     }
 
-    return useAnchors ? (L"^" + regex + L"$") : regex;
+    if (useAnchors) regex += L'$';
+    return regex;
 }
 
 // String helpers
