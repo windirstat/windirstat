@@ -163,7 +163,7 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
             }
 
             // An encoded slash is not a directory boundary in a WebDAV resource name.
-            if (MakeLower(address.substr(offset)).contains(L"%2f")) return {};
+            if (path.find(L"%2f", offset) != path.npos || path.find(L"%2F", offset) != path.npos) return {};
             return target;
         }
         const bool azure = path.starts_with(L"azure://");
