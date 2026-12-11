@@ -703,10 +703,10 @@ bool SaveResults(const std::wstring& path, CItem* rootItem)
         : SaveResultsCsv (outf, items, cols, adjustedSizes, includeOwner);
 }
 
-static std::vector<std::tuple<std::wstring, const CItem*, bool>>
+static std::vector<std::tuple<std::wstring_view, const CItem*, bool>>
     CollectAndSortDupes(const CItemDupe* rootDupe)
 {
-    std::vector<std::tuple<std::wstring, const CItem*, bool>> dupeItems;
+    std::vector<std::tuple<std::wstring_view, const CItem*, bool>> dupeItems;
     for (const auto& dupeGroup : rootDupe->GetChildren())
         for (const auto& dupeFile : dupeGroup->GetChildren())
             if (const auto* dupeItem = dupeFile->GetLinkedItem(); dupeItem != nullptr)
@@ -726,7 +726,7 @@ static std::vector<std::tuple<std::wstring, const CItem*, bool>>
 }
 
 static bool SaveDuplicatesCsv(std::ofstream& outf, const std::vector<std::wstring>& cols,
-    const std::vector<std::tuple<std::wstring, const CItem*, bool>>& dupeItems)
+    const std::vector<std::tuple<std::wstring_view, const CItem*, bool>>& dupeItems)
 {
     return SaveCsv(outf, cols, dupeItems, true, [](const auto& dupe, std::string& buffer)
     {
@@ -746,7 +746,7 @@ static bool SaveDuplicatesCsv(std::ofstream& outf, const std::vector<std::wstrin
 
 static bool SaveDuplicatesJson(std::ofstream& outf,
     const std::vector<std::wstring>& cols,
-    const std::vector<std::tuple<std::wstring, const CItem*, bool>>& dupeItems)
+    const std::vector<std::tuple<std::wstring_view, const CItem*, bool>>& dupeItems)
 {
     // cols order: HASH, NAME, SIZE_LOGICAL, SIZE_PHYSICAL, LAST_CHANGE, ATTRIBUTES, SAMPLED_HASH
     return SaveJson(outf, cols, dupeItems, [&](const auto& dupe, const auto& keys, std::string& buffer)
