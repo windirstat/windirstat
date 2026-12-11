@@ -29,16 +29,22 @@ bool FinderBasic::FindNext()
         constexpr auto LOCAL_BUFFER_SIZE = static_cast<ULONG>(4 * wds::Mi);
         constexpr auto REMOTE_BUFFER_SIZE = static_cast<ULONG>(64 * wds::Ki);
         thread_local std::vector<LARGE_INTEGER> m_directoryInfo(LOCAL_BUFFER_SIZE / sizeof(LARGE_INTEGER));
-        constexpr auto FileFullDirectoryInformation = 2;
-        constexpr auto FileIdFullDirectoryInformation = 38;
+        constexpr auto FileFullDirectoryInformation = static_cast<FILE_INFORMATION_CLASS>(2);
+        constexpr auto FileIdFullDirectoryInformation = static_cast<FILE_INFORMATION_CLASS>(38);
         IO_STATUS_BLOCK IoStatusBlock{};
 
+        const auto queryDirectory = [&](const FILE_INFORMATION_CLASS infoClass)
+        {
+            const ULONG bufferSize = m_context->IsRemoteVolume ? REMOTE_BUFFER_SIZE : LOCAL_BUFFER_SIZE;
+            return NtQueryDirectoryFile(m_handle, nullptr, nullptr, nullptr, &IoStatusBlock,
+                m_directoryInfo.data(), bufferSize, infoClass, false, uSearch.Length ? &uSearch : nullptr, firstRun);
+        };
+        bool haveFileIdBuffer = false;
         std::call_once(m_context->InitOnce, [&]
         {
             // Larger buffers fail on older network redirectors (issue #631).
             m_context->IsRemoteVolume = m_isUncPath || (m_base.size() >= 3 && m_base[1] == L':' && m_base[2] == L'\\' &&
                 GetDriveType(m_base.substr(0, 3).c_str()) == DRIVE_REMOTE);
-            const ULONG bufferSize = m_context->IsRemoteVolume ? REMOTE_BUFFER_SIZE : LOCAL_BUFFER_SIZE;
 
             FILE_REMOTE_PROTOCOL_INFO protocolInfo = {};
             if (m_context->IsRemoteVolume &&
@@ -53,11 +59,9 @@ bool FinderBasic::FindNext()
 
             if (!m_isUncPath)
             {
-                const NTSTATUS status = NtQueryDirectoryFile(m_handle, nullptr, nullptr, nullptr, &IoStatusBlock,
-                    m_directoryInfo.data(), bufferSize,
-                    static_cast<FILE_INFORMATION_CLASS>(FileIdFullDirectoryInformation), false,
-                    (uSearch.Length > 0) ? &uSearch : nullptr, true);
-                m_context->SupportsFileId = (status == 0);
+                const NTSTATUS status = queryDirectory(FileIdFullDirectoryInformation);
+                m_context->SupportsFileId = status == 0;
+                haveFileIdBuffer = status == 0 && IoStatusBlock.Information != 0;
 
                 DWORD sectorsPerCluster, bytesPerSector, numberOfFreeClusters, totalNumberOfClusters;
                 if (GetDiskFreeSpace(m_base.c_str(), &sectorsPerCluster, &bytesPerSector,
@@ -68,27 +72,19 @@ bool FinderBasic::FindNext()
             }
         });
 
-        const ULONG bufferSize = m_context->IsRemoteVolume ? REMOTE_BUFFER_SIZE : LOCAL_BUFFER_SIZE;
-        const auto QueryDirectory = [&](const FILE_INFORMATION_CLASS infoClass)
-        {
-            return NtQueryDirectoryFile(m_handle, nullptr, nullptr, nullptr, &IoStatusBlock,
-                m_directoryInfo.data(), bufferSize, infoClass, false,
-                (uSearch.Length > 0) ? &uSearch : nullptr, firstRun);
-        };
-
         constexpr NTSTATUS STATUS_INVALID_INFO_CLASS = static_cast<NTSTATUS>(0xC0000003L);
         constexpr NTSTATUS STATUS_NOT_SUPPORTED = static_cast<NTSTATUS>(0xC00000BBL);
 
         // Another finder can change the volume preference while this buffer is being consumed.
-        m_bufferHasFileId = m_context->SupportsFileId;
-        NTSTATUS status = QueryDirectory(static_cast<FILE_INFORMATION_CLASS>(
-            m_bufferHasFileId ? FileIdFullDirectoryInformation : FileFullDirectoryInformation));
+        m_bufferHasFileId = haveFileIdBuffer || m_context->SupportsFileId;
+        NTSTATUS status = haveFileIdBuffer ? 0 : queryDirectory(
+            m_bufferHasFileId ? FileIdFullDirectoryInformation : FileFullDirectoryInformation);
 
         if (status == STATUS_INVALID_PARAMETER || status == STATUS_INVALID_INFO_CLASS || status == STATUS_NOT_SUPPORTED)
         {
             m_context->SupportsFileId = false;
             m_bufferHasFileId = false;
-            status = QueryDirectory(static_cast<FILE_INFORMATION_CLASS>(FileFullDirectoryInformation));
+            status = queryDirectory(FileFullDirectoryInformation);
         }
 
         // Distinguish an exhausted directory from a failed or incomplete enumeration.
