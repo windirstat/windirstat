@@ -10,8 +10,15 @@
 
 class CFiltering final
 {
+    struct IncludeAnchor
+    {
+        std::wstring path;
+        std::ptrdiff_t depth = 0; // Unmatched levels to traverse below the anchor, or -1 for a regex
+    };
+
+    inline static std::vector<IncludeAnchor> IncludeDirsAnchors;
     static bool IncludeDirsMatchDescendants;
-    static std::wstring ExtractIncludeAnchor(std::wstring_view pattern, bool useRegex);
+    static IncludeAnchor ExtractIncludeAnchor(std::wstring_view pattern, bool useRegex);
     static std::wstring NormalizePathRegex(std::wstring_view pattern);
     static std::wregex CompilePattern(const std::wstring& pattern, bool useRegex, bool pathFilter);
 
@@ -22,7 +29,6 @@ public:
     static std::vector<std::wregex> ExcludeFilesRegex;
     static std::vector<std::wregex> IncludeDirsRegex;
     static std::vector<std::wregex> IncludeFilesRegex;
-    static std::vector<std::wstring> IncludeDirsAnchors;
     static ULONGLONG SizeMinimumCalculated;
     static FILETIME MaxAgeFileTimeCutoff;
     static bool FilterActive;

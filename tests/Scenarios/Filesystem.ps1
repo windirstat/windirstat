@@ -165,6 +165,11 @@ function Test-DirectoryFilterMatching {
         @{ Id = 'nested-anchor'; Pattern = Join-Path $included 'nested'; Regex = 0; Files = @($deep) },
         @{ Id = 'glob-case-slash'; Pattern = $included.ToUpperInvariant() + '\'; Regex = 0; Files = $members },
         @{ Id = 'glob-wildcard'; Pattern = (Join-Path $root 'include*'); Regex = 0; Files = $members + $sibling },
+        @{ Id = 'glob-parent'; Pattern = Join-Path $root '*\nested'; Regex = 0; Files = @($deep) },
+        @{ Id = 'regex-parent'; Pattern = '^' + [regex]::Escape($root) + '\\inc\w+\\nested$'
+            Regex = 1; Files = @($deep) },
+        @{ Id = 'regex-alternatives'; Pattern = '^' + [regex]::Escape($sibling) + '|^' + $escaped + '\\nested$'
+            Regex = 1; Files = @($sibling, $deep) },
         @{ Id = 'regex'; Pattern = '^' + $escaped + '$'; Regex = 1; Files = $members },
         @{ Id = 'noncapturing-group'; Pattern = '^(?:' + $escaped + ')$'; Regex = 1; Files = $members },
         @{ Id = 'multiple'; Pattern = $included + [char]0x1E + (Join-Path $root 'included-other'); Regex = 0

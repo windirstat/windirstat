@@ -16,7 +16,6 @@ std::vector<std::wregex> CFiltering::ExcludeDirsRegex;
 std::vector<std::wregex> CFiltering::ExcludeFilesRegex;
 std::vector<std::wregex> CFiltering::IncludeDirsRegex;
 std::vector<std::wregex> CFiltering::IncludeFilesRegex;
-std::vector<std::wstring> CFiltering::IncludeDirsAnchors;
 bool CFiltering::IncludeDirsMatchDescendants = true;
 ULONGLONG CFiltering::SizeMinimumCalculated = 0;
 FILETIME  CFiltering::MaxAgeFileTimeCutoff  = {};
@@ -62,8 +61,11 @@ static bool MatchesAny(const std::wstring_view value, const std::vector<std::wre
 // the pattern to ever match). Examples:
 //   "C:\Windows\Sys*" -> "C:\Windows"
 //   "*\foo" -> ""
-std::wstring CFiltering::ExtractIncludeAnchor(const std::wstring_view pattern, const bool useRegex)
+CFiltering::IncludeAnchor CFiltering::ExtractIncludeAnchor(const std::wstring_view pattern, const bool useRegex)
 {
+    // An alternative can start outside the first branch's literal prefix.
+    if (useRegex && pattern.contains(L'|')) return {};
+
     constexpr std::wstring_view literalEscapes = LR"(\.+*?^$|()[]{}/)";
     constexpr std::wstring_view regexSpecials = LR"(.+*?^$|()[]{})";
     constexpr std::wstring_view globWildcards = L"[*?";
@@ -85,6 +87,8 @@ std::wstring CFiltering::ExtractIncludeAnchor(const std::wstring_view pattern, c
             if (c == L'$' && i + 1 == pattern.size()) break;
             if (c == L'\\' || regexSpecials.contains(c))
             {
+                // A quantifier can make the preceding separator optional.
+                if (!literal.empty() && (c == L'?' || c == L'*' || c == L'{')) literal.pop_back();
                 truncated = true;
                 break;
             }
@@ -97,15 +101,21 @@ std::wstring CFiltering::ExtractIncludeAnchor(const std::wstring_view pattern, c
         literal.push_back(c);
     }
 
+    const bool remote = StorageSource::IsPath(literal);
+    const wchar_t separator = remote ? L'/' : L'\\';
     if (truncated)
     {
-        // Trim wildcarded components; a partial remote authority provides no fixed directory anchor.
-        const bool remote = StorageSource::IsPath(literal);
-        const auto bs = literal.find_last_of(remote ? L'/' : L'\\');
-        literal.resize(bs == std::wstring::npos || (remote && bs < literal.find(L"://") + 3) ? 0 : bs);
+        // A partial remote authority provides no fixed directory anchor.
+        const auto end = literal.find_last_of(separator);
+        if (end == literal.npos || (remote && end < literal.find(L"://") + 3)) return {};
+        literal.resize(end);
     }
-    while (!literal.empty() && literal.back() == L'\\') literal.pop_back();
-    return literal;
+    literal.resize(WithoutTrailingBackslashes(literal).size());
+
+    // A glob wildcard cannot cross a separator. A regex may span any number of levels.
+    std::ptrdiff_t depth = 0;
+    if (truncated) depth = useRegex ? -1 : std::ranges::count(pattern.substr(literal.size() + 1), separator);
+    return { std::move(literal), depth };
 }
 
 // In path filters, treat single backslashes as Windows separators even in regex
@@ -282,17 +292,22 @@ bool CFiltering::IsFilteredOut(const std::wstring& directoryName, const bool sca
         (directoryName.starts_with(L"s3://") || directoryName.starts_with(L"azure://")) &&
         !StorageSource::SplitOptions(directoryName).first.ends_with(L'/');
 
-    // Check if path is the same as or an ancestor of any include-anchor,
-    // meaning we still need to descend into this directory to reach an included one.
-    return !std::ranges::any_of(IncludeDirsAnchors, [&](const auto& anchor) -> bool
+    // Keep ancestors of the fixed prefix and any descendants that may still reach a match.
+    const auto path = WithoutTrailingBackslashes(directoryName);
+    const bool remote = StorageSource::IsPath(path);
+    return !std::ranges::any_of(IncludeDirsAnchors, [&](const auto& anchor)
     {
-        if (anchor.empty()) return true;
-        const std::wstring_view a = WithoutTrailingBackslashes(anchor);
-        const std::wstring_view d = WithoutTrailingBackslashes(directoryName);
-        if (d.empty() || d.size() > a.size()) return false;
-        const bool remote = StorageSource::IsPath(d);
-        if (remote ? d != a.substr(0, d.size()) : _wcsnicmp(d.data(), a.data(), d.size()) != 0) return false;
-        return d.size() == a.size() || objectPrefix || a[d.size()] == (remote ? L'/' : L'\\');
+        const std::wstring_view prefix = anchor.path;
+        if (prefix.empty()) return true;
+        if (path.empty()) return false;
+        const auto length = std::min(path.size(), prefix.size());
+        if (remote ? path.substr(0, length) != prefix.substr(0, length) :
+            _wcsnicmp(path.data(), prefix.data(), length) != 0) return false;
+        const wchar_t separator = remote ? L'/' : L'\\';
+        if (path.size() > length)
+            return anchor.depth != 0 && path[length] == separator && (anchor.depth < 0 ||
+                std::ranges::count(path.substr(length + 1), separator) < anchor.depth);
+        return prefix.size() == length || objectPrefix || prefix[length] == separator;
     });
 }
 
