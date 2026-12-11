@@ -320,7 +320,8 @@ std::wstring RecoveryShared::SafeName(const std::wstring_view name)
             std::wstring_view(L"<>:\"/\\|?*").contains(c)) c = L'_';
     }
     while (!result.empty() && (result.back() == L'.' || result.back() == L' ')) result.pop_back();
-    return result.empty() ? L"_" : result;
+    if (result.empty()) result = L'_';
+    return result;
 }
 
 RecoveryShared::OutputFile::OutputFile(const std::wstring& folder, const Record& record)
