@@ -70,10 +70,11 @@ namespace
 
             assert(rowEnd > rowBegin);
             if (rowEnd == rowBegin) return;
-            while (rowEnd < request.weights.size() && request.weights[rowEnd] == 0) ++rowEnd;
 
+            // Trailing zeroes keep their empty rectangles even when rounding leaves a pixel to fill.
+            const bool lastRow = rowEnd == request.weights.size() || request.weights[rowEnd] == 0;
             const double nextTop = top + rowFraction * rowExtent;
-            const int bottom = rowEnd == request.weights.size()
+            const int bottom = lastRow
                 ? (horizontalRows ? request.bounds.bottom : request.bounds.right)
                 : static_cast<int>(nextTop);
             double left = horizontalRows ? request.bounds.left : request.bounds.top;
@@ -81,9 +82,7 @@ namespace
             {
                 const double nextLeft = left + static_cast<double>(request.weights[i])
                     / rowWeight * columnExtent;
-                const bool lastChild = i + 1 == rowEnd
-                    || (i + 1 < request.weights.size() && request.weights[i + 1] == 0);
-                const int right = lastChild
+                const int right = i + 1 == rowEnd
                     ? (horizontalRows ? request.bounds.right : request.bounds.bottom)
                     : static_cast<int>(nextLeft);
                 const CRect childBounds = horizontalRows
@@ -93,6 +92,7 @@ namespace
                 left = nextLeft;
             }
 
+            if (lastRow) break;
             top = nextTop;
             rowBegin = rowEnd;
         }
@@ -126,11 +126,7 @@ namespace
             while (rowEnd < request.weights.size())
             {
                 const ULONGLONG childWeight = request.weights[rowEnd];
-                if (childWeight == 0)
-                {
-                    rowEnd = request.weights.size();
-                    break;
-                }
+                if (childWeight == 0) break;
 
                 const double nextWeight = static_cast<double>(rowWeight) + childWeight;
                 const double squaredWeight = nextWeight * nextWeight;
@@ -158,9 +154,7 @@ namespace
             {
                 const double next = begin + static_cast<double>(request.weights[i])
                     / rowWeight * (horizontal ? rowBounds.Height() : rowBounds.Width());
-                const bool lastChild = i + 1 == rowEnd
-                    || (i + 1 < request.weights.size() && request.weights[i + 1] == 0);
-                const int end = lastChild
+                const int end = i + 1 == rowEnd
                     ? (horizontal ? rowBounds.bottom : rowBounds.right)
                     : static_cast<int>(next);
                 const CRect childBounds = horizontal
