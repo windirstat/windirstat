@@ -118,12 +118,12 @@ std::wstring RemoteTarget::ToString() const
     std::wstring result = (protocol == RemoteProtocol::Azure ? L"azure://" + account + L"/" : L"s3://") +
         bucket + L"/" + StorageSource::EscapeName(prefix, true);
     bool first = true;
-    for (const auto& [name, value] : { std::pair{L"region", region}, {L"endpoint", endpoint} })
+    for (const auto [name, value] : { std::pair{L"region", std::wstring_view(region)}, {L"endpoint", endpoint} })
     {
         if (value.empty()) continue;
         result += first ? L'?' : L'&';
         first = false;
-        result += name; result += L'='; result += RemoteWide(RemoteEncode(value));
+        result += name; result += L'='; result.append_range(RemoteEncode(value));
     }
     return result;
 }
