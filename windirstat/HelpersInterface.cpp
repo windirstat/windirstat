@@ -855,15 +855,11 @@ std::wstring GetAcceleratorString(const UINT commandID)
         });
 
         // Compute strings for all the commands in the table
+        cache.reserve(accels.size());
         for (const auto& [virtKey, key, cmd] : accels)
         {
-            auto cacheEntry = std::ranges::find(cache, cmd, &std::pair<UINT, std::wstring>::first);
-            if (cacheEntry == cache.end())
-            {
-                cache.emplace_back(cmd, wds::strEmpty);
-                cacheEntry = std::prev(cache.end());
-            }
-            auto& result = cacheEntry->second;
+            if (cache.empty() || cache.back().first != cmd) cache.emplace_back(cmd, wds::strEmpty);
+            auto& result = cache.back().second;
 
             if (!result.empty()) result.append(L" / ");
 
