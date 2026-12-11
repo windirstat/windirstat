@@ -347,11 +347,13 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
         if (linebuf.empty()) continue;
 
         // Convert to wide string
-        line.resize(linebuf.size() + 1);
-        const int size = MultiByteToWideChar(CP_UTF8, 0, linebuf.c_str(), -1,
-            line.data(), static_cast<int>(line.size()));
-        if (size == 0) continue;
-        line.resize(size - static_cast<size_t>(1));
+        const size_t bufferSize = std::min<size_t>(linebuf.size() + 1, INT_MAX);
+        int written = 0;
+        line.resize_and_overwrite(bufferSize, [&](wchar_t* data, const size_t capacity) noexcept {
+            written = MultiByteToWideChar(CP_UTF8, 0, linebuf.c_str(), -1, data, static_cast<int>(capacity));
+            return written ? static_cast<size_t>(written - 1) : 0uz;
+        });
+        if (written == 0) continue;
 
         // Parse all fields
         for (size_t pos = 0; ; ++pos) [[msvc::forceinline_calls]]

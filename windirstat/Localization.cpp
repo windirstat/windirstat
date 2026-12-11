@@ -214,9 +214,11 @@ std::wstring Localization::ConvertToWideString(const std::string_view & sv)
         static_cast<int>(sv.size()), nullptr, 0);
     if (required <= 0) return {};
 
-    std::wstring out(required, L'\0');
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, sv.data(),
-        static_cast<int>(sv.size()), out.data(), required) <= 0) return {};
+    std::wstring out;
+    out.resize_and_overwrite(static_cast<size_t>(required), [&](wchar_t* data, size_t) noexcept {
+        return static_cast<size_t>(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, sv.data(),
+            static_cast<int>(sv.size()), data, required));
+    });
 
     return out;
 }
