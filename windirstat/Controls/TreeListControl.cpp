@@ -434,7 +434,7 @@ void CTreeListControl::DrawNode(CDC* pDC, CRect& rcRest, CRect& rcPlusMinus, con
     rcRest.right = remainingRect.left + rowHeight;
 }
 
-void CTreeListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
+void CTreeListControl::OnLButtonDown(const UINT nFlags, const CPoint point)
 {
     m_lButtonDownItem = -1;
 
@@ -460,7 +460,7 @@ void CTreeListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
     else
     {
         m_lButtonDownOnPlusMinusRect = false;
-        CallDefaultHandler();
+        CListCtrl::OnLButtonDown(nFlags, point);
     }
 }
 
@@ -725,7 +725,7 @@ LRESULT CTreeListControl::OnSelectionChanged(const WPARAM wParam, const LPARAM l
             {
                 if (!selectedSet.contains(parent)) continue;
                 const int idx = FindTreeItem(item);
-                if (idx != -1) SetItemState(idx, 0, LVIS_SELECTED);
+                if (idx != -1) ExcludeFromSelection(idx);
                 selectedSet.erase(checkItem);
                 break;
             }

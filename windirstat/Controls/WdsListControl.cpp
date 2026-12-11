@@ -24,6 +24,10 @@ namespace
         {
             assert(m_list != nullptr);
 
+            // Only item identities survive a reorder. End the index-based drag before
+            // saving the selection for an insert, removal, or sort.
+            m_list->EndDragSelect();
+
             if (const int i = m_list->GetNextItem(-1, LVNI_FOCUSED); i != -1)
             {
                 m_focusedItem = m_list->GetItem(i);
@@ -1119,7 +1123,7 @@ void CWdsListControl::OnDestroy()
 {
     for (const auto* item : m_items) GetIconHandler()->ForgetAsyncShellInfoLookup(item);
     SavePersistentAttributes();
-    CallDefaultHandler();
+    CListCtrl::OnDestroy();
 }
 
 LRESULT CWdsListControl::OnSelectionChanged(const WPARAM wParam, const LPARAM lParam)

@@ -639,6 +639,83 @@ function Test-ContextSelection {
         'Cancelling the popup does not retain mouse capture'
 }
 
+function Test-ListDragSelect {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    $names = @('a.wdsa', 'b.wdsb', 'c.wdsc', 'd.wdsd')
+    for ($i = 0; $i -lt $names.Count; ++$i) {
+        New-TestFile (Join-Path $root $names[$i]) (8192 - $i * 1024) | Out-Null
+    }
+    $app = Start-TestApp @($root) -Settings @{ TreeMapView = @{ TreeMapUseLogicalSize = 0 } }
+    $list = Get-AppList $app -AllFiles
+    $rows = @($names | ForEach-Object { Find-AppRow $list $_ } | Sort-Object)
+    [TestDesktop]::Expose($list)
+
+    function Invoke-Drag([IntPtr] $Target, [int[]] $Indices, [switch] $Control, [switch] $Shift, [Action[int]] $AfterPoint) {
+        $pts = [int[][]]@($Indices | ForEach-Object { ,([NativeListViewHelper]::GetItemScreenCenter($Target, $_)) })
+        $modifier = if ($Control) { 0x11 } elseif ($Shift) { 0x10 } else { 0 }
+        [TestDesktop]::DragPoints($Target, $pts, $modifier, $AfterPoint)
+    }
+    function Wait-Selection([IntPtr] $Target, [int[]] $Expected, [string] $Reason) {
+        $want = $Expected -join ','
+        Wait-Until { ([NativeListViewHelper]::GetSelectedIndices($Target) -join ',') -eq $want } $Reason -Seconds 5 | Out-Null
+    }
+
+    # Plain drag sweep A -> C and backtrack -> B selects {A, B} and deselects C.
+    Invoke-Drag $list @($rows[0], $rows[2], $rows[1])
+    Wait-Selection $list @($rows[0], $rows[1]) 'Plain drag sweep and backtrack selects only the final span'
+
+    # Ctrl+drag sweep C -> D -> C preserves {A, B}, adds C, and restores D.
+    Invoke-Drag $list @($rows[2], $rows[3], $rows[2]) -Control
+    Wait-Selection $list @($rows[0], $rows[1], $rows[2]) 'Ctrl+drag sweep preserves existing selection and restores backtracked rows'
+
+    # Ctrl+click deselect non-regression on B leaves {A, C}.
+    Invoke-Drag $list @($rows[1]) -Control
+    Wait-Selection $list @($rows[0], $rows[2]) 'Ctrl+click on a selected row toggles only that row off'
+
+    # Ctrl+drag across mixed selection A -> C inverts each row, leaving only {B}.
+    Invoke-Drag $list @($rows[0], $rows[2]) -Control
+    Wait-Selection $list @($rows[1]) 'Ctrl+drag inverts each swept row individually'
+
+    # Wait for the posted selection change to prune the children before reversing direction.
+    $checkParent = {
+        param($step)
+        if ($step -eq 1) { Wait-Selection $list @(0) 'Only the scan root is selected while dragging over it' }
+    }
+    Invoke-Drag $list @($rows[1], 0, $rows[1]) -AfterPoint $checkParent
+    Wait-Selection $list @($rows[1]) 'Backtracking from the parent restores the starting child'
+
+    Invoke-Drag $list @($rows[2], 0, $rows[0]) -Shift -AfterPoint $checkParent
+    Wait-Selection $list @($rows[0], $rows[1]) 'Shift-drag keeps the original anchor across the parent'
+
+    Invoke-Drag $list @($rows[3])
+    Invoke-Drag $list @($rows[0], 0, $rows[0]) -Control -AfterPoint $checkParent
+    Wait-Selection $list @($rows[0], $rows[3]) 'Ctrl-drag restores selected siblings outside the swept range'
+
+    Wait-Until { [TestDesktop]::CaptureOwner($app.Window) -eq [IntPtr]::Zero } `
+        'Releasing drag-selection does not retain mouse capture' -Seconds 5 | Out-Null
+
+    # Switching size modes sorts the rows without changing their count. Move again before mouse-up.
+    $texts = [NativeListViewHelper]::GetItemTexts($list)
+    $selectedNames = @($texts[$rows[0]], $texts[$rows[1]])
+    Invoke-Drag $list @($rows[1], $rows[0], $rows[3]) -AfterPoint {
+        param($step)
+        if ($step -ne 1) { return }
+        Wait-Selection $list @($rows[0], $rows[1]) 'The drag selects two files before the sort'
+        Assert-Equal ([TestDesktop]::CaptureOwner($app.Window)) $list 'Drag owns capture before sorting'
+        [void][TestDesktop]::Message($app.Window, 0x0111, (Get-ResourceId 'ID_TREEMAP_LOGICAL_SIZE'))
+        Assert-Equal ([TestDesktop]::CaptureOwner($app.Window)) ([IntPtr]::Zero) 'Sorting ends the drag before mouse-up'
+    }
+    $expected = @($selectedNames | ForEach-Object { Find-AppRow $list $_ } | Sort-Object)
+    Wait-Selection $list $expected 'Moving after a sort keeps the same files selected'
+
+    # LVS_SINGLESEL opt-out on ExtensionList selects only the clicked row.
+    $extList = $app.ExtensionList
+    Invoke-Drag $extList @(0, 2)
+    Wait-Until { [NativeListViewHelper]::GetSelectedCount($extList) -eq 1 } `
+        'Single-select list views ignore click-and-drag multi-selection' | Out-Null
+}
+
 function Test-GraphDeselect {
     param($Context, $Case)
     New-TestFile (Join-Path $Context.Fixture 'large.bin') 1MB | Out-Null
@@ -1840,5 +1917,7 @@ Register-Scenario interaction.recycle-short-root Interaction 'Recycling below a 
     Test-RecycleShortRoot -Tags Desktop,Filesystem,External -Requires Windows,Desktop
 Register-Scenario interaction.delete-prompt-race Interaction 'A deletion ending during another deletion prompt' `
     Test-DeletionPromptRace -Tags Desktop,Filesystem,Race -Requires Windows,Desktop
+Register-Scenario interaction.list-drag-select Interaction 'Click-and-drag multi-selection sweeps, backtracks, and respects LVS_SINGLESEL' `
+    Test-ListDragSelect -Tags Desktop -Requires Windows,Desktop
 Register-Scenario interaction.delete-linked-root Interaction 'Deletion below a scan root reached through a junction' `
     Test-LinkedRootDeletion -Tags Desktop,Filesystem -Requires Windows,Desktop

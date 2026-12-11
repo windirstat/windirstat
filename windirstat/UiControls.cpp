@@ -7,6 +7,286 @@
 #include "pch.h"
 
 // -----------------------------------------------------------------------------
+//  List selection
+// -----------------------------------------------------------------------------
+std::span<const RouteEntry> CListCtrl::Routes()
+{
+    static constexpr RouteEntry routes[] =
+    {
+        Route::Window<&OnLButtonDown>(WM_LBUTTONDOWN),
+        Route::Window<&OnMouseMove>(WM_MOUSEMOVE),
+        Route::Window<&OnLButtonUp>(WM_LBUTTONUP),
+        Route::Window<&OnRButtonDown>(WM_RBUTTONDOWN),
+        Route::Window<&OnCaptureChanged>(WM_CAPTURECHANGED),
+        Route::Window<&OnTimer>(WM_TIMER),
+        Route::Window<&OnDestroy>(WM_DESTROY),
+    };
+    return routes;
+}
+
+CListCtrl::DragMetrics CListCtrl::GetDragMetrics() const
+{
+    int top = 0;
+    if (const auto header = GetHeader(); header.Handle() != nullptr && header.IsWindowVisible())
+    {
+        if (const CRect hr = header.GetWindowRect(); hr.Height() > 0) top = hr.Height();
+    }
+    const int bottom = std::max<int>(top + 1, GetClientRect().bottom);
+    RECT r{};
+    const int rowHeight = GetItemRect(0, r, LVIR_BOUNDS) && r.bottom > r.top ? (r.bottom - r.top) : 20;
+    return { top, bottom, rowHeight };
+}
+
+int CListCtrl::DragAutoScrollDelta(const int y, const int top, const int bottom, const int rowHeight)
+{
+    const int step = std::max(rowHeight, 1);
+    if (y < top) return -std::clamp((top - y) / step + 1, 1, 5);
+    if (y >= bottom) return std::clamp((y - bottom) / step + 1, 1, 5);
+    return 0;
+}
+
+void CListCtrl::SyncDragScrollTimer(const int delta)
+{
+    if (Handle() == nullptr) return;
+    if (delta != 0 && !m_dragScrollTimer)
+    {
+        ::SetTimer(Handle(), DragScrollTimerId, 50, nullptr);
+        m_dragScrollTimer = true;
+    }
+    else if (delta == 0 && m_dragScrollTimer)
+    {
+        ::KillTimer(Handle(), DragScrollTimerId);
+        m_dragScrollTimer = false;
+    }
+}
+
+bool CListCtrl::BeginDragSelect(const int row, const UINT nFlags)
+{
+    if ((GetStyle() & LVS_SINGLESEL) != 0 || row < 0 || row >= GetItemCount()) return false;
+
+    EndDragSelect();
+    SetFocus();
+
+    const int prevFocus = GetNextItem(-1, LVNI_FOCUSED);
+    const bool ctrl = (nFlags & MK_CONTROL) != 0;
+    const bool shift = (nFlags & MK_SHIFT) != 0;
+    if (shift)
+    {
+        int anchor = GetSelectionMark();
+        if (anchor < 0 || anchor >= GetItemCount()) anchor = row;
+        if (!ctrl) SetItemState(-1, 0, LVIS_SELECTED);
+        const auto [first, last] = std::minmax({ anchor, row });
+        for (int r = first; r <= last; ++r)
+        {
+            if (ctrl) m_dragSavedState.try_emplace(r, (GetItemState(r, LVIS_SELECTED) & LVIS_SELECTED) != 0);
+            SetItemState(r, LVIS_SELECTED, LVIS_SELECTED);
+        }
+        SetItemState(row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        m_dragAnchor = anchor;
+        m_dragCurrent = row;
+        m_dragAdditive = ctrl;
+        m_dragInvert = false;
+    }
+    else if (ctrl)
+    {
+        const bool wasSelected = (GetItemState(row, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+        const bool target = !wasSelected;
+        m_dragSavedState[row] = wasSelected;
+        SetItemState(row, target ? (LVIS_SELECTED | LVIS_FOCUSED) : LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        SetSelectionMark(row);
+        m_dragAnchor = row;
+        m_dragCurrent = row;
+        m_dragAdditive = true;
+        m_dragInvert = true;
+    }
+    else
+    {
+        SetItemState(-1, 0, LVIS_SELECTED);
+        SetItemState(row, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+        SetSelectionMark(row);
+        m_dragAnchor = row;
+        m_dragCurrent = row;
+        m_dragAdditive = false;
+        m_dragInvert = false;
+    }
+    // Owner-drawn ListView does not always repaint the previous focused row when LVIS_FOCUSED moves.
+    if (prevFocus >= 0 && prevFocus != row) RedrawItems(prevFocus, prevFocus);
+
+    // Synthetic clicks (e.g. EmulateInteractiveSelection) arrive without physical LMB down.
+    if (::GetKeyState(VK_LBUTTON) < 0)
+    {
+        SetCapture();
+    }
+    else
+    {
+        m_dragAnchor = -1;
+        m_dragCurrent = -1;
+        m_dragSavedState.clear();
+    }
+    return true;
+}
+
+void CListCtrl::ExcludeFromSelection(const int row)
+{
+    if (IsDragSelecting()) m_dragExcludedRows.push_back(row);
+    SetItemState(row, 0, LVIS_SELECTED);
+}
+
+void CListCtrl::UpdateDragSelect(const CPoint point)
+{
+    if (m_dragAnchor < 0) return;
+    const int count = GetItemCount();
+    if (count <= 0 || m_dragAnchor >= count)
+    {
+        EndDragSelect();
+        return;
+    }
+
+    const CRect client = GetClientRect();
+    const auto [top, bottom, rowHeight] = GetDragMetrics();
+    const CPoint hitPt(client.left + 1, std::clamp<int>(point.y, top, bottom - 1));
+    int row = HitTest(hitPt);
+    if (row < 0) row = point.y < top ? std::clamp(GetTopIndex(), 0, count - 1) : count - 1;
+
+    if (row >= 0 && row != m_dragCurrent)
+    {
+        const auto [oldFirst, oldLast] = std::minmax({ m_dragAnchor, m_dragCurrent });
+        const auto [newFirst, newLast] = std::minmax({ m_dragAnchor, row });
+        m_dragCurrent = row;
+
+        // The tree hides selected descendants while their parent is selected. Restore the
+        // unfiltered selection before a span shrinks or Ctrl toggles a previously selected row.
+        if (m_dragAdditive || newFirst > oldFirst || newLast < oldLast)
+        {
+            for (const int r : m_dragExcludedRows) SetItemState(r, LVIS_SELECTED, LVIS_SELECTED);
+            m_dragExcludedRows.clear();
+        }
+
+        auto applySpan = [&](const int first, const int last, const bool entered)
+        {
+            const int clampedLast = std::min(last, count - 1);
+            for (int r = first; r <= clampedLast; ++r)
+            {
+                if (entered)
+                {
+                    const bool saved = m_dragAdditive ?
+                        m_dragSavedState.try_emplace(r, (GetItemState(r, LVIS_SELECTED) & LVIS_SELECTED) != 0).first->second :
+                        false;
+                    SetItemState(r, (!m_dragInvert || !saved) ? LVIS_SELECTED : 0, LVIS_SELECTED);
+                }
+                else
+                {
+                    const auto it = m_dragAdditive ? m_dragSavedState.find(r) : m_dragSavedState.end();
+                    const bool restore = it != m_dragSavedState.end() && it->second;
+                    SetItemState(r, restore ? LVIS_SELECTED : 0, LVIS_SELECTED);
+                }
+            }
+        };
+
+        if (oldFirst < newFirst) applySpan(oldFirst, std::min(oldLast, newFirst - 1), false);
+        if (oldLast > newLast) applySpan(std::max(oldFirst, newLast + 1), oldLast, false);
+        if (newFirst < oldFirst) applySpan(newFirst, std::min(newLast, oldFirst - 1), true);
+        if (newLast > oldLast) applySpan(std::max(newFirst, oldLast + 1), newLast, true);
+        const int prevFocus = GetNextItem(-1, LVNI_FOCUSED);
+        SetItemState(row, LVIS_FOCUSED, LVIS_FOCUSED);
+        if (prevFocus >= 0 && prevFocus != row) RedrawItems(prevFocus, prevFocus);
+    }
+
+    SyncDragScrollTimer(DragAutoScrollDelta(point.y, top, bottom, rowHeight));
+}
+
+void CListCtrl::EndDragSelect()
+{
+    if (!IsDragSelecting()) return;
+
+    if (m_dragScrollTimer)
+    {
+        if (Handle() != nullptr) ::KillTimer(Handle(), DragScrollTimerId);
+        m_dragScrollTimer = false;
+    }
+    m_dragAnchor = -1;
+    m_dragCurrent = -1;
+    m_dragSavedState.clear();
+    m_dragExcludedRows.clear();
+    if (Handle() != nullptr && ::GetCapture() == Handle()) ::ReleaseCapture();
+}
+
+void CListCtrl::OnLButtonDown(const UINT nFlags, const CPoint point)
+{
+    if (const int row = HitTest(point); row >= 0 && BeginDragSelect(row, nFlags)) return;
+    CallDefaultHandler();
+}
+
+void CListCtrl::OnMouseMove(const UINT nFlags, const CPoint point)
+{
+    if (IsDragSelecting())
+    {
+        if ((nFlags & MK_LBUTTON) == 0) EndDragSelect();
+        else UpdateDragSelect(point);
+        return;
+    }
+    CallDefaultHandler();
+}
+
+void CListCtrl::OnLButtonUp(UINT, CPoint)
+{
+    if (IsDragSelecting())
+    {
+        EndDragSelect();
+        return;
+    }
+    CallDefaultHandler();
+}
+
+void CListCtrl::OnRButtonDown(UINT, CPoint)
+{
+    if (IsDragSelecting()) EndDragSelect();
+    CallDefaultHandler();
+}
+
+void CListCtrl::OnCaptureChanged(WindowRef)
+{
+    if (IsDragSelecting()) EndDragSelect();
+    CallDefaultHandler();
+}
+
+void CListCtrl::OnTimer(const UINT_PTR nIDEvent)
+{
+    if (nIDEvent == DragScrollTimerId)
+    {
+        if (!IsDragSelecting() || ::GetKeyState(VK_LBUTTON) >= 0)
+        {
+            EndDragSelect();
+            return;
+        }
+        const auto pt = GetClientCursorPos();
+        if (!pt)
+        {
+            EndDragSelect();
+            return;
+        }
+        const auto [top, bottom, rowHeight] = GetDragMetrics();
+        if (const int delta = DragAutoScrollDelta(pt->y, top, bottom, rowHeight); delta != 0)
+        {
+            Scroll(CSize(0, delta * rowHeight));
+            UpdateDragSelect(*pt);
+        }
+        else
+        {
+            SyncDragScrollTimer(0);
+        }
+        return;
+    }
+    CallDefaultHandler();
+}
+
+void CListCtrl::OnDestroy()
+{
+    EndDragSelect();
+    CallDefaultHandler();
+}
+
+// -----------------------------------------------------------------------------
 //  Class-owned theme drawing
 // -----------------------------------------------------------------------------
 MessageResult CDarkHeaderListCtrl::OnNotify(const WPARAM wParam, const LPARAM lParam)
