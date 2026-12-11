@@ -144,6 +144,7 @@ IDS_MENU_HELP=Po&moc
 IDS_MENU_LOAD_RESULTS=Wczytaj wyniki z pliku CSV/JSON...
 IDS_MENU_LOGICAL_SIZE=Użyj rozmiaru &logicznego
 IDS_MENU_MOVE_TO=Przenieś &do...
+IDS_MENU_OPEN_NEW_INSTANCE=Otwórz w &nowym oknie
 IDS_MENU_OPEN=&Otwórz
 IDS_MENU_OPTIMIZE_VHD=Optymalizuj pliki VHD
 IDS_MENU_OPTIONS=&Opcje

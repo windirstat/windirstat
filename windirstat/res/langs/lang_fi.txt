@@ -144,6 +144,7 @@ IDS_MENU_HELP=O&hje
 IDS_MENU_LOAD_RESULTS=Lataa tulokset CSV/JSON-tiedostosta...
 IDS_MENU_LOGICAL_SIZE=Käytä l&oogista kokoa
 IDS_MENU_MOVE_TO=S&iirrä kohteeseen...
+IDS_MENU_OPEN_NEW_INSTANCE=Avaa &uudessa ikkunassa
 IDS_MENU_OPEN=&Avaa
 IDS_MENU_OPTIMIZE_VHD=Optimoi VHD-tiedostot
 IDS_MENU_OPTIONS=&Valinnat
