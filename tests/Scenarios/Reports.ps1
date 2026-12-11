@@ -282,7 +282,19 @@ function Test-MalformedReportType {
     $path = Join-Path $Context.Root "valid-remote.$($Case.Format)"
     if ($Case.Format -eq 'json') {
         [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject @($remoteRoot, $remoteFile)))
-    } else { @($remoteRoot, $remoteFile) | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding utf8 }
+    } else {
+        $columns = @($remoteRoot.PSObject.Properties.Name -ne 'Physical Size') + 'Physical Size'
+        $csv = (@($remoteRoot, $remoteFile) | Select-Object -Property $columns | ConvertTo-Csv) -replace ',""$', ','
+        [IO.File]::WriteAllLines($path, $csv)
+
+        $invalidPath = Join-Path $Context.Root 'missing-comma.csv'
+        $csv[-1] = $csv[-1] -replace ',$', ' '
+        [IO.File]::WriteAllLines($invalidPath, $csv)
+        $invalidApp = Start-TestApp -Runner $runner -Report $invalidPath -Hidden
+        Assert-True (-not (Get-AppCommandState $invalidApp 'ID_SAVE_RESULTS').Enabled) `
+            'A trailing space after a quoted field cannot supply the last CSV column'
+        Stop-TestApp $invalidApp
+    }
     $app = Start-TestApp -Runner $runner -Report $path -Hidden
     Wait-Until { (Get-AppCommandState $app 'ID_SAVE_RESULTS').Enabled } `
         'Valid remote directories and files remain loadable' | Out-Null

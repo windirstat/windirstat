@@ -371,27 +371,22 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
         line.resize(size - static_cast<size_t>(1));
 
         // Parse all fields
-        for (size_t pos = 0; pos < line.length(); pos++) [[msvc::forceinline_calls]]
+        for (size_t pos = 0; ; ++pos) [[msvc::forceinline_calls]]
         {
-            const size_t comma = line.find(L',', pos);
-            size_t end = comma == std::wstring::npos ? line.length() : comma;
-
-            // Adjust for quoted fields
-            const bool quoted = line.at(pos) == L'"';
-            if (quoted)
+            const bool quoted = line[pos] == L'"';
+            if (quoted) ++pos;
+            const size_t delimiter = line.find(quoted ? L'"' : L',', pos);
+            if (quoted && (delimiter == std::wstring::npos ||
+                (delimiter + 1 < line.size() && line[delimiter + 1] != L',')))
             {
-                pos = pos + 1;
-                end = line.find(L'"', pos);
-                if (end == std::wstring::npos)
-                {
-                    delete newroot;
-                    return nullptr;
-                }
+                delete newroot;
+                return nullptr;
             }
-
+            const size_t end = delimiter == std::wstring::npos ? line.size() : delimiter;
             line[end] = L'\0';
             fields.emplace_back(line.data() + pos, end - pos);
             pos = end + (quoted ? 1 : 0);
+            if (pos >= line.size()) break;
         }
 
         // Process the header if not done already
