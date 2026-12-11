@@ -954,8 +954,7 @@ static bool RemoteS3DeleteBatch(StorageSource& source, const RemoteTarget& targe
     RemoteStatus(response, 200);
     const auto document = RemoteReadXml(response.body, nullptr, progress);
     RemoteCheck(document.name == L"DeleteResult");
-    std::unordered_set<std::wstring> pending;
-    for (const auto& object : objects) pending.insert(object);
+    std::unordered_set<std::wstring_view> pending(std::from_range, objects);
     std::wstring errors;
     for (const auto& result : document.children)
     {
