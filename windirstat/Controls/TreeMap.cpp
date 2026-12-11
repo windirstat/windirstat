@@ -1116,15 +1116,14 @@ void CTreeMap::DrawTreeMapLabels(HDC dc, const CPoint& offset, const BitmapView 
         // Fast size check to avoid string copies, lowercasing, and caching for tiny cushions
         if (rc.Height() < 16 || rc.Width() < 16) continue;
 
-        std::wstring label = m_options.showExtensions ? item->GetExtension() : L"";
-
+        std::wstring label = item->GetExtension();
         if (label.empty()) continue;
 
-        auto [cacheIt, inserted] = textExtentCache.try_emplace(label);
+        auto [cacheIt, inserted] = textExtentCache.try_emplace(std::move(label));
         if (inserted)
         {
-            GetTextExtentPoint32W(dc, label.c_str(),
-                static_cast<int>(label.size()), &cacheIt->second);
+            GetTextExtentPoint32W(dc, cacheIt->first.c_str(),
+                static_cast<int>(cacheIt->first.size()), &cacheIt->second);
         }
         if (!CanDrawExtensionLabel(rc, cacheIt->second)) continue;
 
@@ -1135,7 +1134,7 @@ void CTreeMap::DrawTreeMapLabels(HDC dc, const CPoint& offset, const BitmapView 
             const COLORREF pixel = bitmap.bits[static_cast<size_t>(center.y) * bitmap.stride + center.x];
             background = RGB(GetBValue(pixel), GetGValue(pixel), GetRValue(pixel));
         }
-        DrawShadowedExtensionText(dc, label, rc, background);
+        DrawShadowedExtensionText(dc, cacheIt->first, rc, background);
     }
 }
 
