@@ -17,7 +17,6 @@ static const auto NtQueryDirectoryFile = reinterpret_cast<NtQueryDirectoryFileFn
 bool FinderBasic::FindNext()
 {
     const bool firstRun = (m_currentInfo == nullptr);
-    bool success = false;
     if (firstRun || m_currentInfo->NextEntryOffset == 0)
     {
         UNICODE_STRING uSearch
@@ -80,12 +79,15 @@ bool FinderBasic::FindNext()
         constexpr NTSTATUS STATUS_INVALID_INFO_CLASS = static_cast<NTSTATUS>(0xC0000003L);
         constexpr NTSTATUS STATUS_NOT_SUPPORTED = static_cast<NTSTATUS>(0xC00000BBL);
 
+        // Another finder can change the volume preference while this buffer is being consumed.
+        m_bufferHasFileId = m_context->SupportsFileId;
         NTSTATUS status = QueryDirectory(static_cast<FILE_INFORMATION_CLASS>(
-            m_context->SupportsFileId ? FileIdFullDirectoryInformation : FileFullDirectoryInformation));
+            m_bufferHasFileId ? FileIdFullDirectoryInformation : FileFullDirectoryInformation));
 
         if (status == STATUS_INVALID_PARAMETER || status == STATUS_INVALID_INFO_CLASS || status == STATUS_NOT_SUPPORTED)
         {
             m_context->SupportsFileId = false;
+            m_bufferHasFileId = false;
             status = QueryDirectory(static_cast<FILE_INFORMATION_CLASS>(FileFullDirectoryInformation));
         }
 
@@ -99,15 +101,13 @@ bool FinderBasic::FindNext()
             return false;
         }
         m_currentInfo = std::assume_aligned<8>(reinterpret_cast<FILE_DIR_INFORMATION*>(m_directoryInfo.data()));
-        success = true;
     }
     else
     {
         m_currentInfo = std::assume_aligned<8>(ByteOffset<FILE_DIR_INFORMATION>(m_currentInfo, m_currentInfo->NextEntryOffset));
-        success = true;
     }
 
-    if (success)
+    // Keep the cached path local to this directory record.
     {
         std::optional<std::wstring> filePathLong;
         const auto GetFilePathLongCached = [&]() -> const std::wstring&
@@ -117,7 +117,7 @@ bool FinderBasic::FindNext()
         };
 
         // handle unexpected trailing null on some file systems
-        const wchar_t* fileNamePtr = m_context->SupportsFileId ? m_currentInfo->IdInfo.FileName :
+        const wchar_t* fileNamePtr = m_bufferHasFileId ? m_currentInfo->IdInfo.FileName :
             m_currentInfo->StandardInfo.FileName;
         std::wstring_view fileName(fileNamePtr, m_currentInfo->FileNameLength / sizeof(WCHAR));
         if (fileName.ends_with(L'\0')) fileName.remove_suffix(1);
@@ -243,13 +243,10 @@ bool FinderBasic::FindNext()
         }
     }
 
-    if (success && !m_statMode && (m_name == L"." || m_name == L"..")) return FindNext();
-    if (success)
-    {
-        m_published = true;
-        if (m_statMode) m_result = { ScanOutcome::Complete, {} };
-    }
-    return success;
+    if (!m_statMode && (m_name == L"." || m_name == L"..")) return FindNext();
+    m_published = true;
+    if (m_statMode) m_result = { ScanOutcome::Complete, {} };
+    return true;
 }
 
 void FinderBasic::SetError(const DWORD error)
@@ -332,7 +329,7 @@ bool FinderBasic::FindFile(const std::wstring & strFolder, const std::wstring& s
 
 ULONGLONG FinderBasic::GetIndex() const
 {
-    return m_context->SupportsFileId ? m_currentInfo->IdInfo.FileId.QuadPart : 0;
+    return m_bufferHasFileId ? m_currentInfo->IdInfo.FileId.QuadPart : 0;
 }
 
 bool FinderBasic::HasIgnoredStream() const

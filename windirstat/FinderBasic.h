@@ -73,6 +73,7 @@ class FinderBasic final : public Finder
     DWORD m_initialAttributes = INVALID_FILE_ATTRIBUTES;
     DWORD m_reparseTag = 0;
     std::optional<ULONGLONG> m_baseCapacity;
+    bool m_bufferHasFileId = false;
     bool m_statMode = false;
     bool m_isUncPath = false;
     bool m_baseCapacityQueried = false;
