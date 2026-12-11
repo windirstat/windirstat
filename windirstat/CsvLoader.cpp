@@ -793,7 +793,7 @@ bool SaveDuplicates(const std::wstring& path, const CItemDupe* rootDupe)
 // ── permissions save ──────────────────────────────────────────────────────────
 
 static bool SavePermissionsCsv(std::ofstream& outf, const std::vector<std::wstring>& cols,
-    const std::vector<const CItemPerm*>& items)
+    const std::span<const CItemPerm* const> items)
 {
     return SaveCsv(outf, cols, items, true, [](const CItemPerm* item, std::string& buffer)
     {
@@ -809,7 +809,7 @@ static bool SavePermissionsCsv(std::ofstream& outf, const std::vector<std::wstri
 }
 
 static bool SavePermissionsJson(std::ofstream& outf, const std::vector<std::wstring>& cols,
-    const std::vector<const CItemPerm*>& items)
+    const std::span<const CItemPerm* const> items)
 {
     // cols order: NAME, ACCOUNT, ACCESS, RIGHTS, APPLIES_TO, MASK, INHERITED
     return SaveJson(outf, cols, items, [&](const CItemPerm* item, const auto& keys, std::string& buffer)
@@ -827,7 +827,7 @@ static bool SavePermissionsJson(std::ofstream& outf, const std::vector<std::wstr
     });
 }
 
-bool SavePermissions(const std::wstring& path, const std::vector<const CItemPerm*>& items)
+bool SavePermissions(const std::wstring& path, const std::span<const CItemPerm* const> items)
 {
     std::ofstream outf = OpenReport(path);
     if (!outf.is_open()) return false;

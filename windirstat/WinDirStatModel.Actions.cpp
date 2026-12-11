@@ -1459,8 +1459,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             // Scan the tree headlessly and exit with success == 0 or failure == 1
             if (!HasRootItem()) ExitProcess(1);
             const auto rows = CFilePermsControl::ScanTree(GetRootItem());
-            const std::vector<const CItemPerm*> ptrs(rows.begin(), rows.end());
-            ExitProcess(SavePermissions(permsSavePath, ptrs) && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
+            ExitProcess(SavePermissions(permsSavePath, rows) && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
         }
 
         CMainFrame::Get()->InvokeInMessageThread([]
