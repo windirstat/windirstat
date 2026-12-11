@@ -515,14 +515,13 @@ static std::vector<const CItem*> CollectItems(CItem* rootItem)
         if (qitem->IsLeaf()) continue;
 
         // Children are taken from the back, so WSL trees sort last to follow their folder directly
-        std::vector<CItem*> children = qitem->GetChildren();
-        std::ranges::sort(children, [](auto a, auto b)
+        const size_t firstChild = queue.size();
+        queue.append_range(qitem->GetChildren());
+        std::ranges::sort(std::span(queue).subspan(firstChild), [](auto a, auto b)
         {
             if (a->IsWslRoot() != b->IsWslRoot()) return b->IsWslRoot();
             return _wcsicmp(a->GetNameView().data(), b->GetNameView().data()) > 0;
         });
-
-        queue.append_range(children);
     }
     return items;
 }
