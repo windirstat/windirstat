@@ -1119,7 +1119,7 @@ void CWdsListControl::OnDestroy()
 {
     for (const auto* item : m_items) GetIconHandler()->ForgetAsyncShellInfoLookup(item);
     SavePersistentAttributes();
-    CallDefaultHandler();
+    CListCtrl::OnDestroy();
 }
 
 LRESULT CWdsListControl::OnSelectionChanged(const WPARAM wParam, const LPARAM lParam)

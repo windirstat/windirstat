@@ -434,7 +434,7 @@ void CTreeListControl::DrawNode(CDC* pDC, CRect& rcRest, CRect& rcPlusMinus, con
     rcRest.right = remainingRect.left + rowHeight;
 }
 
-void CTreeListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
+void CTreeListControl::OnLButtonDown(const UINT nFlags, const CPoint point)
 {
     m_lButtonDownItem = -1;
 
@@ -460,7 +460,7 @@ void CTreeListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
     else
     {
         m_lButtonDownOnPlusMinusRect = false;
-        CallDefaultHandler();
+        CListCtrl::OnLButtonDown(nFlags, point);
     }
 }
 

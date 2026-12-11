@@ -460,6 +460,49 @@ public static class TestDesktop
         }
     }
 
+    public static void DragPoints(IntPtr window, int[][] points, bool control = false)
+    {
+        if (points == null || points.Length == 0)
+            throw new ArgumentException("At least one point is required.", nameof(points));
+        if (GetForegroundWindow() != GetAncestor(window, 2))
+            throw new InvalidOperationException("The target does not own foreground input.");
+
+        MoveCursor(points[0][0], points[0][1]);
+        if (WindowFromPoint(new POINT { X = points[0][0], Y = points[0][1] }) != window)
+            throw new InvalidOperationException("The target does not own the drag start point.");
+
+        int size = Marshal.SizeOf(typeof(INPUT));
+        var mouseDown = new INPUT { Data = new INPUTDATA { Mouse = new MOUSEINPUT { Flags = 2 } } };
+        var mouseUp = new INPUT { Data = new INPUTDATA { Mouse = new MOUSEINPUT { Flags = 4 } } };
+        var pressControl = KeyInput(0x11, '\0', false);
+        var releaseControl = KeyInput(0x11, '\0', true);
+        bool controlHeld = false;
+        bool buttonHeld = false;
+        try
+        {
+            if (control)
+            {
+                if (SendInput(1, new[] { pressControl }, size) != 1)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                controlHeld = true;
+            }
+            if (SendInput(1, new[] { mouseDown }, size) != 1)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            buttonHeld = true;
+            System.Threading.Thread.Sleep(20);
+            for (int i = 1; i < points.Length; ++i)
+            {
+                MoveCursor(points[i][0], points[i][1]);
+                System.Threading.Thread.Sleep(25);
+            }
+        }
+        finally
+        {
+            if (buttonHeld) SendInput(1, new[] { mouseUp }, size);
+            if (controlHeld) SendInput(1, new[] { releaseControl }, size);
+        }
+    }
+
     public static void CtrlClickCenter(IntPtr window)
     {
         var bounds = ClientRectangle(window);

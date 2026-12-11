@@ -207,9 +207,14 @@ public:
     bool SetItem(const int i, const HDITEMW* p) noexcept { return static_cast<bool>(SendMessage(HDM_SETITEMW, static_cast<WPARAM>(i), p)); }
 };
 
-class CListCtrl : public CWnd
+class CListCtrl : public MessageTarget<CListCtrl, CWnd>
 {
 public:
+    bool IsDragSelecting() const { return m_dragAnchor >= 0; }
+    bool BeginDragSelect(int row, UINT nFlags);
+    void EndDragSelect();
+    static std::span<const RouteEntry> Routes();
+
     bool Create(const DWORD dwStyle, const RECT& rect, CWnd* pParent, const UINT nID)
     {
         return CreateEx(0, WC_LISTVIEWW, nullptr, dwStyle, rect, pParent, nID);
@@ -291,6 +296,29 @@ public:
     int GetFirstSelectedIndex() const { return GetNextItem(-1, LVNI_SELECTED); }
     int GetNextSelectedIndex(const int index) const { return GetNextItem(index, LVNI_SELECTED); }
 
+protected:
+    void OnLButtonDown(UINT nFlags, CPoint point);
+    void OnMouseMove(UINT nFlags, CPoint point);
+    void OnLButtonUp(UINT, CPoint);
+    void OnRButtonDown(UINT, CPoint);
+    void OnCaptureChanged(WindowRef);
+    void OnTimer(UINT_PTR nIDEvent);
+    void OnDestroy();
+
+private:
+    struct DragMetrics { int top; int bottom; int rowHeight; };
+    DragMetrics GetDragMetrics() const;
+    void UpdateDragSelect(CPoint point);
+    void SyncDragScrollTimer(int delta);
+    static int DragAutoScrollDelta(int y, int top, int bottom, int rowHeight);
+
+    static constexpr UINT_PTR DragScrollTimerId = 0x74;
+    int m_dragAnchor = -1;
+    int m_dragCurrent = -1;
+    bool m_dragAdditive = false;
+    bool m_dragInvert = false;
+    bool m_dragScrollTimer = false;
+    std::unordered_map<int, bool> m_dragSavedState;
 };
 
 class CDarkHeaderListCtrl final : public CListCtrl

@@ -284,9 +284,10 @@ void CFileTreeControl::OnLButtonDown(const UINT nFlags, const CPoint point)
     }
 }
 
-void CFileTreeControl::OnMouseMove(UINT /*nFlags*/, const CPoint point)
+void CFileTreeControl::OnMouseMove(const UINT nFlags, const CPoint point)
 {
-    CallDefaultHandler();
+    CListCtrl::OnMouseMove(nFlags, point);
+    if (IsDragSelecting()) return;
 
     CRect rect;
     std::wstring text;
