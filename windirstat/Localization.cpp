@@ -46,7 +46,7 @@ bool Localization::CrackStrings(const std::wstring_view data)
         ReplaceString(line, L"\\t", L"\t");
         if (const auto e = line.find_first_of(wds::chrEqual); e != wds::szNpos)
         {
-            m_map[line.substr(0, e)] = line.substr(e + 1);
+            m_map[line.substr(0, e)].assign(line, e + 1);
             loaded = true;
         }
     }
