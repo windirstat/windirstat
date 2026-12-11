@@ -248,7 +248,7 @@ public:
     };
 
     // Get a good palette of 18 colors
-    static void GetDefaultPalette(std::vector<COLORREF>& palette);
+    static std::span<const COLORREF> GetDefaultPalette();
 
     // Build the small demo tree used by treemap previews.
     static std::unique_ptr<CItem> BuildDemoTree();

@@ -499,12 +499,7 @@ void CWinDirStatModel::RebuildExtensionData()
     // Sort the color units based on total bytes in descending order
     std::ranges::sort(units, [](const auto& a, const auto& b) { return a.first > b.first; });
 
-    // Initialize colors if not already done
-    static std::vector<COLORREF> colors;
-    if (colors.empty())
-    {
-        CTreeMap::GetDefaultPalette(colors);
-    }
+    const auto colors = CTreeMap::GetDefaultPalette();
 
     // Assign palette colors by rank: distinct primary colors first, then the shared fallback
     for (const auto [rank, unit] : std::views::enumerate(units))

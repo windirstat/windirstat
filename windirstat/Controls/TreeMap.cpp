@@ -241,11 +241,14 @@ void DrawShadowedExtensionText(HDC dc, const std::wstring_view text, const CRect
 
 /////////////////////////////////////////////////////////////////////////////
 
-void CTreeMap::GetDefaultPalette(std::vector<COLORREF>& palette)
+std::span<const COLORREF> CTreeMap::GetDefaultPalette()
 {
-    palette.assign_range(DefaultCushionColors | std::views::transform([](const COLORREF color) {
-        return CColorSpace::MakeBrightColor(color, CColorSpace::GraphPaletteBrightness);
-    }));
+    static constexpr auto palette = [] {
+        auto colors = DefaultCushionColors;
+        for (auto& color : colors) color = CColorSpace::MakeBrightColor(color, CColorSpace::GraphPaletteBrightness);
+        return colors;
+    }();
+    return palette;
 }
 
 void CTreeMap::Options::SetAppearance(const Options& appearance)
@@ -325,8 +328,7 @@ std::unique_ptr<CItem> CTreeMap::BuildDemoTree()
 {
     [[msvc::noinline_calls]]
     {
-        std::vector<COLORREF> colors;
-        GetDefaultPalette(colors);
+        const auto colors = GetDefaultPalette();
         int colorIndex = -1;
 
         auto getNextColor = [&colors, &colorIndex]
