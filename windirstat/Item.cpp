@@ -262,12 +262,10 @@ CItem* CItem::GetParentDrive() const noexcept
 CItem* CItem::GetVolumeRoot() const noexcept
 {
     // Prefer a nearer mounted volume before falling back to the enumeration root.
-    CItem* enumRoot = GetEnumRoot();
-    for (auto* item = const_cast<CItem*>(this); item != enumRoot; item = item->GetParent())
-    {
-        if (item->IsTypeOrFlag(IT_DRIVE, ITRP_MOUNT)) return item;
-    }
-    return enumRoot;
+    auto* item = const_cast<CItem*>(this);
+    while (!item->IsTypeOrFlag(IT_DRIVE, ITRP_MOUNT) && !item->IsScanRoot() && !item->IsWslRoot())
+        item = item->GetParent();
+    return item;
 }
 
 void CItem::PruneNested(std::vector<CItem*>& items)
