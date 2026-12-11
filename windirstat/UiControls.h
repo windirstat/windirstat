@@ -254,7 +254,11 @@ public:
     bool SetBkColor(const COLORREF color) { return static_cast<bool>(SendNativeMessage(LVM_SETBKCOLOR, 0, static_cast<LPARAM>(color))); }
     bool SetTextBkColor(const COLORREF color) { return static_cast<bool>(SendNativeMessage(LVM_SETTEXTBKCOLOR, 0, static_cast<LPARAM>(color))); }
     bool SetTextColor(const COLORREF color) { return static_cast<bool>(SendNativeMessage(LVM_SETTEXTCOLOR, 0, static_cast<LPARAM>(color))); }
-    bool SetItemCountEx(const int n, const DWORD flags = LVSICF_NOINVALIDATEALL) { return static_cast<bool>(SendNativeMessage(LVM_SETITEMCOUNT, static_cast<WPARAM>(n), (LPARAM)flags)); }
+    bool SetItemCountEx(const int n, const DWORD flags = LVSICF_NOINVALIDATEALL)
+    {
+        if (n == 0) EndDragSelect();
+        return static_cast<bool>(SendNativeMessage(LVM_SETITEMCOUNT, static_cast<WPARAM>(n), (LPARAM)flags));
+    }
     void SetRowHeight(const int height)
     {
         const HIMAGELIST images = ImageList_Create(1, height, ILC_COLOR, 1, 1);
@@ -297,6 +301,7 @@ public:
     int GetNextSelectedIndex(const int index) const { return GetNextItem(index, LVNI_SELECTED); }
 
 protected:
+    void ExcludeFromSelection(int row);
     void OnLButtonDown(UINT nFlags, CPoint point);
     void OnMouseMove(UINT nFlags, CPoint point);
     void OnLButtonUp(UINT, CPoint);
@@ -319,6 +324,7 @@ private:
     bool m_dragInvert = false;
     bool m_dragScrollTimer = false;
     std::unordered_map<int, bool> m_dragSavedState;
+    std::vector<int> m_dragExcludedRows;
 };
 
 class CDarkHeaderListCtrl final : public CListCtrl

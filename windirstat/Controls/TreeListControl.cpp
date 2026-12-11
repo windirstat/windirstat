@@ -725,7 +725,7 @@ LRESULT CTreeListControl::OnSelectionChanged(const WPARAM wParam, const LPARAM l
             {
                 if (!selectedSet.contains(parent)) continue;
                 const int idx = FindTreeItem(item);
-                if (idx != -1) SetItemState(idx, 0, LVIS_SELECTED);
+                if (idx != -1) ExcludeFromSelection(idx);
                 selectedSet.erase(checkItem);
                 break;
             }

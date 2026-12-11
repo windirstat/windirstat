@@ -7,7 +7,7 @@
 #include "pch.h"
 
 // -----------------------------------------------------------------------------
-//  Class-owned theme drawing
+//  List selection
 // -----------------------------------------------------------------------------
 std::span<const RouteEntry> CListCtrl::Routes()
 {
@@ -126,6 +126,12 @@ bool CListCtrl::BeginDragSelect(const int row, const UINT nFlags)
     return true;
 }
 
+void CListCtrl::ExcludeFromSelection(const int row)
+{
+    if (IsDragSelecting()) m_dragExcludedRows.push_back(row);
+    SetItemState(row, 0, LVIS_SELECTED);
+}
+
 void CListCtrl::UpdateDragSelect(const CPoint point)
 {
     if (m_dragAnchor < 0) return;
@@ -147,6 +153,14 @@ void CListCtrl::UpdateDragSelect(const CPoint point)
         const auto [oldFirst, oldLast] = std::minmax({ m_dragAnchor, m_dragCurrent });
         const auto [newFirst, newLast] = std::minmax({ m_dragAnchor, row });
         m_dragCurrent = row;
+
+        // The tree hides selected descendants while their parent is selected. Restore the
+        // unfiltered selection before a span shrinks or Ctrl toggles a previously selected row.
+        if (m_dragAdditive || newFirst > oldFirst || newLast < oldLast)
+        {
+            for (const int r : m_dragExcludedRows) SetItemState(r, LVIS_SELECTED, LVIS_SELECTED);
+            m_dragExcludedRows.clear();
+        }
 
         auto applySpan = [&](const int first, const int last, const bool entered)
         {
@@ -183,6 +197,8 @@ void CListCtrl::UpdateDragSelect(const CPoint point)
 
 void CListCtrl::EndDragSelect()
 {
+    if (!IsDragSelecting()) return;
+
     if (m_dragScrollTimer)
     {
         if (Handle() != nullptr) ::KillTimer(Handle(), DragScrollTimerId);
@@ -191,6 +207,7 @@ void CListCtrl::EndDragSelect()
     m_dragAnchor = -1;
     m_dragCurrent = -1;
     m_dragSavedState.clear();
+    m_dragExcludedRows.clear();
     if (Handle() != nullptr && ::GetCapture() == Handle()) ::ReleaseCapture();
 }
 
@@ -269,6 +286,9 @@ void CListCtrl::OnDestroy()
     CallDefaultHandler();
 }
 
+// -----------------------------------------------------------------------------
+//  Class-owned theme drawing
+// -----------------------------------------------------------------------------
 MessageResult CDarkHeaderListCtrl::OnNotify(const WPARAM wParam, const LPARAM lParam)
 {
     // Native headers need the dialog's text color in dark mode.

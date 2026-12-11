@@ -460,7 +460,7 @@ public static class TestDesktop
         }
     }
 
-    public static void DragPoints(IntPtr window, int[][] points, bool control = false)
+    public static void DragPoints(IntPtr window, int[][] points, ushort modifier = 0, Action<int> afterPoint = null)
     {
         if (points == null || points.Length == 0)
             throw new ArgumentException("At least one point is required.", nameof(points));
@@ -474,32 +474,32 @@ public static class TestDesktop
         int size = Marshal.SizeOf(typeof(INPUT));
         var mouseDown = new INPUT { Data = new INPUTDATA { Mouse = new MOUSEINPUT { Flags = 2 } } };
         var mouseUp = new INPUT { Data = new INPUTDATA { Mouse = new MOUSEINPUT { Flags = 4 } } };
-        var pressControl = KeyInput(0x11, '\0', false);
-        var releaseControl = KeyInput(0x11, '\0', true);
-        bool controlHeld = false;
+        bool modifierHeld = false;
         bool buttonHeld = false;
         try
         {
-            if (control)
+            if (modifier != 0)
             {
-                if (SendInput(1, new[] { pressControl }, size) != 1)
+                if (SendInput(1, new[] { KeyInput(modifier, '\0', false) }, size) != 1)
                     throw new Win32Exception(Marshal.GetLastWin32Error());
-                controlHeld = true;
+                modifierHeld = true;
             }
             if (SendInput(1, new[] { mouseDown }, size) != 1)
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             buttonHeld = true;
             System.Threading.Thread.Sleep(20);
+            afterPoint?.Invoke(0);
             for (int i = 1; i < points.Length; ++i)
             {
                 MoveCursor(points[i][0], points[i][1]);
                 System.Threading.Thread.Sleep(25);
+                afterPoint?.Invoke(i);
             }
         }
         finally
         {
             if (buttonHeld) SendInput(1, new[] { mouseUp }, size);
-            if (controlHeld) SendInput(1, new[] { releaseControl }, size);
+            if (modifierHeld) SendInput(1, new[] { KeyInput(modifier, '\0', true) }, size);
         }
     }
 
