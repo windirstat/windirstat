@@ -271,13 +271,13 @@ CItem* CItem::GetVolumeRoot() const noexcept
 void CItem::PruneNested(std::vector<CItem*>& items)
 {
     // Keep one copy of each outermost item, whose own operation reaches every listed item beneath it
-    const std::unordered_set<const CItem*> listed(items.begin(), items.end());
-    std::unordered_set<const CItem*> kept;
+    std::unordered_set<const CItem*> listed;
+    std::erase_if(items, [&](const CItem* item) { return !listed.insert(item).second; });
     std::erase_if(items, [&](const CItem* item)
     {
         for (const CItem* parent = item->GetParent(); parent != nullptr; parent = parent->GetParent())
             if (listed.contains(parent)) return true;
-        return !kept.insert(item).second;
+        return false;
     });
 }
 
