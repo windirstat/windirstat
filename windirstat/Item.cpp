@@ -927,7 +927,7 @@ std::wstring CItem::GetFolderPath() const
     {
         const auto i = path.find_last_of(wds::chrBackslash);
         assert(i != std::wstring::npos);
-        path = path.substr(0, i + 1);
+        path.resize(i + 1);
     }
 
     return path;
