@@ -367,16 +367,7 @@ int CItem::CompareSibling(const CTreeListItem* tlib, const int subitem) const
 
     case COL_LAST_CHANGE:
     {
-        if (GetLastChange() < other->GetLastChange())
-        {
-            return -1;
-        }
-        if (GetLastChange() == other->GetLastChange())
-        {
-            return 0;
-        }
-
-        return 1;
+        return usignum(GetLastChange(), other->GetLastChange());
     }
 
     case COL_ATTRIBUTES:
