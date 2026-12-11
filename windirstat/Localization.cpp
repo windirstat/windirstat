@@ -91,8 +91,10 @@ bool Localization::LoadResource(const LANGID language)
     const LCID lcid = MAKELCID(language, SORT_DEFAULT);
 
     // Parse a "[language]" section of the combined resource up to the next section
-    const auto crackSection = [](const std::wstring& name)
+    bool englishLoaded = false;
+    const auto crackSection = [&](const std::wstring& name)
     {
+        if (englishLoaded && name == L"en") return true;
         const std::wstring_view data = GetResourceData();
         const std::wstring header = L"\n[" + name + L"]";
         const size_t start = data.find(header);
@@ -101,7 +103,7 @@ bool Localization::LoadResource(const LANGID language)
     };
 
     // Load English strings first as a baseline fallback
-    crackSection(L"en");
+    englishLoaded = crackSection(L"en");
     m_rightToLeft = false;
 
     if (GetLocaleInfo(lcid, LOCALE_SLANGUAGE, nullptr, 0) == 0) return true;
