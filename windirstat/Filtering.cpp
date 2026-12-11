@@ -242,7 +242,7 @@ std::wstring_view CFiltering::WithoutTrailingBackslashes(std::wstring_view path)
     return path;
 }
 
-bool CFiltering::MatchesAnyPath(const std::wstring& path, const std::vector<std::wregex>& patterns)
+bool CFiltering::MatchesAnyPath(const std::wstring_view path, const std::vector<std::wregex>& patterns)
 {
     if (patterns.empty()) return false;
 
@@ -251,18 +251,18 @@ bool CFiltering::MatchesAnyPath(const std::wstring& path, const std::vector<std:
     // Match remote ancestors at URI boundaries, preserving connection options after each candidate path.
     if (StorageSource::IsPath(path))
     {
-        const auto [address, suffix] = StorageSource::SplitOptions(path);
-        std::wstring candidate(address);
-        const std::wstring options(suffix);
+        auto [candidate, options] = StorageSource::SplitOptions(path);
+        if (!options.empty() && MatchesAny(candidate, patterns)) return true;
         const auto rootEnd = candidate.find(L'/', candidate.find(L"://") + 3);
+        std::wstring qualified;
         for (;;)
         {
-            if (MatchesAny(candidate, patterns) || (!options.empty() && MatchesAny(candidate + options, patterns)))
-                return true;
-            if (candidate.ends_with(L'/')) { candidate.pop_back(); continue; }
-            const auto slash = candidate.rfind(L'/');
-            if (slash == candidate.npos || slash < rootEnd) return false;
-            candidate.resize(slash + 1);
+            if (candidate.ends_with(L'/')) candidate.remove_suffix(1);
+            else if (const auto slash = candidate.rfind(L'/'); slash != candidate.npos && slash >= rootEnd)
+                candidate = candidate.substr(0, slash + 1);
+            else return false;
+            if (MatchesAny(candidate, patterns) || (!options.empty() &&
+                MatchesAny(qualified.assign(candidate).append(options), patterns))) return true;
         }
     }
 
@@ -302,7 +302,7 @@ bool CFiltering::CanReuseDirectoryMatch(const std::wstring_view childPrefix)
     if (childPrefix.empty() || IncludeDirsRegex.empty() || !IncludeDirsMatchDescendants) return false;
 
     // Appending a separator to the trimmed path preserves word-boundary assertions.
-    return MatchesAnyPath(std::wstring(WithoutTrailingBackslashes(childPrefix)), IncludeDirsRegex);
+    return MatchesAnyPath(WithoutTrailingBackslashes(childPrefix), IncludeDirsRegex);
 }
 
 bool CFiltering::IsFilteredOut(const std::wstring_view fileName, const std::wstring& filePath,
