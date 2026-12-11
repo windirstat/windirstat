@@ -510,8 +510,7 @@ bool CDirStatApp::InitInstance()
     if (hideApp && (cmdInfo.GetPath().empty() || cmdInfo.HasInvalidPath())) ExitProcess(1);
     if (hideApp) m_nCmdShow = SW_HIDE;
 
-    if (!m_saveToPath.empty()) COptions::ScanForDuplicates = false;
-    else if (!m_saveDupesToPath.empty()) COptions::ScanForDuplicates = true;
+    if (hideApp) COptions::ScanForDuplicates = !m_saveDupesToPath.empty();
 
     m_model = std::make_unique<CWinDirStatModel>();
 
