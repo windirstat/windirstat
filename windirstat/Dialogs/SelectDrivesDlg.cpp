@@ -727,12 +727,27 @@ bool CSelectDrivesDlg::OnInitDialog()
     m_driveList.SubclassDlgItem(IDC_TARGET_DRIVES_LIST, this);
     m_okButton.SubclassDlgItem(IDOK, this);
     m_browseList.SubclassDlgItem(IDC_BROWSE_FOLDER, this);
+    if (COMBOBOXINFO info{ .cbSize = sizeof(info) }; GetComboBoxInfo(m_browseList.m_hWnd, &info) && info.hwndList != nullptr)
+        SetWindowSubclass(info.hwndList, BrowseFolderListSubclass, 1, reinterpret_cast<DWORD_PTR>(this));
     m_browseButton.SubclassDlgItem(IDC_BROWSE_BUTTON, this);
     m_addFolderButton.SubclassDlgItem(IDC_ADD_FOLDER, this);
     m_filterButton.SubclassDlgItem(IDC_FILTER_BUTTON, this);
 
     Localization::UpdateDialogs(*this);
     DarkMode::AdjustControls(Handle());
+
+    if (CClientDC dc(&m_browseList); dc.m_hDC != nullptr)
+    {
+        const GdiObjectSelection font(&dc, GetAppFont(m_browseList.m_hWnd));
+        if (const auto metrics = dc.GetTextMetrics())
+        {
+            const int rowHeight = metrics->tmHeight + ScaleForDpi(4);
+            m_browseList.SendMessage(CB_SETITEMHEIGHT, 0, rowHeight);
+            const int minEditHeight = metrics->tmHeight + ScaleForDpi(2);
+            if (m_browseList.SendMessage(CB_GETITEMHEIGHT, static_cast<WPARAM>(-1), 0) < minEditHeight)
+                m_browseList.SendMessage(CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), minEditHeight);
+        }
+    }
 
     // Restore local scan preferences.
     SetChecked(IDC_SCAN_DUPLICATES, COptions::ScanForDuplicates);
@@ -1136,6 +1151,19 @@ bool CSelectDrivesDlg::PreprocessMessage(MSG* pMsg)
         return true;
     }
 
+    // Toggle the highlighted history entry on Ctrl+Enter without submitting the dialog
+    else if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_RETURN &&
+        IsBrowseFolderMultiSelect() &&
+        (pMsg->hwnd == m_browseList.m_hWnd || ::GetParent(pMsg->hwnd) == m_browseList.m_hWnd) &&
+        m_browseList.SendMessage(CB_GETDROPPEDSTATE) != 0)
+    {
+        const int selection = m_browseList.GetCurSel();
+        const std::wstring previous = m_browseTextBeforeDropdown.value_or(GetText(IDC_BROWSE_FOLDER));
+        m_browseList.SendMessage(CB_SHOWDROPDOWN, FALSE);
+        ToggleBrowseFolderSelection(selection, true, previous);
+        return true;
+    }
+
     return CLayoutDialog::PreprocessMessage(pMsg);
 }
 
@@ -1174,11 +1202,220 @@ void CSelectDrivesDlg::OnBnClickedFilterButton()
     UpdateFilterButton();
 }
 
+// Lightweight path match for DrawItem without filesystem normalization.
+static bool SameScanPath(std::wstring_view a, std::wstring_view b) noexcept
+{
+    while (a.ends_with(L'\\')) a.remove_suffix(1);
+    while (b.ends_with(L'\\')) b.remove_suffix(1);
+    return a.size() == b.size() && _wcsnicmp(a.data(), b.data(), a.size()) == 0;
+}
+
+void CSelectDrivesDlg::CBrowseComboBox::DrawItem(const LPDRAWITEMSTRUCT item)
+{
+    if (item == nullptr || item->itemID == static_cast<UINT>(-1) || (item->itemState & ODS_COMBOBOXEDIT) != 0)
+        return;
+
+    const bool selected = (item->itemState & ODS_SELECTED) != 0;
+    const bool disabled = (item->itemState & ODS_DISABLED) != 0;
+    const COLORREF background = DarkMode::Color(selected ? DarkMode::ColorRole::Selection : DarkMode::ColorRole::Window);
+    const COLORREF foreground = DarkMode::Color(selected ? DarkMode::ColorRole::SelectionText :
+        disabled ? DarkMode::ColorRole::DisabledText : DarkMode::ColorRole::WindowText);
+
+    auto dc = CDC::Borrow(item->hDC);
+    const ScopedDcState restore(&dc);
+    const CRect rect(item->rcItem);
+    dc.FillSolidRect(rect, background);
+
+    const std::wstring text = GetItemText(static_cast<int>(item->itemID));
+    const int gutter = ScaleForDpi(18);
+    if (const auto* dlg = GetParent<CSelectDrivesDlg>(); dlg != nullptr)
+    {
+        if (const UINT mark = dlg->BrowseFolderMatchMark(text); mark != 0)
+        {
+            const int size = ScaleForDpi(13);
+            CDC memory(&dc);
+            CBitmap bitmap(size, size, 1, 1, nullptr);
+            const GdiObjectSelection selectBitmap(&memory, &bitmap);
+            CRect markRect(0, 0, size, size);
+            DrawFrameControl(memory, &markRect, DFC_MENU, mark);
+            dc.SetTextColor(foreground);
+            dc.SetBkColor(background);
+            BitBlt(dc, rect.left + (gutter - size) / 2, rect.top + (rect.Height() - size) / 2,
+                size, size, memory, 0, 0, SRCCOPY);
+        }
+    }
+
+    CRect textRect(rect);
+    textRect.left += gutter;
+    textRect.right -= ScaleForDpi(4);
+    dc.SetTextColor(foreground);
+    dc.SetBkMode(TRANSPARENT);
+    dc.DrawText(text, &textRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+    if ((item->itemState & ODS_FOCUS) != 0 && (item->itemState & ODS_NOFOCUSRECT) == 0)
+        DarkMode::DrawFocusRect(&dc, rect);
+}
+
+LRESULT CALLBACK CSelectDrivesDlg::BrowseFolderListSubclass(const HWND window, const UINT message,
+    const WPARAM wParam, const LPARAM lParam, const UINT_PTR id, const DWORD_PTR refData)
+{
+    if (message == WM_NCDESTROY)
+    {
+        RemoveWindowSubclass(window, BrowseFolderListSubclass, id);
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+
+    auto* dlg = reinterpret_cast<CSelectDrivesDlg*>(refData);
+    if (dlg != nullptr &&
+        (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK || message == WM_LBUTTONUP) &&
+        dlg->IsBrowseFolderMultiSelect())
+    {
+        RECT clientRect{};
+        ::GetClientRect(window, &clientRect);
+        const POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+        if (PtInRect(&clientRect, pt))
+        {
+            const LRESULT hit = ::SendMessageW(window, LB_ITEMFROMPOINT, 0, lParam);
+            if (HIWORD(hit) == 0)
+            {
+                const int index = static_cast<int>(LOWORD(hit));
+                if (message == WM_LBUTTONUP)
+                {
+                    dlg->ToggleBrowseFolderSelection(index, false);
+                    ::InvalidateRect(window, nullptr, FALSE);
+                }
+                else
+                {
+                    ::SendMessageW(window, LB_SETCURSEL, static_cast<WPARAM>(index), 0);
+                }
+            }
+            return 0;
+        }
+    }
+
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+
 void CSelectDrivesDlg::OnEditchangeBrowseFolder()
 {
     // Force assessing folder to make the okay button light up
     SetActiveRadio(IDC_RADIO_TARGET_FOLDER);
     UpdateButtons();
+
+    if (m_browseTextBeforeDropdown)
+    {
+        *m_browseTextBeforeDropdown = GetText(IDC_BROWSE_FOLDER);
+        if (COMBOBOXINFO info{ .cbSize = sizeof(info) };
+            GetComboBoxInfo(m_browseList.m_hWnd, &info) && info.hwndList != nullptr)
+            InvalidateRect(info.hwndList, nullptr, FALSE);
+    }
+}
+
+bool CSelectDrivesDlg::IsBrowseFolderMultiSelect() const
+{
+    return ::GetKeyState(VK_CONTROL) < 0;
+}
+
+UINT CSelectDrivesDlg::BrowseFolderMatchMark(const std::wstring& itemText) const
+{
+    const std::wstring activeText = m_browseTextBeforeDropdown.value_or(GetText(IDC_BROWSE_FOLDER));
+    const auto activePaths = SplitString(activeText);
+    if (activePaths.empty()) return 0;
+
+    size_t total = 0;
+    size_t matched = 0;
+    for (const auto& candidate : SplitString(itemText))
+    {
+        if (candidate.empty()) continue;
+        ++total;
+        if (std::ranges::any_of(activePaths, [&](const std::wstring& active)
+        {
+            return !active.empty() && SameScanPath(candidate, active);
+        }))
+            ++matched;
+    }
+
+    if (total == 0 || matched == 0) return 0;
+    return matched == total ? DFCS_MENUCHECK : DFCS_MENUBULLET;
+}
+
+void CSelectDrivesDlg::ApplyBrowseFolderText(const std::wstring& text)
+{
+    SetText(IDC_BROWSE_FOLDER, text);
+    const auto end = static_cast<WORD>(std::min<size_t>(text.size(), 0x7FFF));
+    m_browseList.SendMessage(CB_SETEDITSEL, 0, MAKELPARAM(end, end));
+    SetActiveRadio(IDC_RADIO_TARGET_FOLDER);
+    UpdateButtons();
+}
+
+void CSelectDrivesDlg::OnDropdownBrowseFolder()
+{
+    m_browseTextBeforeDropdown = GetText(IDC_BROWSE_FOLDER);
+}
+
+void CSelectDrivesDlg::ToggleBrowseFolderSelection(const int selection, const bool deferApply,
+    const std::wstring_view baseText)
+{
+    if (selection == CB_ERR) return;
+
+    const std::wstring selected = m_browseList.GetItemText(selection);
+    const auto selectedPaths = NormalizeScanPaths(selected);
+    if (selectedPaths.empty()) return;
+
+    const std::wstring current = !baseText.empty() ?
+        std::wstring(baseText) :
+        m_browseTextBeforeDropdown.value_or(GetText(IDC_BROWSE_FOLDER));
+    std::wstring nextText;
+    if (current.empty())
+    {
+        nextText = JoinString(selectedPaths);
+    }
+    else
+    {
+        auto existingPaths = NormalizeScanPaths(current);
+        const auto removed = std::erase_if(existingPaths, [&](const std::wstring& path)
+        {
+            return std::ranges::any_of(selectedPaths, [&](const std::wstring& target)
+            {
+                return _wcsicmp(path.c_str(), target.c_str()) == 0;
+            });
+        });
+
+        nextText = removed > 0 ?
+            JoinString(existingPaths) :
+            JoinString(NormalizeScanPaths(current + wds::chrPipe + selected));
+    }
+
+    // The combo box overwrites edit text after CBN_SELENDOK, so defer keyboard Ctrl+Enter updates.
+    if (deferApply)
+    {
+        m_pendingBrowseText = std::move(nextText);
+        PostMessage(WM_WDS_APPLY_BROWSE_FOLDER);
+        return;
+    }
+
+    m_browseTextBeforeDropdown = nextText;
+    ApplyBrowseFolderText(nextText);
+}
+
+void CSelectDrivesDlg::OnSelendokBrowseFolder()
+{
+    const auto previous = std::exchange(m_browseTextBeforeDropdown, std::nullopt);
+    if (!previous || previous->empty() || !IsBrowseFolderMultiSelect()) return;
+
+    ToggleBrowseFolderSelection(m_browseList.GetCurSel(), true, *previous);
+}
+
+void CSelectDrivesDlg::OnSelendcancelBrowseFolder()
+{
+    m_browseTextBeforeDropdown.reset();
+}
+
+LRESULT CSelectDrivesDlg::OnApplyBrowseFolder(WPARAM, LPARAM)
+{
+    if (const auto pending = std::exchange(m_pendingBrowseText, std::nullopt))
+        ApplyBrowseFolderText(*pending);
+    return 0;
 }
 
 void CSelectDrivesDlg::OnSelchangeBrowseFolder()

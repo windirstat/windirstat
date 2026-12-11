@@ -469,6 +469,11 @@ public static class TestDesktop
         Click(window, point, true);
     }
 
+    public static void ClickPoint(IntPtr window, int x, int y, bool control = false)
+    {
+        Click(window, new POINT { X = x, Y = y }, control);
+    }
+
     private static void Click(IntPtr window, POINT point, bool control)
     {
         // Verify the recipient before injecting the click and its optional modifier in input-queue order.
