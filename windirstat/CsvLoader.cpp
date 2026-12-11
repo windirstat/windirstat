@@ -67,52 +67,6 @@ static std::string JsonUnescape(const std::string_view sv)
     return out;
 }
 
-// Parse one JSON object {…} from the stream into a key→wstring map; returns false at ']'/EOF
-static bool JsonReadObject(std::istream& in, std::unordered_map<std::wstring, std::wstring>& obj)
-{
-    obj.clear();
-    std::string linebuf;
-    while (std::getline(in, linebuf))
-    {
-        // Trim leading whitespace
-        const char* p = linebuf.c_str();
-        while (*p == ' ' || *p == '\t') ++p;
-
-        if (*p == '}') return true;   // end of this object
-        if (*p == ']') return false;  // end of array
-        if (*p != '"') continue;      // skip blank lines, '[', etc.
-
-        // Parse key then locate ':'
-        const char* keyStart = p + 1;
-        const char* colon = strchr(keyStart, ':');
-        if (!colon) continue;
-        std::wstring key = Localization::ConvertToWideString(JsonUnescape(
-            std::string_view(keyStart, colon)));
-
-        // Parse value (string or bare numeric)
-        const char* valp = colon + 1;
-        while (*valp == ' ' || *valp == '\t') ++valp;
-
-        std::wstring value;
-        if (*valp == '"')
-        {
-            // Quoted string — unescape inner content
-            ++valp;
-            value = Localization::ConvertToWideString(JsonUnescape(
-                std::string_view(valp, linebuf.data() + linebuf.size())));
-        }
-        else
-        {
-            // Bare numeric — strip trailing comma if present
-            std::string_view raw(valp);
-            if (raw.ends_with(',')) raw.remove_suffix(1);
-            value = Localization::ConvertToWideString(raw);
-        }
-        obj.emplace(std::move(key), std::move(value));
-    }
-    return false;
-}
-
 enum : std::uint8_t
 {
     FIELD_NAME,
@@ -129,6 +83,53 @@ enum : std::uint8_t
     FIELD_SCAN_ERROR,
     FIELD_COUNT
 };
+
+// Read one object's recognized fields, keeping the first occurrence of each key.
+static bool JsonReadObject(std::istream& in, const std::unordered_map<std::wstring, size_t>& columns,
+    std::wstring (&fields)[FIELD_COUNT])
+{
+    std::array<bool, FIELD_COUNT> seen{};
+    std::string linebuf;
+    while (std::getline(in, linebuf))
+    {
+        // Trim leading whitespace
+        const char* p = linebuf.c_str();
+        while (*p == ' ' || *p == '\t') ++p;
+
+        if (*p == '}') return true;   // end of this object
+        if (*p == ']') return false;  // end of array
+        if (*p != '"') continue;      // skip blank lines, '[', etc.
+
+        // Parse key then locate ':'
+        const char* keyStart = p + 1;
+        const char* colon = strchr(keyStart, ':');
+        if (!colon) continue;
+        const auto field = columns.find(Localization::ConvertToWideString(JsonUnescape(
+            std::string_view(keyStart, colon))));
+        if (field == columns.end() || std::exchange(seen[field->second], true)) continue;
+
+        // Parse value (string or bare numeric)
+        const char* valp = colon + 1;
+        while (*valp == ' ' || *valp == '\t') ++valp;
+
+        auto& value = fields[field->second];
+        if (*valp == '"')
+        {
+            // Quoted string — unescape inner content
+            ++valp;
+            value = Localization::ConvertToWideString(JsonUnescape(
+                std::string_view(valp, linebuf.data() + linebuf.size())));
+        }
+        else
+        {
+            // Bare numeric — strip trailing comma if present
+            std::string_view raw(valp);
+            if (raw.ends_with(',')) raw.remove_suffix(1);
+            value = Localization::ConvertToWideString(raw);
+        }
+    }
+    return false;
+}
 
 static std::vector<std::wstring> GetScanColumns()
 {
@@ -446,7 +447,6 @@ static CItem* LoadResultsJson(std::ifstream& reader)
 
     CItem* newroot = nullptr;
     std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> parentMap;
-    std::unordered_map<std::wstring, std::wstring> obj;
 
     // Skip lines until '[' (start of JSON array)
     std::string linebuf;
@@ -458,14 +458,10 @@ static CItem* LoadResultsJson(std::ifstream& reader)
     }
 
     // Read each object in the array
-    while (JsonReadObject(reader, obj))
+    for (;;)
     {
         std::wstring fields[FIELD_COUNT];
-        for (auto& [key, val] : obj)
-        {
-            if (const auto it = keyToField.find(key); it != keyToField.end())
-                fields[it->second] = std::move(val);
-        }
+        if (!JsonReadObject(reader, keyToField, fields)) break;
 
         // Each row must describe a named item that can be attached to the tree.
         if (fields[FIELD_NAME].empty() || !BuildAndAttachItem(fields[FIELD_NAME], fields[FIELD_ATTRIBUTES_WDS],
