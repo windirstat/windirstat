@@ -68,7 +68,7 @@ void CFlameGraph::BuildLayout(const CItem* root, const int width, const int rowH
     // Keep a zero-sized root interactive as well. This also makes breadcrumb-
     // only zoom states valid for hover and navigation while a scan is settling.
     const int graphTop = GetBreadcrumbHeight();
-    LayoutItem(root, CRect(0, graphTop, width, graphTop + m_rowHeight), 0);
+    LayoutItem(root, CRect(0, graphTop, width, graphTop + m_rowHeight));
 
     if (!m_rows.empty())
     {
@@ -109,8 +109,7 @@ void CFlameGraph::LayoutBreadcrumbs(const int width)
             right = std::clamp<LONG>(right, left + 1, width - remaining);
         }
 
-        AddLayoutEntry(ancestor, CRect(left, 0, right, m_rowHeight),
-            static_cast<int>(firstVisible + i), true);
+        AddLayoutEntry(ancestor, CRect(left, 0, right, m_rowHeight), true);
         left = right;
     }
 }
@@ -149,13 +148,11 @@ bool CFlameGraph::TryGetItemRectangle(const CItem* item, CRect& rectangle) const
     return true;
 }
 
-CFlameGraph::LayoutEntry& CFlameGraph::AddLayoutEntry(const CItem* item,
-    const CRect rectangle, const int depth, const bool breadcrumb)
+void CFlameGraph::AddLayoutEntry(const CItem* item, const CRect rectangle, const bool breadcrumb)
 {
-    const auto [found, inserted] = m_layout.emplace(item,
-        LayoutEntry{ rectangle, depth, breadcrumb });
+    const bool inserted = m_layout.emplace(item, LayoutEntry{ rectangle, breadcrumb }).second;
     assert(inserted);
-    if (!inserted) return found->second;
+    if (!inserted) return;
 
     const LONG relativeTop = rectangle.top - m_renderArea.top;
     assert(relativeTop >= 0);
@@ -166,9 +163,8 @@ CFlameGraph::LayoutEntry& CFlameGraph::AddLayoutEntry(const CItem* item,
 
         auto& row = m_rows[rowIndex];
         assert(row.empty() || row.back().rectangle.right <= rectangle.left);
-        row.push_back({ item, rectangle, depth, breadcrumb });
+        row.push_back({ item, rectangle, breadcrumb });
     }
-    return found->second;
 }
 
 void CFlameGraph::ComputeChildSpans(const CItem* item, const LONG left, const LONG right,
@@ -229,18 +225,17 @@ void CFlameGraph::ComputeChildSpans(const CItem* item, const LONG left, const LO
     }
 }
 
-void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc, const int depth)
+void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc)
 {
     struct PendingItem
     {
         const CItem* item;
         CRect rectangle;
-        int depth;
     };
 
     std::vector<PendingItem> pending;
     pending.reserve(128);
-    pending.push_back({ item, rc, depth });
+    pending.push_back({ item, rc });
 
     std::vector<ChildSpan> childSpans;
     while (!pending.empty())
@@ -253,7 +248,7 @@ void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc, const int depth
             continue;
         }
 
-        AddLayoutEntry(current.item, current.rectangle, current.depth, false);
+        AddLayoutEntry(current.item, current.rectangle, false);
 
         if (current.item->TmiIsLeaf() || current.item->TmiGetSize() == 0)
         {
@@ -279,7 +274,7 @@ void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc, const int depth
         for (const auto& [spanitem, left, right] : childSpans | std::views::reverse)
         {
             pending.push_back({ .item = spanitem,
-                .rectangle = CRect(left, childRowTop, right, childRowBottom), .depth = current.depth + 1 });
+                .rectangle = CRect(left, childRowTop, right, childRowBottom) });
         }
     }
 }

@@ -59,7 +59,6 @@ private:
     struct LayoutEntry
     {
         CRect rectangle;
-        int depth = 0;
         bool breadcrumb = false;
     };
 
@@ -74,16 +73,14 @@ private:
     {
         const CItem* item = nullptr;
         CRect rectangle;
-        int depth = 0;
         bool breadcrumb = false;
     };
 
     // Build the logical layout independently from viewport rendering.
     void BuildLayout(const CItem* root, int width, int rowHeight);
     void LayoutBreadcrumbs(int width);
-    void LayoutItem(const CItem* item, const CRect& rc, int depth);
-    LayoutEntry& AddLayoutEntry(const CItem* item, CRect rectangle, int depth,
-        bool breadcrumb);
+    void LayoutItem(const CItem* item, const CRect& rc);
+    void AddLayoutEntry(const CItem* item, CRect rectangle, bool breadcrumb);
 
     // Allocate positive-width child spans with cumulative rounded boundaries.
     static int GetDrawableChildCount(const CItem* item);
