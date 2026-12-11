@@ -167,6 +167,7 @@ IDS_MENU_SAVE_RESULTS=परिणाम CSV/JSON में सहेजें..
 IDS_MENU_SCAN_WSL_DISK=WSL डिस्क की सामग्री दिखाएँ
 IDS_MENU_SEARCH=खोजें... (&S)
 IDS_MENU_SELECT_CLOUD=क्लाउड स्टोरेज चुनें (&C)...
+IDS_MENU_SELECT_IN_TREE=सभी फ़ाइलों में चुनें (&A)
 IDS_MENU_SELECT_PARENT=पैरेंट चुनें (&P)
 IDS_MENU_SELECT=लक्ष्य चुनें... (&E)
 IDS_MENU_SET_DATES=फ़ोल्डर की तारीख़ें अंतिम बदलाव के अनुसार बदलें
