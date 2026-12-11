@@ -142,11 +142,11 @@ std::wregex CFiltering::CompilePattern(const std::wstring& pattern, const bool u
 {
     // In regex mode, normalize lone backslashes in path-based patterns so
     // users can type V:\Folder without having to escape the path separators.
-    const std::wstring normalized = useRegex && pathFilter ? NormalizePathRegex(pattern) : pattern;
+    std::wstring expression = useRegex ? (pathFilter ? NormalizePathRegex(pattern) : pattern) :
+        GlobToRegex(pattern, false);
 
     // Directory filters apply to the directory itself and everything below it, whatever characters names contain.
     const bool remote = IsRemotePattern(pattern);
-    std::wstring expression = useRegex ? normalized : GlobToRegex(normalized, false);
     if (pathFilter)
     {
         if (HasUnescapedTrailingDollar(expression)) expression.pop_back();
@@ -177,15 +177,15 @@ void CFiltering::CompileFilters()
     IncludeDirsMatchDescendants = true;
 
     for (const auto& [optionString, optionRegex] : {
-        std::pair{COptions::FilteringExcludeDirs.Obj(), std::ref(ExcludeDirsRegex)},
-        std::pair{COptions::FilteringExcludeFiles.Obj(), std::ref(ExcludeFilesRegex)},
-        std::pair{COptions::FilteringIncludeDirs.Obj(), std::ref(IncludeDirsRegex)},
-        std::pair{COptions::FilteringIncludeFiles.Obj(), std::ref(IncludeFilesRegex)}})
+        std::pair{std::cref(COptions::FilteringExcludeDirs.Obj()), std::ref(ExcludeDirsRegex)},
+        std::pair{std::cref(COptions::FilteringExcludeFiles.Obj()), std::ref(ExcludeFilesRegex)},
+        std::pair{std::cref(COptions::FilteringIncludeDirs.Obj()), std::ref(IncludeDirsRegex)},
+        std::pair{std::cref(COptions::FilteringIncludeFiles.Obj()), std::ref(IncludeFilesRegex)}})
     {
         const bool isIncludeDirs = &optionRegex.get() == &IncludeDirsRegex;
         const bool isExcludeDirs = &optionRegex.get() == &ExcludeDirsRegex;
         const bool isPathFilter = isIncludeDirs || isExcludeDirs;
-        for (const auto& token : FilterPatterns(optionString))
+        for (const auto& token : FilterPatterns(optionString.get()))
         {
             try
             {
