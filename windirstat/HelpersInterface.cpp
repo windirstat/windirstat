@@ -750,17 +750,18 @@ std::wstring GetAppTitle()
 
 std::wstring GetAppFileName(const std::wstring& ext)
 {
-    std::wstring s(MAX_PATH, wds::chrNull);
-    ::GetModuleFileName(nullptr, s.data(), MAX_PATH);
-    s.resize(wcslen(s.data()));
+    static const std::wstring path = [] {
+        std::wstring buffer(MAX_PATH, wds::chrNull);
+        DWORD length;
+        while ((length = GetModuleFileName(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()))) == buffer.size())
+            buffer.resize(buffer.size() * 2);
+        buffer.resize(length);
+        return buffer;
+    }();
 
-    // optional substitute extension
-    if (!ext.empty())
-    {
-        return std::filesystem::path(s).replace_extension(ext);
-    }
-
-    return s;
+    // Substitute the extension when requested.
+    if (!ext.empty()) return std::filesystem::path(path).replace_extension(ext);
+    return path;
 }
 
 std::wstring GetAppFolder()
