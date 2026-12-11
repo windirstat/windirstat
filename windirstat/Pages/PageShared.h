@@ -88,8 +88,8 @@ protected:
     {
         Stage([&setting, value = std::move(value)] mutable { setting.Obj() = std::move(value); });
     }
-    void Stage(std::function<void()> commit) { m_pending.push_back(std::move(commit)); }
-    void StageEffect(std::function<void()> effect) { m_effects.push_back(std::move(effect)); }
+    void Stage(std::move_only_function<void()> commit) { m_pending.push_back(std::move(commit)); }
+    void StageEffect(std::move_only_function<void()> effect) { m_effects.push_back(std::move(effect)); }
     virtual std::optional<ValidationError> PrepareSettings() = 0;
     std::optional<ValidationError> PrepareApply() final;
     void CommitApply() final;
@@ -104,8 +104,8 @@ protected:
 
 private:
     bool m_initialized = false;
-    std::vector<std::function<void()>> m_pending;
-    std::vector<std::function<void()>> m_effects;
+    std::vector<std::move_only_function<void()>> m_pending;
+    std::vector<std::move_only_function<void()>> m_effects;
 
 public:
     static std::span<const RouteEntry> Routes();
