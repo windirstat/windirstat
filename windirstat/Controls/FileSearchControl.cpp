@@ -49,23 +49,23 @@ bool SearchCriteria::MatchesSize(const CItem* item) const
 
 bool SearchCriteria::Matches(const CItem* item, const std::wregex& termRegex) const
 {
-    // Apply the size range before the name match, since it is the cheaper test.
+    // Apply type and size filters before decoding remote names or matching a pattern.
     const bool typeWanted = (includeFiles && item->IsTypeOrFlag(IT_FILE)) ||
         (includeFolders && item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY));
-    if (!MatchesSize(item) || !typeWanted) return false;
+    if (!typeWanted || !MatchesSize(item)) return false;
 
-    // Check for match
-    const std::wstring remoteName = item->IsTypeOrFlag(ITF_REMOTE) ? item->GetName() : std::wstring{};
-    const auto nameView = item->IsTypeOrFlag(ITF_REMOTE) ? std::wstring_view(remoteName) : item->GetNameView();
-    const bool isMatch = term.empty() || (wholePhrase ?
-        std::regex_match(nameView.begin(), nameView.end(), termRegex) :
-        std::regex_search(nameView.begin(), nameView.end(), termRegex));
+    if (!term.empty())
+    {
+        const bool remote = item->IsTypeOrFlag(ITF_REMOTE);
+        const std::wstring remoteName = remote ? item->GetName() : std::wstring{};
+        const auto name = remote ? std::wstring_view(remoteName) : item->GetNameView();
+        if (!(wholePhrase ? std::regex_match(name.begin(), name.end(), termRegex) :
+            std::regex_search(name.begin(), name.end(), termRegex))) return false;
+    }
 
-    // Resolving an owner queries the security descriptor of a single item, which is
-    // far more expensive than anything above, so it is only asked for once the item
-    // has survived every other condition
-    return isMatch && (owner.empty() || FindStringOrdinal(FIND_FROMSTART,
-        item->GetOwner(true).c_str(), -1, owner.c_str(), -1, TRUE) >= 0);
+    // Query the security descriptor only after the cheaper filters have passed.
+    return owner.empty() || FindStringOrdinal(FIND_FROMSTART,
+        item->GetOwner(true).c_str(), -1, owner.c_str(), -1, TRUE) >= 0;
 }
 
 void CFileSearchControl::ProcessSearch(CItem* item, const SearchCriteria& criteria)
