@@ -146,6 +146,13 @@ function Test-ReportRoundTrip {
     Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $refreshed = Save-AppReport $app 'refreshed'
     Assert-ScanSnapshot $refreshed (Get-DiskSnapshot $root) $root -Physical
+
+    if ($Case.Format -eq 'json') {
+        $path = Join-Path $Context.Root 'saved.json'
+        [IO.File]::WriteAllText($path, [IO.File]::ReadAllText($path).TrimEnd().TrimEnd(']'))
+        $partial = Start-TestApp -Runner $runner -Report $path -Hidden
+        Assert-True (-not (Get-AppCommandState $partial 'ID_SAVE_RESULTS').Enabled) 'Reject an interrupted JSON report'
+    }
 }
 
 function Test-QuietFailure {

@@ -460,30 +460,23 @@ static CItem* LoadResultsJson(std::ifstream& reader)
     // Read each object in the array
     while (JsonReadObject(reader, obj))
     {
-        std::wstring fieldValues[FIELD_COUNT];
+        std::wstring fields[FIELD_COUNT];
         for (auto& [key, val] : obj)
         {
             if (const auto it = keyToField.find(key); it != keyToField.end())
-                fieldValues[it->second] = std::move(val);
+                fields[it->second] = std::move(val);
         }
 
-        // Validate minimum required fields
-        if (fieldValues[FIELD_NAME].empty()) { delete newroot; return nullptr; }
-
-        if (!BuildAndAttachItem(fieldValues[FIELD_NAME], fieldValues[FIELD_ATTRIBUTES_WDS],
-            fieldValues[FIELD_LAST_CHANGE], fieldValues[FIELD_SIZE_PHYSICAL],
-            fieldValues[FIELD_SIZE_LOGICAL], fieldValues[FIELD_INDEX],
-            fieldValues[FIELD_ATTRIBUTES], fieldValues[FIELD_FILES],
-            fieldValues[FIELD_FOLDERS], newroot, parentMap,
-            fieldValues[FIELD_SCAN_OUTCOME], fieldValues[FIELD_SCAN_ERROR]))
-        {
-            delete newroot;
-            return nullptr;
-        }
+        // Each row must describe a named item that can be attached to the tree.
+        if (fields[FIELD_NAME].empty() || !BuildAndAttachItem(fields[FIELD_NAME], fields[FIELD_ATTRIBUTES_WDS],
+            fields[FIELD_LAST_CHANGE], fields[FIELD_SIZE_PHYSICAL], fields[FIELD_SIZE_LOGICAL], fields[FIELD_INDEX],
+            fields[FIELD_ATTRIBUTES], fields[FIELD_FILES], fields[FIELD_FOLDERS], newroot, parentMap,
+            fields[FIELD_SCAN_OUTCOME], fields[FIELD_SCAN_ERROR]))
+            reader.setstate(std::ios::failbit);
     }
 
+    if (!reader) { delete newroot; return nullptr; }
     FinalizeImportedResults(newroot);
-
     return newroot;
 }
 
