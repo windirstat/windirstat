@@ -189,6 +189,17 @@ static std::string QuoteAndConvert(const std::wstring_view inc)
 
 // ── shared item-construction helper ─────────────────────────────────────────
 
+// Reports omit file hash flags, leaving this bit available for a folder's own enumeration failure.
+static constexpr ITEMTYPE ReportOwnScanError = ITHASH_SKIP;
+
+static ITEMTYPE ReportItemType(const CItem* item)
+{
+    const auto type = item->GetRawType() & ~ITF_HARDLINK & ~ITHASH_MASK & ~ITF_EXTDATA;
+    if ((type & ITF_SCANERROR) && item->GetScanResult().outcome != ScanOutcome::Complete)
+        return type | ReportOwnScanError;
+    return type;
+}
+
 static void FinalizeImportedResults(CItem* root)
 {
     // Reconstruct known local bytes and scan outcomes after processing each folder's children.
@@ -202,9 +213,11 @@ static void FinalizeImportedResults(CItem* root)
         }
         item->SortItemsBySize(COptions::TreeMapUseLogical);
 
-        // An incomplete flag belongs to this folder when none of its children account for it.
-        const bool partial = item->IsTypeOrFlag(ITF_SCANERROR) && std::ranges::none_of(item->GetChildren(),
-            [](const CItem* child) { return child->IsTypeOrFlag(ITF_SCANERROR); });
+        // Older reports only identify a folder's own failure when no child accounts for it.
+        const bool partial = item->IsTypeOrFlag(ITF_SCANERROR) &&
+            (item->IsTypeOrFlag(ReportOwnScanError) || std::ranges::none_of(item->GetChildren(),
+                [](const CItem* child) { return child->IsTypeOrFlag(ITF_SCANERROR); }));
+        item->SetFlag(ReportOwnScanError, true);
         item->SetScanResult({ partial ? ScanOutcome::Partial : ScanOutcome::Complete, {} });
         item->ReconcileScanResult();
     }
@@ -574,7 +587,7 @@ static bool SaveResultsCsv(std::ofstream& outf, const std::vector<const CItem*>&
     return SaveCsv(outf, cols, items, false, [&](const CItem* item, std::string& buffer)
     {
         const bool nonPathItem = item->IsTypeOrFlag(IT_MYCOMPUTER);
-        const ITEMTYPE itemType = item->GetRawType() & ~ITF_HARDLINK & ~ITHASH_MASK & ~ITF_EXTDATA;
+        const ITEMTYPE itemType = ReportItemType(item);
         const auto adjIt = adjustedSizes.find(item);
         const auto adjustedSize = adjIt != adjustedSizes.end() ? adjIt->second : 0;
         // MTP indices are process-local path registrations and must not be serialized
@@ -625,7 +638,7 @@ static bool SaveResultsJson(std::ofstream& outf,
     return SaveJson(outf, cols, items, [&](const CItem* item, const auto& keys, std::string& buffer)
     {
         const bool nonPathItem = item->IsTypeOrFlag(IT_MYCOMPUTER);
-        const ITEMTYPE itemType = item->GetRawType() & ~ITF_HARDLINK & ~ITHASH_MASK & ~ITF_EXTDATA;
+        const ITEMTYPE itemType = ReportItemType(item);
         const auto adjIt = adjustedSizes.find(item);
         const auto adjustedSize = adjIt != adjustedSizes.end() ? adjIt->second : 0;
         // MTP indices are process-local path registrations and must not be serialized

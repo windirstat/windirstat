@@ -158,6 +158,30 @@ function Test-ReportRoundTrip {
     Assert-True (-not (Get-AppCommandState $invalidApp 'ID_SAVE_RESULTS').Enabled) "Reject the malformed $($Case.Format)"
 }
 
+function Test-ReportPartialRefresh {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    New-TestFile (Join-Path $root 'child\file.bin') 101 | Out-Null
+    $runner = New-TestRunner
+    $rows = Invoke-ScanReport $runner @($root) 'source'
+    # The root has its own failure and the child carries the legacy incomplete flag.
+    $rows[0].'WinDirStat Attributes' = '0x30014004'
+    $rows[1].'WinDirStat Attributes' = '0x20004004'
+    $rows | Export-Csv -LiteralPath (Join-Path $Context.Root 'partial.csv') -NoTypeInformation -Encoding utf8
+    $app = Start-TestApp -Runner $runner -Report 'partial.csv'
+    Save-AppReport $app 'saved' -Format $Case.Format | Out-Null
+    Stop-TestApp $app
+
+    $app = Start-TestApp -Runner $runner -Report "saved.$($Case.Format)" -Roots @($root + ' (Scan Incomplete)')
+    Select-AppRows $app (Get-AppList $app -AllFiles) @('child (Scan Incomplete)')
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
+    $refreshed = Save-AppReport $app 'refreshed' -Format $Case.Format
+    Assert-True (-not (Test-ReportIncomplete $refreshed[1])) 'The refreshed child is complete'
+    Assert-True (Test-ReportIncomplete $refreshed[0]) 'The untouched root retains its own failure'
+    Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
+    Assert-True (-not (Test-ReportIncomplete (Save-AppReport $app 'complete')[0])) 'A full scan clears the failure'
+}
+
 function Test-QuietFailure {
     param($Context, $Case)
     $root = New-TestTree
@@ -394,6 +418,8 @@ foreach ($format in 'csv', 'json') {
     Register-Scenario "reports.roundtrip.$format" Reports `
         'Saved models survive external changes and refresh to current disk state' `
         Test-ReportRoundTrip -Tags Desktop,Persistence,External -Requires Windows,Desktop -Data @{ Format = $format }
+    Register-Scenario "reports.partial-refresh.$format" Reports 'A child refresh preserves a saved root failure' `
+        Test-ReportPartialRefresh -Tags Desktop,Persistence -Requires Windows,Desktop -Data @{ Format = $format }
     Register-Scenario "reports.malformed-type.$format" Reports 'Reject pointer-backed nodes in external reports' `
         Test-MalformedReportType -Tags External -Data @{ Format = $format }
 }
