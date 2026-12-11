@@ -197,14 +197,13 @@ bool Localization::LoadExternalLanguage(const LCTYPE lcttype, const LCID lcid)
 bool Localization::LoadFile(const std::wstring& file)
 {
     // Open the file
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return {};
+    std::ifstream f(file, std::ios::binary | std::ios::ate);
+    const std::streamoff size = f.tellg();
+    if (size <= 0 || size > std::numeric_limits<int>::max()) return false;
 
-    const std::vector b((std::istreambuf_iterator(f)), {});
-    if (b.empty()) return {};
-
-    // Process the data
-    return CrackStrings(ConvertToWideString({ b.data(), b.size() }));
+    // Process the data after reading the complete file.
+    std::string data(static_cast<size_t>(size), '\0');
+    return f.seekg(0) && f.read(data.data(), size) && CrackStrings(ConvertToWideString(data));
 }
 
 std::wstring Localization::ConvertToWideString(const std::string_view & sv)
