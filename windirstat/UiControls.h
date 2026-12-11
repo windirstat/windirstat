@@ -51,7 +51,7 @@ public:
     std::pair<int, int> GetSel() const { const DWORD selection = static_cast<DWORD>(SendNativeMessage(EM_GETSEL)); return { LOWORD(selection), HIWORD(selection) }; }
 };
 
-class CComboBox final : public CWnd
+class CComboBox : public CWnd
 {
 public:
     bool Create(const DWORD dwStyle, const RECT& rect, CWnd* pParentWnd, const UINT nID)
