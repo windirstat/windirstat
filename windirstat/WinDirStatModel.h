@@ -108,7 +108,7 @@ public:
     bool IsZoomed() const { return GetZoomItem() != GetRootItem(); }
 
     void SetHighlightExtension(const std::wstring& ext, bool unregistered = false);
-    std::wstring GetHighlightExtension() const { return m_highlightExtension; }
+    const std::wstring& GetHighlightExtension() const noexcept { return m_highlightExtension; }
     bool IsHighlightUnregistered() const { return m_highlightUnregistered; }
     const std::unordered_set<std::wstring>& GetHighlightExtensions() const { return m_highlightExtensions; }
 
