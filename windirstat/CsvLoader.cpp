@@ -83,7 +83,7 @@ enum : std::uint8_t
 };
 
 // Read one object's recognized fields, keeping the first occurrence of each key.
-static bool JsonReadObject(std::istream& in, const std::unordered_map<std::wstring, size_t>& columns,
+static bool JsonReadObject(std::istream& in, const std::unordered_map<std::string, size_t>& columns,
     std::wstring (&fields)[FIELD_COUNT])
 {
     std::array<bool, FIELD_COUNT> seen{};
@@ -102,8 +102,7 @@ static bool JsonReadObject(std::istream& in, const std::unordered_map<std::wstri
         const char* keyStart = p + 1;
         const char* colon = strchr(keyStart, ':');
         if (!colon) continue;
-        const auto field = columns.find(Localization::ConvertToWideString(JsonUnescape(
-            std::string_view(keyStart, colon))));
+        const auto field = columns.find(JsonUnescape(std::string_view(keyStart, colon)));
         if (field == columns.end() || std::exchange(seen[field->second], true)) continue;
 
         // Parse value (string or bare numeric)
@@ -419,9 +418,9 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
 static CItem* LoadResultsJson(std::ifstream& reader)
 {
     // Build the same column-name → field-index mapping reused from CSV
-    std::unordered_map<std::wstring, size_t> keyToField;
+    std::unordered_map<std::string, size_t> keyToField;
     for (auto [index, name] : std::views::enumerate(GetScanColumns()))
-        keyToField.emplace(std::move(name), static_cast<size_t>(index));
+        keyToField.emplace(WideToUtf8(name), static_cast<size_t>(index));
 
     CItem* newroot = nullptr;
     std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> parentMap;
