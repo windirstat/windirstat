@@ -184,7 +184,6 @@ bool CFileWatcherControl::SetQuickFilter(const std::wstring& pattern)
     const auto* selected = GetFirstSelectedItem();
     m_quickFilter = std::move(filter);
     DeleteAllItems();
-    for (const auto& item : m_history) if (item->IsVisible()) item->SetVisible(this, false);
     for (auto* item : items) static_cast<CWatcherItem*>(item)->SetVisible(this, true);
     InsertSortedListItems(items);
 
