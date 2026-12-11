@@ -159,7 +159,7 @@ int CStorageAnalyticsView::OnCreate(const LPCREATESTRUCT lpCreateStruct)
             tier.editThreshold->SetText(std::to_wstring(static_cast<int>(defDays)));
         }
         double defCost = (i < numDefaults) ? defaultCosts[i] : (defaultCosts.back() / static_cast<double>(i - (numDefaults - 2)));
-        tier.editCost->SetText(std::format(L"{:.2f}", defCost));
+        tier.editCost->SetText(std::format(L"{}", defCost));
     }
 
     DarkMode::AdjustControls(m_hWnd);
