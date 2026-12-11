@@ -407,8 +407,8 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
         }
     }
 
+    if (reader.bad() || !reader.eof()) { delete newroot; return nullptr; }
     FinalizeImportedResults(newroot);
-
     return newroot;
 }
 
