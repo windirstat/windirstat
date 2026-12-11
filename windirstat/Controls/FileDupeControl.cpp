@@ -226,6 +226,7 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
     }
 
     // Detach visible rows once, then compact each surviving group's children and the root.
+    if (removed.empty()) return;
     OnItemsRemoved(removed);
     for (auto* parent : m_nodeTracker | std::views::values) parent->RemoveDupeItemChildren(removed);
     m_rootItem->RemoveDupeItemChildren(removed);
