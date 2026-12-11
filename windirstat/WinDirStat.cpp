@@ -131,12 +131,12 @@ COLORREF CDirStatApp::GetAlternativeColor(const COLORREF clrDefault, const std::
 {
     // Open the explorer key
     CRegKey key;
-    key.Open(HKEY_CURRENT_USER, wds::strExplorerKey, KEY_READ);
+    if (key.Open(HKEY_CURRENT_USER, wds::strExplorerKey, KEY_READ) != ERROR_SUCCESS) return clrDefault;
 
     // Try to read the REG_BINARY value
     COLORREF x;
     DWORD cbValue = sizeof(x);
-    if (ERROR_SUCCESS == key.QueryBinaryValue(which.c_str(), &x, &cbValue))
+    if (key.QueryBinaryValue(which.c_str(), &x, &cbValue) == ERROR_SUCCESS && cbValue == sizeof(x))
     {
         // Return the read value upon success
         return x;
