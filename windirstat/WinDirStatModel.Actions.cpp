@@ -1402,7 +1402,8 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         }
 
         // Recompute ancestor completeness after branch refreshes without hiding untouched failures.
-        CItem::ReconcileScanResults(GetRootItem(), stopReason == Stop);
+        for (auto* folder : CItem::CollectFolders(GetRootItem()) | std::views::reverse)
+            folder->ReconcileScanResult(stopReason == Stop);
         constexpr size_t maxReported = 10;
         std::wstring scanErrors;
         std::unordered_set<std::wstring> reported;

@@ -200,25 +200,18 @@ static constexpr std::array<std::wstring_view, 7> scanOutcomes =
 
 static void FinalizeImportedResults(CItem* root)
 {
-    if (root == nullptr) return;
-    std::vector<CItem*> items{ root };
-    for (size_t i = 0; i < items.size(); ++i)
-        if (!items[i]->IsLeaf()) for (auto* child : items[i]->GetChildren())
-            if (!child->IsLeaf()) items.push_back(child);
-
-    // Reconstruct known local bytes under mixed containers whose exported physical total is unknown.
-    for (auto* item : items | std::views::reverse)
+    // Reconstruct known local bytes and scan outcomes after processing each folder's children.
+    for (auto* item : CItem::CollectFolders(root) | std::views::reverse)
     {
-        if (!item->HasSizePhysical() && !item->IsLeaf())
+        if (!item->HasSizePhysical())
         {
             ULONGLONG physical = 0;
             for (const auto* child : item->GetChildren()) physical += child->GetSizePhysicalRaw();
             item->SetSizePhysical(physical);
         }
-        if (!item->IsLeaf())
-            item->SortItemsBySize(COptions::TreeMapUseLogical);
+        item->SortItemsBySize(COptions::TreeMapUseLogical);
+        item->ReconcileScanResult();
     }
-    CItem::ReconcileScanResults(root);
 }
 
 // Build a CItem from decoded field values, attach to tree, and register in parentMap
