@@ -398,7 +398,7 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
             {
                 return target->SameConnection(other) && other.prefix.starts_with(target->prefix);
             });
-            remote.push_back(*target);
+            remote.push_back(std::move(*target));
             continue;
         }
         const bool isMtp = FinderMtp::IsPath(path);
@@ -423,7 +423,7 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
     }
 
     std::vector<std::wstring> paths;
-    paths.reserve(roots.size());
+    paths.reserve(roots.size() + remote.size());
     for (auto& [path, key] : roots) paths.emplace_back(std::move(path));
     for (const auto& target : remote) paths.push_back(target.ToString());
     return paths;
