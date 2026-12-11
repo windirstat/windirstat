@@ -104,7 +104,8 @@ std::vector<CItemPerm*> CFilePermsControl::ScanItems(const std::vector<const CIt
         std::atomic<size_t> cursor = 0;
         std::mutex resultsMutex;
         std::vector<std::jthread> workers;
-        for (int t = 0, n = std::clamp<int>(COptions::ScanningThreads, 1, MAX_SCANNING_THREADS); t < n; t++)
+        const size_t limit = std::clamp<int>(COptions::ScanningThreads, 1, MAX_SCANNING_THREADS);
+        for (size_t t = 0; t < std::min(limit, items.size()); ++t)
         {
             workers.emplace_back([&]
             {
