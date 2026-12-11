@@ -73,9 +73,9 @@ std::wstring CItemDupe::GetHashAndExtensions() const
     std::unordered_set<std::wstring> extensionsSet;
     for (const auto& child : m_children)
     {
-        const auto & ext = child->m_item->GetExtension();
-        if (ext.empty()) extensionsSet.emplace(L".???");
-        else extensionsSet.emplace(ext);
+        auto extension = child->m_item->GetExtension();
+        if (extension.empty()) extension = L".???";
+        extensionsSet.insert(std::move(extension));
     }
 
     // Create list of comma and space delimited extensions
@@ -83,19 +83,12 @@ std::wstring CItemDupe::GetHashAndExtensions() const
     for (const auto& extension : extensionsSet)
     {
         // Limit number of characters to reasonable amount
-        if (extension.size() +
-            extensions.size() > 128) break;
-
-        extensions.append(extension);
-        extensions.append(L", ");
+        if (extension.size() + extensions.size() > 128) break;
+        extensions.append(extension).append(L", ");
     }
 
-    // Remove the last two delimiters
-    if (!extensions.empty())
-    {
-        extensions.pop_back();
-        extensions.pop_back();
-    }
+    // Remove the trailing separator.
+    if (!extensions.empty()) extensions.resize(extensions.size() - 2);
 
     // Format string as Hash (.exta, .extb)
     m_caption = m_hashString + L" (" + extensions + L")";
