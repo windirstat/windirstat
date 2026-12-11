@@ -84,10 +84,9 @@ enum : std::uint8_t
 
 // Read one object's recognized fields, keeping the first occurrence of each key.
 static bool JsonReadObject(std::istream& in, const std::unordered_map<std::string, size_t>& columns,
-    std::wstring (&fields)[FIELD_COUNT])
+    std::wstring (&fields)[FIELD_COUNT], std::string& linebuf)
 {
     std::array<bool, FIELD_COUNT> seen{};
-    std::string linebuf;
     while (std::getline(in, linebuf))
     {
         // Trim leading whitespace
@@ -438,7 +437,7 @@ static CItem* LoadResultsJson(std::ifstream& reader)
     for (;;)
     {
         std::wstring fields[FIELD_COUNT];
-        if (!JsonReadObject(reader, keyToField, fields)) break;
+        if (!JsonReadObject(reader, keyToField, fields, linebuf)) break;
 
         // Each row must describe a named item that can be attached to the tree.
         if (!BuildAndAttachItem(fields[FIELD_NAME], fields[FIELD_ATTRIBUTES_WDS],
