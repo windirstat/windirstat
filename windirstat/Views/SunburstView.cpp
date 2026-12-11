@@ -88,7 +88,7 @@ void CSunburstView::DrawHover(CDC* pDC)
 
 void CSunburstView::DrawSelection(CDC* pDC)
 {
-    const auto& items = CWinDirStatModel::Get()->GetAllSelected();
+    const auto items = CWinDirStatModel::Get()->GetSelectedItemsView();
     m_selectionOutlineItems.clear();
     m_selectionOutlineItems.reserve(items.size());
     for (const CItem* item : items)

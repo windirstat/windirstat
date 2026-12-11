@@ -190,7 +190,7 @@ void CFlameGraphView::DrawHover(CDC* pdc)
 
 void CFlameGraphView::DrawSelection(CDC* pdc)
 {
-    const auto& items = CWinDirStatModel::Get()->GetAllSelected();
+    const auto items = CWinDirStatModel::Get()->GetSelectedItemsView();
     for (const CItem* item : items)
     {
         HighlightSelectedItem(pdc, GetDisplayItem(item), items.size() == 1);

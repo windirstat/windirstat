@@ -111,7 +111,7 @@ void CTreeMapView::DrawHover(CDC* pdc)
 
 void CTreeMapView::DrawSelection(CDC* pdc)
 {
-    for (const auto& selectedItems = CWinDirStatModel::Get()->GetAllSelected(); const CItem* item : selectedItems)
+    for (const auto selectedItems = CWinDirStatModel::Get()->GetSelectedItemsView(); const CItem* item : selectedItems)
     {
         // Ignore if not a child of the current zoomed item
         if (!CWinDirStatModel::Get()->GetZoomItem()->IsAncestorOf(item)) continue;
