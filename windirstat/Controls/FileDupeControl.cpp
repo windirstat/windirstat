@@ -86,9 +86,9 @@ void CFileDupeControl::ProcessDuplicate(CItem* item, BlockingQueue<CItem*>* queu
             continue;
         }
 
-        // Add this hash to the tracker
+        // Only a new group takes the digest, so a matching key stays available for publishing duplicates.
         HashKey key{ size, std::move(hash) };
-        auto& entry = m_hashTrackers[level][key];
+        auto& entry = m_hashTrackers[level].try_emplace(std::move(key)).first->second;
         entry.emplace_back(itemToHash);
         if (entry.size() < 2) continue;
 
