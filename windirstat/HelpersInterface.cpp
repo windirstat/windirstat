@@ -138,7 +138,8 @@ std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
     const LCID lcid = COptions::GetLocaleForFormatting();
 
     std::array<WCHAR, 64> date;
-    GetDateFormat(lcid, DATE_SHORTDATE, &st, nullptr, date.data(), std::ssize(date));
+    const int dateSize = GetDateFormat(lcid, DATE_SHORTDATE, &st, nullptr, date.data(), std::ssize(date));
+    if (dateSize == 0) return {};
 
     const bool showSeconds = seconds || COptions::ShowTimeSeconds;
     const DWORD timeFlags = showSeconds ? 0 : TIME_NOSECONDS;
@@ -178,7 +179,7 @@ std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
     }
     time.pop_back();
 
-    return std::wstring(date.data()) + L"  " + time;
+    return std::wstring(date.data(), dateSize - 1) + L"  " + time;
 }
 
 static constexpr struct { DWORD flag; wchar_t code; } attributeCodes[] =
