@@ -230,7 +230,8 @@ std::wstring StorageSource::ItemPath(const CItem* item)
         result += part->GetNameView();
         if (part->IsTypeOrFlag(IT_DIRECTORY)) result += L'/';
     }
-    return result.append(options);
+    result.append(options);
+    return result;
 }
 
 static std::mutex remoteCredentialsMutex;
