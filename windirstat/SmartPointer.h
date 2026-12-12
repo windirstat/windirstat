@@ -6,23 +6,16 @@
 
 #pragma once
 
-//
-// SmartPointer<T, Cleanup>. Custom template for WinAPI resource cleanup.
-// Automatically invokes the provided cleanup callable in its destructor.
-//
-// Cleanup is a second template parameter so the callable is stored directly
-// with no std::function overhead. CTAD deduces both T and Cleanup from the
-// constructor arguments, so most call sites need no explicit template args:
-//   SmartPointer handle(CloseHandle, CreateFile(...));
-//   SmartPointer pidl(CoTaskMemFree, pidlValue);
-//
+// Own a Windows resource and store its cleanup callable directly.
+// The constructor deduces both types from calls such as SmartPointer handle(CloseHandle, rawHandle).
+// Both nullptr and INVALID_HANDLE_VALUE are exempt from cleanup.
 template <typename T, typename Cleanup = void(*)(T) noexcept>
 class SmartPointer final
 {
 public:
 
-    SmartPointer(const SmartPointer&) = delete; // non-copyable
-    T operator=(const SmartPointer& lp) = delete; // copy assignment forbidden
+    SmartPointer(const SmartPointer&) = delete;
+    SmartPointer& operator=(const SmartPointer&) = delete;
 
     SmartPointer(Cleanup cleanup, T data = T{}) : m_cleanup(cleanup), m_data(data) {}
 
@@ -31,23 +24,14 @@ public:
         Release();
     }
 
-    SmartPointer(SmartPointer&& src) noexcept
-    {
-        m_cleanup = src.m_cleanup;
-        m_data = src.m_data;
-        src.m_data = nullptr;
-    }
+    SmartPointer(SmartPointer&& src) noexcept : m_cleanup(src.m_cleanup), m_data(src.Detach()) {}
 
     SmartPointer& operator=(SmartPointer&& src) noexcept
     {
-        if (std::addressof(*this) != std::addressof(src))
-        {
-            Release();
-            m_cleanup = std::move(src.m_cleanup);
-            m_data = src.m_data;
-            src.m_data = nullptr;
-        }
-
+        if (std::addressof(*this) == std::addressof(src)) return *this;
+        Release();
+        m_cleanup = std::move(src.m_cleanup);
+        m_data = src.Detach();
         return *this;
     }
 
@@ -70,22 +54,17 @@ public:
         }
     }
 
-    T Detach() noexcept
-    {
-        const T data = m_data;
-        m_data = nullptr;
-        return data;
-    }
+    T Detach() noexcept { return std::exchange(m_data, nullptr); }
 
-    T operator=(T lp) noexcept
+    T operator=(T resource) noexcept
     {
         Release();
-        m_data = lp;
-        return m_data;
+        return m_data = resource;
     }
 
     operator T() const noexcept { return m_data; }
     decltype(auto) operator*(this auto&& self) noexcept { return (self.m_data); }
+    // Pass the address only to an output parameter after releasing any owned resource.
     T* operator&() noexcept { return &m_data; }
     T operator->() const noexcept { return m_data; }
     bool operator!() const noexcept { return m_data == nullptr; }

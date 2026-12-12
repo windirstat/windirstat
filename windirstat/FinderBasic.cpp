@@ -17,7 +17,6 @@ static const auto NtQueryDirectoryFile = reinterpret_cast<NtQueryDirectoryFileFn
 bool FinderBasic::FindNext()
 {
     const bool firstRun = (m_currentInfo == nullptr);
-    bool success = false;
     if (firstRun || m_currentInfo->NextEntryOffset == 0)
     {
         UNICODE_STRING uSearch
@@ -29,17 +28,23 @@ bool FinderBasic::FindNext()
 
         constexpr auto LOCAL_BUFFER_SIZE = static_cast<ULONG>(4 * wds::Mi);
         constexpr auto REMOTE_BUFFER_SIZE = static_cast<ULONG>(64 * wds::Ki);
-        thread_local std::vector<LARGE_INTEGER> m_directoryInfo(LOCAL_BUFFER_SIZE / sizeof(LARGE_INTEGER));
-        constexpr auto FileFullDirectoryInformation = 2;
-        constexpr auto FileIdFullDirectoryInformation = 38;
+        thread_local std::vector<LARGE_INTEGER> directoryInfo(LOCAL_BUFFER_SIZE / sizeof(LARGE_INTEGER));
+        constexpr auto FileFullDirectoryInformation = static_cast<FILE_INFORMATION_CLASS>(2);
+        constexpr auto FileIdFullDirectoryInformation = static_cast<FILE_INFORMATION_CLASS>(38);
         IO_STATUS_BLOCK IoStatusBlock{};
 
+        const auto queryDirectory = [&](const FILE_INFORMATION_CLASS infoClass)
+        {
+            const ULONG bufferSize = m_context->IsRemoteVolume ? REMOTE_BUFFER_SIZE : LOCAL_BUFFER_SIZE;
+            return NtQueryDirectoryFile(m_handle, nullptr, nullptr, nullptr, &IoStatusBlock,
+                directoryInfo.data(), bufferSize, infoClass, false, uSearch.Length ? &uSearch : nullptr, firstRun);
+        };
+        bool haveFileIdBuffer = false;
         std::call_once(m_context->InitOnce, [&]
         {
-            // Larger buffers fail on older network redirectors (issue #631).
+            // Some network redirectors reject directory queries larger than 64 KiB.
             m_context->IsRemoteVolume = m_isUncPath || (m_base.size() >= 3 && m_base[1] == L':' && m_base[2] == L'\\' &&
                 GetDriveType(m_base.substr(0, 3).c_str()) == DRIVE_REMOTE);
-            const ULONG bufferSize = m_context->IsRemoteVolume ? REMOTE_BUFFER_SIZE : LOCAL_BUFFER_SIZE;
 
             FILE_REMOTE_PROTOCOL_INFO protocolInfo = {};
             if (m_context->IsRemoteVolume &&
@@ -54,11 +59,9 @@ bool FinderBasic::FindNext()
 
             if (!m_isUncPath)
             {
-                const NTSTATUS status = NtQueryDirectoryFile(m_handle, nullptr, nullptr, nullptr, &IoStatusBlock,
-                    m_directoryInfo.data(), bufferSize,
-                    static_cast<FILE_INFORMATION_CLASS>(FileIdFullDirectoryInformation), false,
-                    (uSearch.Length > 0) ? &uSearch : nullptr, true);
-                m_context->SupportsFileId = (status == 0);
+                const NTSTATUS status = queryDirectory(FileIdFullDirectoryInformation);
+                m_context->SupportsFileId = status == 0;
+                haveFileIdBuffer = status == 0 && IoStatusBlock.Information != 0;
 
                 DWORD sectorsPerCluster, bytesPerSector, numberOfFreeClusters, totalNumberOfClusters;
                 if (GetDiskFreeSpace(m_base.c_str(), &sectorsPerCluster, &bytesPerSector,
@@ -69,24 +72,19 @@ bool FinderBasic::FindNext()
             }
         });
 
-        const ULONG bufferSize = m_context->IsRemoteVolume ? REMOTE_BUFFER_SIZE : LOCAL_BUFFER_SIZE;
-        const auto QueryDirectory = [&](const FILE_INFORMATION_CLASS infoClass)
-        {
-            return NtQueryDirectoryFile(m_handle, nullptr, nullptr, nullptr, &IoStatusBlock,
-                m_directoryInfo.data(), bufferSize, infoClass, false,
-                (uSearch.Length > 0) ? &uSearch : nullptr, firstRun);
-        };
-
         constexpr NTSTATUS STATUS_INVALID_INFO_CLASS = static_cast<NTSTATUS>(0xC0000003L);
         constexpr NTSTATUS STATUS_NOT_SUPPORTED = static_cast<NTSTATUS>(0xC00000BBL);
 
-        NTSTATUS status = QueryDirectory(static_cast<FILE_INFORMATION_CLASS>(
-            m_context->SupportsFileId ? FileIdFullDirectoryInformation : FileFullDirectoryInformation));
+        // Another finder can change the volume preference while this buffer is being consumed.
+        m_bufferHasFileId = haveFileIdBuffer || m_context->SupportsFileId;
+        NTSTATUS status = haveFileIdBuffer ? 0 : queryDirectory(
+            m_bufferHasFileId ? FileIdFullDirectoryInformation : FileFullDirectoryInformation);
 
         if (status == STATUS_INVALID_PARAMETER || status == STATUS_INVALID_INFO_CLASS || status == STATUS_NOT_SUPPORTED)
         {
             m_context->SupportsFileId = false;
-            status = QueryDirectory(static_cast<FILE_INFORMATION_CLASS>(FileFullDirectoryInformation));
+            m_bufferHasFileId = false;
+            status = queryDirectory(FileFullDirectoryInformation);
         }
 
         // Distinguish an exhausted directory from a failed or incomplete enumeration.
@@ -98,43 +96,33 @@ bool FinderBasic::FindNext()
             else SetError(error == ERROR_NO_MORE_FILES ? ERROR_FILE_NOT_FOUND : error);
             return false;
         }
-        m_currentInfo = std::assume_aligned<8>(reinterpret_cast<FILE_DIR_INFORMATION*>(m_directoryInfo.data()));
-        success = true;
+        m_currentInfo = std::assume_aligned<8>(reinterpret_cast<FILE_DIR_INFORMATION*>(directoryInfo.data()));
     }
     else
     {
-        m_currentInfo = std::assume_aligned<8>(ByteOffset<FILE_DIR_INFORMATION>(m_currentInfo, m_currentInfo->NextEntryOffset));
-        success = true;
+        const auto next = ByteOffset<FILE_DIR_INFORMATION>(m_currentInfo, m_currentInfo->NextEntryOffset);
+        m_currentInfo = std::assume_aligned<8>(next);
     }
 
-    if (success)
+    // Materialize the extended path only when a record needs an additional filesystem query.
     {
         std::optional<std::wstring> filePathLong;
         const auto GetFilePathLongCached = [&]() -> const std::wstring&
         {
-            if (!filePathLong.has_value()) filePathLong = GetFilePathLong();
-            return filePathLong.value();
+            if (!filePathLong) filePathLong = GetFilePathLong();
+            return *filePathLong;
         };
 
-        // handle unexpected trailing null on some file systems
-        const wchar_t* fileNamePtr = m_context->SupportsFileId ? m_currentInfo->IdInfo.FileName :
-            m_currentInfo->StandardInfo.FileName;
-        std::wstring_view fileName(fileNamePtr, m_currentInfo->FileNameLength / sizeof(WCHAR));
-        if (fileName.ends_with(L'\0')) fileName.remove_suffix(1);
+        // FileNameLength counts bytes and can include a trailing terminator on some filesystems.
+        const auto* name = m_bufferHasFileId ? m_currentInfo->IdInfo.FileName : m_currentInfo->StandardInfo.FileName;
+        size_t length = m_currentInfo->FileNameLength / sizeof(WCHAR);
+        if (length && name[length - 1] == L'\0') --length;
+        m_name.assign(name, length);
 
-        // copy name into local buffer
-        m_name.assign(fileName);
-
-        // special case for reparse points on the initial run since it will
-        // return the attributes on the destination folder and not the reparse
-        // point's own attributes that we want
+        // The first dot entry describes the target. Prefer the original reparse point's attributes.
         if (firstRun)
         {
-            // Use cached value passed in from previous capture
-            if (m_name == L".")
-            {
-                m_currentInfo->FileAttributes = m_initialAttributes;
-            }
+            if (m_name == L".") m_currentInfo->FileAttributes = m_initialAttributes;
 
             // Fallback if cached value was not passed
             if (m_currentInfo->FileAttributes == INVALID_FILE_ATTRIBUTES)
@@ -150,16 +138,10 @@ bool FinderBasic::FindNext()
             m_currentInfo->FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ?
             m_currentInfo->ReparsePointTag : 0;
 
-        // Mark WOF compressed file as compressed - this does not always
-        // seem to be set with WOF compressed files
-        if (m_reparseTag == IO_REPARSE_TAG_WOF)
-        {
-            m_currentInfo->FileAttributes |= FILE_ATTRIBUTE_COMPRESSED;
-        }
+        // WOF files can omit the compressed attribute even when their contents are compressed.
+        if (m_reparseTag == IO_REPARSE_TAG_WOF) m_currentInfo->FileAttributes |= FILE_ATTRIBUTE_COMPRESSED;
 
-        // NtQueryDirectoryFile returns IO_REPARSE_TAG_MOUNT_POINT for both volume mount
-        // points and junctions. Read the reparse data buffer to tell them apart so that
-        // junction-vs-mount-point exclusion options work correctly in all code paths.
+        // Mount points and junctions share a tag. The substitute path distinguishes them for filtering.
         if (m_reparseTag == IO_REPARSE_TAG_MOUNT_POINT && IsDirectory() &&
             m_name != L"." && m_name != L"..")
         {
@@ -182,17 +164,14 @@ bool FinderBasic::FindNext()
         // The WSL 9P redirector can replace a valid zero allocation with the logical
         // size. Drop impossible values, querying the current mount only when the cached
         // root capacity is exceeded. Zero-capacity filesystems have no disk-backed size.
-        if (m_context->VolumeCapacity.has_value() && !IsDirectory() &&
-            m_currentInfo->AllocationSize.QuadPart > 0 &&
-            static_cast<ULONGLONG>(m_currentInfo->AllocationSize.QuadPart) > m_context->VolumeCapacity.value())
+        const auto allocation = m_currentInfo->AllocationSize.QuadPart;
+        if (m_context->VolumeCapacity && !IsDirectory() && allocation > 0 &&
+            static_cast<ULONGLONG>(allocation) > *m_context->VolumeCapacity)
         {
             if (!m_baseCapacityQueried)
             {
                 m_baseCapacityQueried = true;
-                if (m_context->VolumeCapacity.value() == 0)
-                {
-                    m_baseCapacity = 0;
-                }
+                if (*m_context->VolumeCapacity == 0) m_baseCapacity = 0;
                 else
                 {
                     ULARGE_INTEGER baseCapacity;
@@ -200,24 +179,19 @@ bool FinderBasic::FindNext()
                         m_baseCapacity = baseCapacity.QuadPart;
                 }
             }
-            if (m_baseCapacity.has_value() &&
-                static_cast<ULONGLONG>(m_currentInfo->AllocationSize.QuadPart) > m_baseCapacity.value())
+            if (m_baseCapacity && static_cast<ULONGLONG>(allocation) > *m_baseCapacity)
             {
                 m_currentInfo->AllocationSize.QuadPart = 0;
-                if (m_baseCapacity.value() == 0) m_currentInfo->EndOfFile.QuadPart = 0;
+                if (*m_baseCapacity == 0) m_currentInfo->EndOfFile.QuadPart = 0;
             }
         }
 
-        // Correct physical size. Skip for UNC paths: GetCompressedFileSize issues
-        // IOCTLs (e.g. FileCompressionInformation) that some redirectors (RDP
-        // tsclient) do not implement and may block indefinitely.
-        if (m_currentInfo->FileAttributes != INVALID_FILE_ATTRIBUTES &&
-            !(m_currentInfo->FileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        // Avoid compression queries on UNC redirectors that may block on unsupported requests.
+        const DWORD attributes = m_currentInfo->FileAttributes;
+        if (!m_isUncPath && attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY) &&
             m_currentInfo->AllocationSize.QuadPart == 0 &&
-            !m_isUncPath &&
-            ((m_currentInfo->EndOfFile.QuadPart > m_context->ClusterSize ||
-             (m_currentInfo->FileAttributes & FILE_ATTRIBUTE_SPARSE_FILE) != 0) ||
-             (m_currentInfo->FileAttributes & FILE_ATTRIBUTE_COMPRESSED) != 0))
+            (m_currentInfo->EndOfFile.QuadPart > m_context->ClusterSize ||
+            (attributes & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED)) != 0))
         {
             DWORD highPart;
             if (const DWORD lowPart = GetCompressedFileSize(GetFilePathLongCached().c_str(), &highPart);
@@ -228,45 +202,38 @@ bool FinderBasic::FindNext()
             }
         }
 
-        // Correct logical size
-        if (m_currentInfo->EndOfFile.QuadPart == 0 &&
-            m_currentInfo->AllocationSize.QuadPart != 0)
+        // Query the logical length only when the record reports allocated bytes but no contents.
+        if (m_currentInfo->EndOfFile.QuadPart == 0 && m_currentInfo->AllocationSize.QuadPart != 0)
         {
             const SmartPointer handle(CloseHandle, CreateFile(GetFilePathLongCached().c_str(), FILE_READ_ATTRIBUTES,
                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                 OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
 
-            if (handle != INVALID_HANDLE_VALUE)
-            {
-                GetFileSizeEx(handle, &m_currentInfo->EndOfFile);
-            }
+            if (handle != INVALID_HANDLE_VALUE) GetFileSizeEx(handle, &m_currentInfo->EndOfFile);
         }
     }
 
-    if (success && !m_statMode && (m_name == L"." || m_name == L"..")) return FindNext();
-    if (success)
-    {
-        m_published = true;
-        if (m_statMode) m_result = { ScanOutcome::Complete, {} };
-    }
-    return success;
+    if (!m_statMode && (m_name == L"." || m_name == L"..")) return FindNext();
+    m_published = true;
+    if (m_statMode) m_result = { ScanOutcome::Complete, {} };
+    return true;
 }
 
 void FinderBasic::SetError(const DWORD error)
 {
     const bool missing = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
-    m_result = { m_published ? ScanOutcome::Partial : missing ? ScanOutcome::Missing : ScanOutcome::EnumerationError,
-        m_base + m_search + L": " + TranslateError(error) };
+    const auto failure = missing ? ScanOutcome::Missing : ScanOutcome::EnumerationError;
+    m_result = { m_published ? ScanOutcome::Partial : failure, m_base + m_search + L": " + TranslateError(error) };
 }
 
 bool FinderBasic::FindFile(const CItem* item)
 {
-    return FindFile(item->GetPath(), L"", item->GetAttributes());
+    return FindFile(item->GetPath(), {}, item->GetAttributes());
 }
 
-bool FinderBasic::FindFile(const std::wstring & strFolder, const std::wstring& strName, const DWORD attr)
+bool FinderBasic::FindFile(const std::wstring& folder, const std::wstring_view name, const DWORD attr)
 {
-    // initialize run
+    // Reset per-directory state while retaining the shared volume capabilities.
     m_initialAttributes = attr;
     m_currentInfo = nullptr;
     m_reparseTag = 0;
@@ -274,30 +241,31 @@ bool FinderBasic::FindFile(const std::wstring & strFolder, const std::wstring& s
     m_baseCapacityQueried = false;
     m_published = false;
     m_result = {};
-    m_base = strFolder;
-    m_search = strName;
 
-    // handle request to just get directory info
-    if (m_statMode && strName.empty())
+    // A metadata lookup can supply the full path or a separate folder and filename.
+    if (m_statMode && name.empty())
     {
-        const std::filesystem::path path(strFolder);
-        m_base = path.parent_path().wstring();
-        m_search = path.filename().wstring();
+        const std::filesystem::path path(folder);
+        m_base = path.parent_path().native();
+        m_search = path.filename().native();
+    }
+    else
+    {
+        m_base = folder;
+        m_search = name;
     }
 
-    // normalize any long-path prefix back to a clean Win32 path so m_base stays
-    // canonical for display and concatenation; the NT form is derived below
-    if (m_base.starts_with(s_longUNCPath)) m_base = L"\\\\" + m_base.substr(s_longUNCPath.length());
+    // Normalize display paths before deriving the native path for NtOpenFile.
+    if (m_base.starts_with(s_longUNCPath)) m_base.replace(0, s_longUNCPath.size(), L"\\\\");
     else if (m_base.starts_with(s_longPath)) m_base.erase(0, s_longPath.length());
 
-    // ensure base ends with a separator so concatenation with the name is exact
-    if (m_base.empty() || m_base.back() != L'\\') m_base += L'\\';
+    if (!m_base.ends_with(L'\\')) m_base += L'\\';
 
     // derive the NT-namespace path used to open the directory
     m_isUncPath = m_base.starts_with(L"\\\\");
-    if (m_isUncPath) m_baseNt = s_dosUNCPath.data() + m_base.substr(2);
+    if (m_isUncPath) m_baseNt.assign(s_dosUNCPath).append(m_base, 2);
     else if ((m_base.size() >= 3 && m_base[1] == L':' && m_base[2] == L'\\') ||
-        m_base.starts_with(L"Volume{")) m_baseNt = s_dosPath.data() + m_base;
+        m_base.starts_with(L"Volume{")) m_baseNt.assign(s_dosPath).append(m_base);
     else m_baseNt = m_base;
 
     UNICODE_STRING path
@@ -307,15 +275,11 @@ bool FinderBasic::FindFile(const std::wstring & strFolder, const std::wstring& s
         .Buffer = m_baseNt.data()
     };
 
-    // update object attributes object
     OBJECT_ATTRIBUTES attributes;
-    InitializeObjectAttributes(&attributes, nullptr, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
-    attributes.ObjectName = &path;
+    InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE, nullptr, nullptr);
 
-    // Close previous file handle if necessary
+    // Close the previous directory before handing the output slot to NtOpenFile.
     m_handle.Release();
-
-    // get an open file handle
     IO_STATUS_BLOCK statusBlock = {};
     if (const NTSTATUS status = NtOpenFile(&m_handle, FILE_LIST_DIRECTORY | SYNCHRONIZE,
         &attributes, &statusBlock, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -332,7 +296,7 @@ bool FinderBasic::FindFile(const std::wstring & strFolder, const std::wstring& s
 
 ULONGLONG FinderBasic::GetIndex() const
 {
-    return m_context->SupportsFileId ? m_currentInfo->IdInfo.FileId.QuadPart : 0;
+    return m_bufferHasFileId ? m_currentInfo->IdInfo.FileId.QuadPart : 0;
 }
 
 bool FinderBasic::HasIgnoredStream() const
@@ -344,13 +308,9 @@ bool FinderBasic::HasIgnoredStream() const
 
 bool FinderBasic::DoesFileExist(const std::wstring& folder, const std::wstring& file)
 {
-    const std::filesystem::path p = file.empty()
-        ? std::filesystem::path(folder)
-        : std::filesystem::path(folder) / file;
+    std::filesystem::path path(folder);
+    if (!file.empty()) path /= file;
 
-    // Use this method over GetFileAttributes() as GetFileAttributes() will
-    // return valid INVALID_FILE_ATTRIBUTES on locked files
-    return FinderBasic(true).FindFile(
-        p.parent_path().wstring(),
-        p.filename().wstring());
+    // A directory listing can confirm locked files even when querying their attributes fails.
+    return FinderBasic(true).FindFile(path.parent_path().native(), path.filename().native());
 }

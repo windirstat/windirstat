@@ -40,22 +40,16 @@ struct FinderMtpDeviceIds final
 
 static std::wstring FinderMtpPropertyString(IShellItem2* item, REFPROPERTYKEY key)
 {
-    // Copy the property before releasing its COM-allocated buffer.
-    PWSTR value = nullptr;
-    const HRESULT result = item ? item->GetString(key, &value) : E_POINTER;
-    std::wstring text = SUCCEEDED(result) && value ? value : L"";
-    CoTaskMemFree(value);
-    return text;
+    SmartPointer<PWSTR, decltype(&CoTaskMemFree)> value(CoTaskMemFree);
+    if (!item || FAILED(item->GetString(key, &value)) || !value) return {};
+    return value.Get();
 }
 
 static std::wstring FinderMtpDisplayName(IShellItem* item, SIGDN type)
 {
-    // Copy the requested display name before releasing its COM-allocated buffer.
-    PWSTR value = nullptr;
-    const HRESULT result = item ? item->GetDisplayName(type, &value) : E_POINTER;
-    std::wstring text = SUCCEEDED(result) && value ? value : L"";
-    CoTaskMemFree(value);
-    return text;
+    SmartPointer<PWSTR, decltype(&CoTaskMemFree)> name(CoTaskMemFree);
+    if (!item || FAILED(item->GetDisplayName(type, &name)) || !name) return {};
+    return name.Get();
 }
 
 static std::wstring FinderMtpParsingPath(IShellItem2* item)
@@ -80,9 +74,8 @@ static CComPtr<IShellItem2> FinderMtpResolve(std::wstring_view path)
     const std::wstring parsingPath = FinderMtp::StripPrefix(path);
     if (parsingPath.empty()) return {};
 
-    PIDLIST_ABSOLUTE rawPidl = nullptr;
-    if (FAILED(SHParseDisplayName(parsingPath.c_str(), nullptr, &rawPidl, 0, nullptr))) return {};
-    const SmartPointer pidl(CoTaskMemFree, rawPidl);
+    SmartPointer<PIDLIST_ABSOLUTE, decltype(&CoTaskMemFree)> pidl(CoTaskMemFree);
+    if (FAILED(SHParseDisplayName(parsingPath.c_str(), nullptr, &pidl, 0, nullptr))) return {};
 
     CComPtr<IShellItem2> item;
     if (FAILED(SHCreateItemFromIDList(pidl, IID_PPV_ARGS(&item)))) return {};
@@ -106,25 +99,25 @@ static std::wstring FinderMtpPrefixedPath(std::wstring_view path)
     return prefixedPath;
 }
 
-static std::wstring FinderMtpManagerName(IPortableDeviceManager* manager, const std::wstring& id)
+static std::wstring FinderMtpManagerName(IPortableDeviceManager* manager, LPCWSTR id)
 {
     // Query the required buffer length before retrieving and trimming the friendly name.
     DWORD length = 0;
-    manager->GetDeviceFriendlyName(id.c_str(), nullptr, &length);
+    manager->GetDeviceFriendlyName(id, nullptr, &length);
     if (length == 0) return {};
 
     std::wstring name(length, L'\0');
-    if (FAILED(manager->GetDeviceFriendlyName(id.c_str(), name.data(), &length))) return {};
-    while (!name.empty() && name.back() == L'\0') name.pop_back();
+    if (FAILED(manager->GetDeviceFriendlyName(id, name.data(), &length))) return {};
+    while (name.ends_with(L'\0')) name.pop_back();
     return name;
 }
 
-static bool FinderMtpIsMassStorage(IPortableDeviceManager* manager, const std::wstring& id)
+static bool FinderMtpIsMassStorage(IPortableDeviceManager* manager, LPCWSTR id)
 {
     DWORD value = 0;
     DWORD size = sizeof(value);
     DWORD type = REG_NONE;
-    return SUCCEEDED(manager->GetDeviceProperty(id.c_str(), PORTABLE_DEVICE_IS_MASS_STORAGE,
+    return SUCCEEDED(manager->GetDeviceProperty(id, PORTABLE_DEVICE_IS_MASS_STORAGE,
         reinterpret_cast<BYTE*>(&value), &size, &type)) && type == REG_DWORD && value != 0;
 }
 
@@ -143,10 +136,8 @@ static std::vector<FinderMtpWpdDevice> FinderMtpGetWpdDevices(IPortableDeviceMan
     devices.reserve(count);
     for (const auto* devId : std::span(ids.values).first(count))
     {
-        if (!devId) continue;
-        std::wstring id(devId);
-        if (FinderMtpIsMassStorage(manager, id)) continue;
-        devices.push_back({ id, FinderMtpManagerName(manager, id) });
+        if (!devId || FinderMtpIsMassStorage(manager, devId)) continue;
+        devices.push_back({ devId, FinderMtpManagerName(manager, devId) });
     }
     return devices;
 }
@@ -167,10 +158,8 @@ static std::vector<std::wstring> FinderMtpInterfacePaths(IShellItem2* item)
     if (value.vt == static_cast<VARTYPE>(VT_VECTOR | VT_LPWSTR))
     {
         paths.reserve(value.calpwstr.cElems);
-        for (ULONG i = 0; i < value.calpwstr.cElems; ++i)
-        {
-            if (value.calpwstr.pElems[i]) paths.emplace_back(value.calpwstr.pElems[i]);
-        }
+        for (const auto* path : std::span(value.calpwstr.pElems, value.calpwstr.cElems))
+            if (path) paths.emplace_back(path);
     }
     else if (value.vt == VT_LPWSTR && value.pwszVal)
     {
@@ -234,14 +223,12 @@ static std::wstring FinderMtpNormalizeId(std::wstring_view id)
     return normalized;
 }
 
-static bool FinderMtpIdsMatch(std::wstring_view left, std::wstring_view right)
+static bool FinderMtpIdsMatch(std::wstring_view normalizedId, std::wstring_view identity)
 {
-    // Allow containment because WPD and Shell identifiers can include different prefixes or suffixes.
-    const std::wstring normalizedLeft = FinderMtpNormalizeId(left);
-    const std::wstring normalizedRight = FinderMtpNormalizeId(right);
-    if (normalizedLeft.empty() || normalizedRight.empty()) return false;
-    return normalizedLeft.contains(normalizedRight) ||
-        normalizedRight.contains(normalizedLeft);
+    // The two APIs can include different prefixes or suffixes for the same device.
+    if (normalizedId.empty()) return false;
+    const auto candidate = FinderMtpNormalizeId(identity);
+    return !candidate.empty() && (normalizedId.contains(candidate) || candidate.contains(normalizedId));
 }
 
 static bool FinderMtpNamesMatch(const std::wstring& left, const std::wstring& right)
@@ -267,7 +254,7 @@ bool FinderMtp::FindNext()
         m_shellPath.clear();
         m_shellPidl = nullptr;
 
-        // The enumerator ends with S_FALSE; any other result leaves the listing incomplete
+        // S_FALSE is normal exhaustion. Any other non-success leaves the listing incomplete.
         CComPtr<IShellItem> shellItem;
         ULONG fetched = 0;
         if (const HRESULT result = m_items->Next(1, &shellItem, &fetched); result != S_OK)
@@ -281,9 +268,7 @@ bool FinderMtp::FindNext()
         if (!properties) continue;
 
         // Retain available PIDL and parsing-path identities so callers can resolve the item later.
-        PIDLIST_ABSOLUTE shellPidl = nullptr;
-        SHGetIDListFromObject(shellItem, &shellPidl);
-        m_shellPidl = shellPidl;
+        SHGetIDListFromObject(shellItem, &m_shellPidl);
 
         // Build the public path from the parent path and the item's display name.
         const std::wstring parsingPath = FinderMtpParsingPath(properties);
@@ -307,11 +292,8 @@ bool FinderMtp::FindNext()
         SFGAOF shellAttributes = 0;
         if (SUCCEEDED(shellItem->GetAttributes(SFGAO_FOLDER | SFGAO_HIDDEN, &shellAttributes)))
         {
-            if ((shellAttributes & SFGAO_FOLDER) != 0)
-            {
-                m_attributes &= ~FILE_ATTRIBUTE_NORMAL;
-                m_attributes |= FILE_ATTRIBUTE_DIRECTORY;
-            }
+            if (shellAttributes & SFGAO_FOLDER)
+                m_attributes = (m_attributes & ~FILE_ATTRIBUTE_NORMAL) | FILE_ATTRIBUTE_DIRECTORY;
             if ((shellAttributes & SFGAO_HIDDEN) != 0) m_attributes |= FILE_ATTRIBUTE_HIDDEN;
         }
         if (m_attributes == 0) m_attributes = FILE_ATTRIBUTE_NORMAL;
@@ -331,8 +313,7 @@ bool FinderMtp::FindFile(const CItem* item)
     m_result = { ScanOutcome::EnumerationError, {} };
     if (!item || !m_com) return false;
 
-    // Bind the resolved Shell item to a child enumerator and return its first usable entry. A failure leaves the
-    // listing incomplete rather than empty.
+    // A missing parent and a failure to enumerate an existing parent have different scan outcomes.
     m_basePath = item->GetPath();
     const CComPtr<IShellItem2> shellItem = FinderMtpResolve(item->GetIndex());
     const HRESULT result = shellItem ? shellItem->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&m_items)) :
@@ -369,19 +350,21 @@ std::vector<MtpDevice> FinderMtp::GetDevices()
     manager->RefreshDeviceList();
 
     // Gather WPD and Shell views so each device can be correlated across both APIs.
-    const std::vector<FinderMtpWpdDevice> wpdDevices = FinderMtpGetWpdDevices(manager);
-    std::vector<FinderMtpShellDevice> shellDevices = FinderMtpGetShellDevices();
+    const auto wpdDevices = FinderMtpGetWpdDevices(manager);
+    if (wpdDevices.empty()) return {};
+    auto shellDevices = FinderMtpGetShellDevices();
     std::vector<MtpDevice> devices;
-    devices.reserve((std::min)(wpdDevices.size(), shellDevices.size()));
+    devices.reserve(std::min(wpdDevices.size(), shellDevices.size()));
 
     for (const FinderMtpWpdDevice& wpdDevice : wpdDevices)
     {
-        // Match unused Shell entries by their normalized hardware identities first.
+        // Try hardware identities before falling back to a friendly name.
+        const auto normalizedId = FinderMtpNormalizeId(wpdDevice.id);
         auto match = std::ranges::find_if(shellDevices, [&](const FinderMtpShellDevice& shellDevice)
         {
             return !shellDevice.used && std::ranges::any_of(shellDevice.identities, [&](const std::wstring& identity)
             {
-                return FinderMtpIdsMatch(wpdDevice.id, identity);
+                return FinderMtpIdsMatch(normalizedId, identity);
             });
         });
         if (match == shellDevices.end())
@@ -397,7 +380,7 @@ std::vector<MtpDevice> FinderMtp::GetDevices()
         // Consume the Shell entry once so duplicate friendly names cannot reuse it.
         match->used = true;
         devices.push_back({ FinderMtpPrefixedPath(match->path),
-            match->name.empty() ? wpdDevice.name : match->name });
+            match->name.empty() ? wpdDevice.name : std::move(match->name) });
     }
     return devices;
 }
@@ -422,7 +405,6 @@ bool FinderMtp::GetDriveInfo(const std::wstring& path, std::wstring& name,
     if (total != 0) return true;
 
     // Fall back to summing storage children when the device itself omits capacity.
-    total = 0;
     freeBytes = 0;
     CComPtr<IEnumShellItems> children;
     if (FAILED(item->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&children)))) return true;
@@ -443,10 +425,8 @@ std::wstring FinderMtp::GetDisplayName(const std::wstring& path)
     ComApartmentScope com;
     if (!com) return {};
 
-    const CComPtr<IShellItem2> item = FinderMtpResolve(path);
-    if (!item) return {};
-
-    return FinderMtpItemName(item);
+    const auto item = FinderMtpResolve(path);
+    return item ? FinderMtpItemName(item) : std::wstring{};
 }
 
 bool FinderMtp::DoesFileExist(const std::wstring& path)
@@ -467,8 +447,8 @@ ULONGLONG FinderMtp::RegisterPath(std::wstring path, std::wstring shellPath, PCI
     if (path.empty() && shellPath.empty() && !shellPidl) return 0;
 
     // Normalize stored parsing paths so every registered MTP identity uses the same prefix.
-    if (!path.empty()) path = FinderMtpPrefixedPath(path);
-    if (!shellPath.empty()) shellPath = FinderMtpPrefixedPath(shellPath);
+    if (!path.empty() && !IsPath(path)) path.insert(0, MtpPrefix);
+    if (!shellPath.empty() && !IsPath(shellPath)) shellPath.insert(0, MtpPrefix);
 
     // Allocate an unused high-bit token while holding exclusive access to the registry.
     const std::scoped_lock lock(s_pathMutex);
@@ -479,8 +459,7 @@ ULONGLONG FinderMtp::RegisterPath(std::wstring path, std::wstring shellPath, PCI
         s_nextPathToken |= PathTokenBit;
     }
     while (s_paths.contains(token));
-    // Store a snapshot of every available identity under the generated token.
-    s_paths.emplace(token, RegisteredPath(std::move(path), std::move(shellPath), shellPidl));
+    s_paths.try_emplace(token, std::move(path), std::move(shellPath), shellPidl);
     return token;
 }
 
@@ -514,8 +493,7 @@ PIDLIST_ABSOLUTE FinderMtp::CloneShellPidl(ULONGLONG token)
     // Return a caller-owned PIDL clone without exposing the registered instance.
     const std::scoped_lock lock(s_pathMutex);
     const auto found = s_paths.find(token);
-    return found == s_paths.end() || !found->second.shellPidl ?
-        nullptr : ILCloneFull(found->second.shellPidl.Get());
+    return found != s_paths.end() && found->second.shellPidl ? ILCloneFull(found->second.shellPidl.Get()) : nullptr;
 }
 
 bool FinderMtp::HasShellIdentity(ULONGLONG token)

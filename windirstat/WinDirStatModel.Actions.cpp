@@ -1084,7 +1084,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     const auto volumeContext = [&](const CItem* item)
     {
         const CItem* volumeRoot = item->GetVolumeRoot();
-        return &volumeContexts.try_emplace(volumeRoot, volumeRoot->GetPath()).first->second;
+        return &volumeContexts.try_emplace(volumeRoot, volumeRoot).first->second;
     };
 
     // Listing a folder once is cheaper than looking up many of its refreshed items one by one; each listing maps
@@ -1254,11 +1254,10 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
         // Share a bounded worker pool for folder roots while keeping volume metadata separate.
         const CItem* volumeRoot = item->GetVolumeRoot();
-        const std::wstring volumePath = volumeRoot->GetPath();
         const bool basicFolder = volumeRoot->IsTypeOrFlag(IT_DIRECTORY) && volumeRoot->SupportsFilesystemApis() &&
             !volumeRoot->IsTypeOrFlag(ITF_WSL);
-        if (basicFolder) folderContexts.try_emplace(volumeRoot, volumePath);
-        m_queues[basicFolder ? std::wstring() : volumePath].Push(item);
+        if (basicFolder) folderContexts.try_emplace(volumeRoot, volumeRoot);
+        m_queues[basicFolder ? std::wstring{} : volumeRoot->GetPath()].Push(item);
     }
 
     // Discover WSL disks and start the workers off the UI thread.
@@ -1289,35 +1288,37 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
             // Starting a stopped distribution takes seconds and memory, so only a request opens one
             auto shown = std::move(requestedWslDisks);
-            if (COptions::ScanWslDisks && !wslDisks.empty()) shown.append_range(FinderWsl::GetRunningDistros());
+            if (COptions::ScanWslDisks && !wslDisks.empty())
+            {
+                auto running = FinderWsl::GetRunningDistros();
+                shown.append_range(running | std::views::as_rvalue);
+            }
             std::erase_if(wslDisks, [&](const WslDistro& distro) { return !std::ranges::any_of(shown,
                 [&](const auto& name) { return _wcsicmp(name.c_str(), distro.name.c_str()) == 0; }); });
         }
 
-        // Create subordinate threads if there is work to do
-        std::unordered_map<std::wstring, FinderNtfsContext> queueContextNtfs;
-        std::unordered_map<std::wstring, FinderBasicContext> queueContextBasic;
-        std::unordered_map<std::wstring, FinderWslContext> queueContextWsl;
-        for (auto& queue : m_queues)
+        // Finder contexts stay at stable addresses until all workers on their queue have joined.
+        struct QueueContext
         {
-            queueContextNtfs.try_emplace(queue.first);
-            queueContextBasic.try_emplace(queue.first, queue.first);
-            queueContextWsl.try_emplace(queue.first);
+            explicit QueueContext(const std::wstring& path) : basic(path) {}
+            FinderBasicContext basic;
+            FinderNtfsContext ntfs;
+            FinderWslContext wsl;
+        };
+        std::list<QueueContext> contexts;
+        for (auto& [path, queue] : m_queues)
+        {
+            auto& context = contexts.emplace_back(path);
+            auto* folders = path.empty() ? &folderContexts : nullptr;
 
-            auto* queuePtr = &queue.second;
-            auto* ntfsCtx = &queueContextNtfs[queue.first];
-            auto* basicCtx = &queueContextBasic[queue.first];
-            auto* wslCtx = &queueContextWsl[queue.first];
-            const bool remote = StorageSource::IsPath(queue.first);
             // Workers on this queue share one connection and credential scope.
-            const auto remoteSource = remote ? StorageSource::Open(queue.first) : nullptr;
+            const bool remote = StorageSource::IsPath(path);
+            const auto remoteSource = remote ? StorageSource::Open(path) : nullptr;
             const unsigned int threads = remote ? std::clamp(COptions::ScanningThreads.Obj(), 1, 4) :
-                FinderMtp::IsPath(queue.first) ? 1 : COptions::ScanningThreads.Obj();
-            auto* contexts = queue.first.empty() ? &folderContexts : nullptr;
-            auto* disks = &wslDisks;
-            queue.second.StartThreads(threads, [queuePtr, ntfsCtx, basicCtx, wslCtx, contexts, remoteSource, disks]
+                FinderMtp::IsPath(path) ? 1 : COptions::ScanningThreads.Obj();
+            queue.StartThreads(threads, [&queue, &context, folders, remoteSource, &wslDisks]
             {
-                CItem::ScanItems(queuePtr, *ntfsCtx, *basicCtx, *wslCtx, contexts, remoteSource, disks);
+                CItem::ScanItems(&queue, context.ntfs, context.basic, context.wsl, folders, remoteSource, &wslDisks);
             });
         }
 
@@ -1333,8 +1334,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         for (auto& queue : m_queues | std::views::values)
             stopReason = static_cast<StopReason>(std::max(static_cast<int>(stopReason), queue.WaitForCompletion()));
         for (auto& queue : m_queues | std::views::values) queue.JoinThreads();
-        queueContextNtfs.clear();
-        queueContextWsl.clear();
+        contexts.clear();
 
         // If new scan or closing, complete scan UI cleanup before the old
         // tree is torn down.
@@ -1354,7 +1354,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         for (CItem* parent : recalcParents) parent->UpwardRecalcLastChange([&](const CItem* item)
         {
             const CItem* root = item->GetVolumeRoot();
-            return &folderContexts.try_emplace(root, root->GetPath()).first->second;
+            return &folderContexts.try_emplace(root, root).first->second;
         });
 
         // Account for virtual disk space that no WSL file uses
