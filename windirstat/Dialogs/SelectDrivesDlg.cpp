@@ -20,8 +20,8 @@ static void RememberCloudTarget(const std::wstring& path)
 
     // Each cloud provider retains ten targets independently of the local folder limit.
     std::array<unsigned, 3> counts{};
-    std::erase_if(COptions::SelectDrivesCloud.Obj(), [&counts](const std::wstring& path) {
-        const auto target = StorageSource::Parse(path);
+    std::erase_if(history, [&counts](const std::wstring& entry) {
+        const auto target = StorageSource::Parse(entry);
         return !target || ++counts[static_cast<size_t>(target->protocol)] > 10;
     });
 }
@@ -42,7 +42,7 @@ public:
     static std::span<const RouteEntry> Routes();
 
 private:
-    int EditorHeight() const;
+    int EditorHeight(const CStorageSelectionPage& page, const CRect& workArea) const;
     void OnSourceChanged();
     void OnSize(UINT type, int width, int height);
     void OnGetMinMaxInfo(MINMAXINFO* info);
@@ -117,7 +117,7 @@ public:
         else SetText(IDC_REMOTE_ACCOUNT, webdav ? credentials.user : target.account);
         if (!webdav) SetText(IDC_REMOTE_PREFIX, target.prefix);
         if (target.protocol == RemoteProtocol::Azure) SetText(IDC_REMOTE_CONTAINER, target.bucket);
-        m_expanded = credentials.user.empty() || credentials.secret.empty();
+        m_expanded = !credentials.IsComplete();
         m_loading = false;
         ArrangeControls();
     }
@@ -146,8 +146,9 @@ public:
 
     int ContentHeight() const
     {
-        return !m_expanded ? m_collapsedHeight : m_size.cy -
-            (m_target.protocol == RemoteProtocol::S3 && !IsChecked(IDC_S3_TOKEN_TOGGLE) ? m_tokenOffset : 0);
+        if (!m_expanded) return m_collapsedHeight;
+        const bool hideToken = m_target.protocol == RemoteProtocol::S3 && !IsChecked(IDC_S3_TOKEN_TOGGLE);
+        return m_size.cy - (hideToken ? m_tokenOffset : 0);
     }
 
     void UpdateScroll()
@@ -178,18 +179,19 @@ public:
 
     bool OnCommand(const WPARAM wParam, const LPARAM lParam) override
     {
-        if (m_loading) return CPropertyPage::OnCommand(wParam, lParam);
-        if (lParam != 0 && (HIWORD(wParam) == EN_SETFOCUS || HIWORD(wParam) == BN_SETFOCUS))
+        if (m_loading || lParam == 0) return CPropertyPage::OnCommand(wParam, lParam);
+        const auto notification = HIWORD(wParam);
+        if (notification == EN_SETFOCUS || notification == BN_SETFOCUS)
         {
             ScrollIntoView(reinterpret_cast<HWND>(lParam));
             return CPropertyPage::OnCommand(wParam, lParam);
         }
-        if (lParam != 0 && HIWORD(wParam) == EN_CHANGE)
+        if (notification == EN_CHANGE)
         {
             // Hidden credentials belong only to the displayed connection, including the WebDAV folder.
-            const auto target = ReadConnection();
-            if (!m_expanded && (!target || !target->SameConnection(m_target) ||
-                target->protocol == RemoteProtocol::WebDav && target->prefix != m_target.prefix))
+            if (const auto target = m_expanded ? std::nullopt : ReadConnection();
+                !m_expanded && (!target || !target->SameConnection(m_target) ||
+                    (target->protocol == RemoteProtocol::WebDav && target->prefix != m_target.prefix)))
             {
                 m_expanded = true;
                 SetText(IDC_REMOTE_SECRET, L"");
@@ -205,7 +207,7 @@ public:
             m_owner.UpdateButtons();
             return true;
         }
-        if (lParam != 0 && HIWORD(wParam) == BN_CLICKED &&
+        if (notification == BN_CLICKED &&
             (LOWORD(wParam) == IDC_REMOTE_CHANGE || LOWORD(wParam) == IDC_S3_TOKEN_TOGGLE))
         {
             m_expanded = true;
@@ -229,14 +231,17 @@ public:
 private:
     std::optional<RemoteTarget> ReadConnection() const
     {
-        RemoteTarget target = m_target;
-        target.endpoint = GetText(IDC_REMOTE_ENDPOINT);
-        TrimString(target.endpoint);
-        if (target.protocol == RemoteProtocol::WebDav)
+        auto endpoint = GetText(IDC_REMOTE_ENDPOINT);
+        TrimString(endpoint);
+        if (m_target.protocol == RemoteProtocol::WebDav)
         {
-            const auto parsed = StorageSource::Parse(target.endpoint);
-            return parsed && parsed->protocol == target.protocol ? parsed : std::nullopt;
+            auto parsed = StorageSource::Parse(endpoint);
+            if (!parsed || parsed->protocol != m_target.protocol) return {};
+            return parsed;
         }
+
+        RemoteTarget target = m_target;
+        target.endpoint = std::move(endpoint);
         const bool s3 = target.protocol == RemoteProtocol::S3;
         target.bucket = GetText(s3 ? IDC_S3_BUCKET : IDC_REMOTE_CONTAINER);
         target.prefix = GetText(IDC_REMOTE_PREFIX);
@@ -285,7 +290,8 @@ private:
     {
         const CRect rect = GetChildWindowRect(control);
         if (rect.top < 0) ScrollTo(m_scroll + rect.top);
-        else if (rect.bottom > GetClientRect().bottom) ScrollTo(m_scroll + rect.bottom - GetClientRect().bottom);
+        else if (const int bottom = GetClientRect().bottom; rect.bottom > bottom)
+            ScrollTo(m_scroll + rect.bottom - bottom);
     }
 
     void OnVScroll(const UINT code, UINT, WindowRef)
@@ -344,18 +350,22 @@ bool CCloudConnectionDlg::OnInitDialog()
     Localization::UpdateDialogs(*this);
     DarkMode::AdjustControls(Handle());
     ModifyStyle(0, WS_CLIPCHILDREN);
-    m_pageRect = GetChildWindowRect(GetDlgItem(IDC_STORAGE_PAGE).Handle());
-    GetDlgItem(IDC_STORAGE_PAGE).DestroyWindow();
+    const auto placeholder = GetDlgItem(IDC_STORAGE_PAGE);
+    m_pageRect = GetChildWindowRect(placeholder.Handle());
+    placeholder.DestroyWindow();
 
     // Independent pages retain unfinished input while choosing a provider.
-    for (const auto protocol : { RemoteProtocol::S3, RemoteProtocol::Azure, RemoteProtocol::WebDav })
+    const auto providerList = GetDlgItem(IDC_REMOTE_PROVIDER);
+    constexpr std::array providers{ RemoteProtocol::S3, RemoteProtocol::Azure, RemoteProtocol::WebDav };
+    m_storagePages.reserve(providers.size());
+    for (const auto protocol : providers)
     {
         auto page = std::make_unique<CStorageSelectionPage>(this, protocol);
         if (!page->Create(this)) { CloseModal(-1); return false; }
-        GetDlgItem(IDC_REMOTE_PROVIDER).SendMessage(CB_ADDSTRING, 0, page->GetText().c_str());
+        providerList.SendMessage(CB_ADDSTRING, 0, page->GetText().c_str());
         page->ShowWindow(SW_HIDE);
         page->EnableWindow(false);
-        page->SetWindowPos(GetDlgItem(IDC_REMOTE_PROVIDER), 0, 0, 0, 0,
+        page->SetWindowPos(providerList, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         m_storagePages.push_back(std::move(page));
     }
@@ -377,7 +387,7 @@ bool CCloudConnectionDlg::OnInitDialog()
     m_footerSpace = confirm.Height() + 2 * (GetClientRect().Height() - confirm.bottom);
     OnSourceChanged();
     CenterWindow();
-    if (m_path.empty()) GetDlgItem(IDC_REMOTE_PROVIDER).SetFocus();
+    if (m_path.empty()) providerList.SetFocus();
     else ActivePage()->FocusInput();
     return false;
 }
@@ -390,14 +400,15 @@ CStorageSelectionPage* CCloudConnectionDlg::ActivePage() const
 
 void CCloudConnectionDlg::OnOK()
 {
-    if (ActivePage() && ActivePage()->SaveSelection(m_path)) CLayoutDialog::OnOK();
+    if (auto* page = ActivePage(); page && page->SaveSelection(m_path)) CLayoutDialog::OnOK();
 }
 
 void CCloudConnectionDlg::OnSourceChanged()
 {
+    const auto* selected = ActivePage();
     for (const auto& page : m_storagePages)
     {
-        const bool active = page.get() == ActivePage();
+        const bool active = page.get() == selected;
         page->EnableWindow(active);
         page->ShowWindow(active ? SW_SHOW : SW_HIDE);
     }
@@ -405,47 +416,54 @@ void CCloudConnectionDlg::OnSourceChanged()
     UpdateButtons();
 }
 
-int CCloudConnectionDlg::EditorHeight() const
+int CCloudConnectionDlg::EditorHeight(const CStorageSelectionPage& page, const CRect& workArea) const
 {
-    // The whole form, or the work area when the screen is too small and the form scrolls instead.
-    return std::min<int>(m_pageRect.top + ActivePage()->ContentHeight() + m_footerSpace + m_frameSize.cy,
-        GetWorkArea(Handle()).Height());
+    // Limit the editor to the work area and scroll the form if necessary.
+    const int height = m_pageRect.top + page.ContentHeight() + m_footerSpace + m_frameSize.cy;
+    return std::min(height, workArea.Height());
 }
 
 void CCloudConnectionDlg::FitEditor()
 {
-    if (!ActivePage()) return;
-    // A taller editor moves up rather than reaching below the work area.
-    const int height = EditorHeight();
+    const auto* page = ActivePage();
+    if (!page) return;
+    // Move a tall editor up to keep its footer on screen.
+    const CRect workArea = GetWorkArea(Handle());
+    const int height = EditorHeight(*page, workArea);
     const CRect window = GetWindowRect();
-    const int top = std::min<int>(window.top, GetWorkArea(Handle()).bottom - height);
+    const int top = std::min<int>(window.top, workArea.bottom - height);
     SetWindowPos(nullptr, window.left, top, window.Width(), height, SWP_NOZORDER | SWP_NOACTIVATE);
     OnSize(0, 0, 0);
 }
 
 void CCloudConnectionDlg::UpdateButtons()
 {
-    GetDlgItem(IDOK).EnableWindow(ActivePage() && ActivePage()->ReadTarget().has_value());
+    const auto* page = ActivePage();
+    GetDlgItem(IDOK).EnableWindow(page && page->ReadTarget().has_value());
 }
 
 void CCloudConnectionDlg::OnSize(const UINT type, const int width, const int height)
 {
     if (m_minimumSize.cx == 0) return;
     CLayoutDialog::OnSize(type, width, height);
-    if (!ActivePage()) return;
+    auto* page = ActivePage();
+    if (!page) return;
+    const CRect client = GetClientRect();
     CRect rect = m_pageRect;
-    rect.right = GetClientRect().right - rect.left;
-    rect.bottom = std::min(rect.top + ActivePage()->ContentHeight(), GetClientRect().bottom - m_footerSpace);
-    ActivePage()->MoveWindow(rect);
-    ActivePage()->UpdateScroll();
+    rect.right = client.right - rect.left;
+    rect.bottom = std::min(rect.top + page->ContentHeight(), client.bottom - m_footerSpace);
+    page->MoveWindow(rect);
+    page->UpdateScroll();
 }
 
 void CCloudConnectionDlg::OnGetMinMaxInfo(MINMAXINFO* info)
 {
     CLayoutDialog::OnGetMinMaxInfo(info);
-    if (m_minimumSize.cx == 0 || !ActivePage()) return;
+    if (m_minimumSize.cx == 0) return;
+    const auto* page = ActivePage();
+    if (!page) return;
     info->ptMinTrackSize.x = m_minimumSize.cx;
-    info->ptMinTrackSize.y = EditorHeight();
+    info->ptMinTrackSize.y = EditorHeight(*page, GetWorkArea(Handle()));
 }
 
 std::span<const RouteEntry> CCloudConnectionDlg::Routes()
@@ -469,7 +487,7 @@ namespace
         COL_DRIVES_PERCENT_USED
     };
 
-    // Return: false, if drive not accessible
+    // Stopped distributions and volumes without reported capacity have no usage data.
     bool RetrieveDriveInformation(const std::wstring& path, std::wstring& name, ULONGLONG& total, ULONGLONG& freeBytes)
     {
         // Query MTP devices through their Shell storage metadata
@@ -478,13 +496,14 @@ namespace
         // Reading a stopped distribution's share would start it, so its sizes stay blank
         if (FinderWsl::IsPath(path))
         {
-            total = freeBytes = 0;
-            if (FinderWsl::IsDistroRunning(FinderWsl::GetDistroName(path)))
-                std::tie(total, freeBytes) = CDirStatApp::GetFreeDiskSpace(path);
-            return total != 0;
+            if (!FinderWsl::IsDistroRunning(FinderWsl::GetDistroName(path)))
+            {
+                total = freeBytes = 0;
+                return false;
+            }
         }
+        else name = FormatVolumeNameOfRootPath(path);
 
-        name = FormatVolumeNameOfRootPath(path);
         std::tie(total, freeBytes) = CDirStatApp::GetFreeDiskSpace(path);
         return total != 0;
     }
@@ -492,9 +511,9 @@ namespace
 
 /////////////////////////////////////////////////////////////////////////////
 
-CDriveItem::CDriveItem(CDrivesList* list, const std::wstring& pszPath, std::wstring name)
+CDriveItem::CDriveItem(CDrivesList* list, std::wstring path, std::wstring name)
     : m_driveList(list)
-    , m_path(pszPath)
+    , m_path(std::move(path))
     , m_mtp(FinderMtp::IsPath(m_path))
     , m_wsl(FinderWsl::IsPath(m_path))
     , m_icon(m_wsl ? GetIconHandler()->FetchShellIcon(m_path, SHGFI_USEFILEATTRIBUTES, FILE_ATTRIBUTE_DIRECTORY) :
@@ -540,7 +559,7 @@ void CDriveItem::StartQuery()
 
 bool CDriveItem::UpdateDriveInformation()
 {
-    if (!m_query.valid() || m_query.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+    if (!IsQuerying() || m_query.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
 
     try
     {
@@ -552,10 +571,9 @@ bool CDriveItem::UpdateDriveInformation()
             m_totalBytes = info.total;
             m_freeBytes = info.free;
 
-            // guard against quotas where free may exceed total, or total is zero
-            m_used = (m_totalBytes > 0 && m_totalBytes >= m_freeBytes)
-                ? static_cast<double>(m_totalBytes - m_freeBytes) / m_totalBytes
-                : 0.0;
+            // A quota can report more free space than total capacity.
+            m_used = m_totalBytes > m_freeBytes ?
+                static_cast<double>(m_totalBytes - m_freeBytes) / m_totalBytes : 0.0;
         }
     }
     catch (...)
@@ -569,7 +587,7 @@ bool CDriveItem::UpdateDriveInformation()
 
 int CDriveItem::Compare(const CWdsListItem* baseOther, const int subitem) const
 {
-    const CDriveItem* other = reinterpret_cast<const CDriveItem*>(baseOther);
+    const auto* other = static_cast<const CDriveItem*>(baseOther);
 
     switch (subitem)
     {
@@ -592,78 +610,43 @@ bool CDriveItem::DrawSubItem(const int subitem, CDC* pdc, CRect rc, const UINT s
         return true;
     }
 
-    if (subitem == COL_DRIVES_GRAPH)
+    if (subitem != COL_DRIVES_GRAPH || !m_success || IsSUBSTed()) return false;
+
+    if (width)
     {
-        if (!m_success || IsSUBSTed())
-        {
-            return false;
-        }
-
-        if (width != nullptr)
-        {
-            *width = 100;
-            return true;
-        }
-
-        DrawSelection(m_driveList, pdc, rc, state);
-        rc.Deflate(3, 5);
-        DrawPercentage(pdc, rc, m_used, RGB(80, 80, 170));
-
+        *width = 100;
         return true;
     }
 
-    return false;
+    DrawSelection(m_driveList, pdc, rc, state);
+    rc.Deflate(3, 5);
+    DrawPercentage(pdc, rc, m_used, RGB(80, 80, 170));
+    return true;
 }
 
 std::wstring CDriveItem::GetText(const int subitem) const
 {
-    std::wstring s;
-
     switch (subitem)
     {
-    case COL_DRIVES_NAME:
-        {
-            s = m_name;
-        }
-        break;
-
-    case COL_DRIVES_TOTAL:
-        if (m_success && !IsSUBSTed())
-        {
-            s = FormatBytes(m_totalBytes);
-        }
-        break;
-
-    case COL_DRIVES_FREE:
-        if (m_success)
-        {
-            s = FormatBytes(m_freeBytes);
-        }
-        break;
-
-    case COL_DRIVES_GRAPH:
-        if (IsQuerying())
-        {
-            s = Localization::Lookup(IDS_QUERYING);
-        }
-        else if (!m_success && !m_wsl)
-        {
-            s = Localization::Lookup(IDS_NOTACCESSIBLE);
-        }
-        break;
-
-    case COL_DRIVES_PERCENT_USED:
-        if (m_success && !IsSUBSTed())
-        {
-            s = FormatDouble(m_used * 100) + L"%";
-        }
-        break;
-
-    default:
-        assert(false);
+        case COL_DRIVES_NAME:
+            return m_name;
+        case COL_DRIVES_TOTAL:
+            if (m_success && !IsSUBSTed()) return FormatBytes(m_totalBytes);
+            break;
+        case COL_DRIVES_FREE:
+            if (m_success) return FormatBytes(m_freeBytes);
+            break;
+        case COL_DRIVES_GRAPH:
+            if (IsQuerying()) return Localization::Lookup(IDS_QUERYING);
+            if (!m_success && !m_wsl) return Localization::Lookup(IDS_NOTACCESSIBLE);
+            break;
+        case COL_DRIVES_PERCENT_USED:
+            if (m_success && !IsSUBSTed()) return FormatDouble(m_used * 100) + L"%";
+            break;
+        default:
+            assert(false);
     }
-
-    return s;
+    return {};
 }
 
 std::wstring CDriveItem::GetDrive() const
@@ -694,20 +677,20 @@ void CDrivesList::OnDoubleClick(NMHDR* /*pNMHDR*/, LRESULT* pResult)
 {
     *pResult = false;
 
-    const CPoint point = ToClient(CurrentMessage().pt);
-    const int i = HitTest(point);
+    const int i = HitTest(ToClient(CurrentMessage().pt));
     if (i < 0) return;
 
-    SetItemState(-1, 0, LVIS_SELECTED | LVIS_FOCUSED);
-    SetItemState(i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    constexpr UINT selection = LVIS_SELECTED | LVIS_FOCUSED;
+    SetItemState(-1, 0, selection);
+    SetItemState(i, selection, selection);
 
     (void) GetParent().SendMessage(WM_WDS_SELECT_DRIVES_OK);
 }
 
 void CDrivesList::OnLvnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult) const
 {
-    const auto pNMLV = reinterpret_cast<LPNMLISTVIEW>(pNMHDR);
-    delete GetItem(pNMLV->iItem);
+    const auto* notification = reinterpret_cast<const NMLISTVIEW*>(pNMHDR);
+    delete GetItem(notification->iItem);
     *pResult = false;
 }
 
@@ -738,12 +721,10 @@ bool CSelectDrivesDlg::OnInitDialog()
     SetChecked(IDC_SCAN_DUPLICATES, COptions::ScanForDuplicates);
     SetChecked(IDC_FAST_SCAN_CHECKBOX, COptions::UseFastScanEngine);
     SetActiveRadio(IDC_RADIO_TARGET_DRIVES_ALL + COptions::SelectDrivesRadio);
-    m_selectedDrives = COptions::SelectDrivesDrives;
 
     ModifyStyle(0, WS_CLIPCHILDREN);
 
-    m_layout.AddControl(IDOK, 1, 1, 0, 0);
-    m_layout.AddControl(IDCANCEL, 1, 1, 0, 0);
+    for (const int id : { IDOK, IDCANCEL }) m_layout.AddControl(id, 1, 1, 0, 0);
     m_layout.AddControl(IDC_TARGET_DRIVES_LIST, 0, 0, 1, 1);
     m_layout.AddControl(IDC_RADIO_TARGET_DRIVES_ALL, 0, 0, 1, 0);
     m_layout.AddControl(IDC_RADIO_TARGET_DRIVES_SUBSET, 0, 0, 1, 0);
@@ -770,11 +751,15 @@ bool CSelectDrivesDlg::OnInitDialog()
     m_driveList.ApplyListOptions();
     m_driveList.SetExtendedStyle(m_driveList.GetExtendedStyle() | LVS_EX_HEADERDRAGDROP | LVS_EX_FULLROWSELECT);
 
-    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_NAME), LVCFMT_LEFT, ScaleForDpi(150), COL_DRIVES_NAME);
-    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_TOTAL), LVCFMT_RIGHT, ScaleForDpi(65), COL_DRIVES_TOTAL);
-    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_FREE), LVCFMT_RIGHT, ScaleForDpi(65), COL_DRIVES_FREE);
-    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_USED_TOTAL), LVCFMT_LEFT, ScaleForDpi(100), COL_DRIVES_GRAPH);
-    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_USED_TOTAL), LVCFMT_RIGHT, ScaleForDpi(75), COL_DRIVES_PERCENT_USED);
+    const int bytesWidth = ScaleForDpi(65);
+    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_NAME),
+        LVCFMT_LEFT, ScaleForDpi(150), COL_DRIVES_NAME);
+    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_TOTAL), LVCFMT_RIGHT, bytesWidth, COL_DRIVES_TOTAL);
+    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_FREE), LVCFMT_RIGHT, bytesWidth, COL_DRIVES_FREE);
+    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_USED_TOTAL),
+        LVCFMT_LEFT, ScaleForDpi(100), COL_DRIVES_GRAPH);
+    m_driveList.InsertColumn(CHAR_MAX, Localization::Lookup(IDS_COL_USED_TOTAL),
+        LVCFMT_RIGHT, ScaleForDpi(75), COL_DRIVES_PERCENT_USED);
 
     m_driveList.OnColumnsInserted();
 
@@ -787,21 +772,30 @@ bool CSelectDrivesDlg::OnInitDialog()
     m_browseList.SetCurSel(0);
 
     // Keep restored window sizes large enough for the current text scale.
-    const CRect minimumRect = GetWindowRect();
+    const CSize minimum = GetWindowRect().Size();
     m_layout.OnInitDialog(true);
-    const CRect restoredRect = GetWindowRect();
-    if (restoredRect.Width() < minimumRect.Width() || restoredRect.Height() < minimumRect.Height())
+    const CSize restored = GetWindowRect().Size();
+    if (restored.cx < minimum.cx || restored.cy < minimum.cy)
     {
-        SetWindowPos(nullptr, 0, 0, std::max(restoredRect.Width(), minimumRect.Width()),
-            std::max(restoredRect.Height(), minimumRect.Height()), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(nullptr, 0, 0, std::max(restored.cx, minimum.cx), std::max(restored.cy, minimum.cy),
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         CenterWindow();
     }
 
-    m_browseIcon = Icons::MakeIcon(ScaleForDpi(16), Icons::PaintFileSelect);
+    const int iconSize = ScaleForDpi(16);
+    m_browseIcon = Icons::MakeIcon(iconSize, Icons::PaintFileSelect);
     m_browseButton.SetIcon(m_browseIcon);
-    m_addFolderIcon = Icons::MakeIcon(ScaleForDpi(16), Icons::PaintFolderAppend);
+    m_addFolderIcon = Icons::MakeIcon(iconSize, Icons::PaintFolderAppend);
     m_addFolderButton.SetIcon(m_addFolderIcon);
     UpdateFilterButton();
+
+    // Describe the icon-only actions when the pointer hovers over them.
+    if (m_toolTip.Create(this))
+    {
+        m_toolTip.AddTool(&m_browseButton, GetLocalizedMenuText(IDS_MENU_SELECT));
+        m_toolTip.AddTool(&m_addFolderButton, Localization::Lookup(IDS_DRIVES_ADD_FOLDERS));
+        m_toolTip.AddTool(&m_filterButton, Localization::Lookup(IDS_PAGE_FILTERING_TITLE));
+    }
 
     ShowWindow(SW_SHOWNORMAL);
     UpdateWindow();
@@ -811,56 +805,38 @@ bool CSelectDrivesDlg::OnInitDialog()
     {
         const auto driveList = GetDriveList({ DRIVE_REMOVABLE, DRIVE_FIXED,
             DRIVE_REMOTE, DRIVE_CDROM, DRIVE_RAMDISK }, false, false);
-        const bool wasSuppressingItemChanged = m_suppressItemChanged;
-        m_suppressItemChanged = true;
-        for (const auto & drive : driveList)
-        {
-            const auto item = new CDriveItem(&m_driveList, drive + L'\\');
-            item->StartQuery();
-            m_driveList.InsertListItem(m_driveList.GetItemCount(), { item });
+        const ScopedValue suppressItemChanged(m_suppressItemChanged, true);
 
-            if (std::ranges::contains(m_selectedDrives, drive))
-            {
-                m_driveList.SelectItem(item);
-            }
-        }
+        // Filesystem selection keys omit the trailing backslash. Special sources use the full path.
+        const auto addDrive = [this](CDriveItem* item, const std::wstring& key)
+        {
+            item->StartQuery();
+            m_driveList.InsertListItem(m_driveList.GetItemCount(), item);
+            if (std::ranges::contains(COptions::SelectDrivesDrives.Obj(), key)) m_driveList.SelectItem(item);
+        };
+        for (const auto& drive : driveList)
+            addDrive(new CDriveItem(&m_driveList, drive + L'\\'), drive);
 
         // Add WSL 2 distributions, which the share path scans through the helper inside each one
         for (const auto& distro : FinderWsl::GetDistros())
         {
             const std::wstring path = FinderWsl::GetRootPath(distro.name) + L'\\';
-            const auto item = new CDriveItem(&m_driveList, path, distro.name + L" (WSL)");
-            item->StartQuery();
-            m_driveList.InsertListItem(m_driveList.GetItemCount(), { item });
-
-            if (std::ranges::contains(m_selectedDrives, path))
-            {
-                m_driveList.SelectItem(item);
-            }
+            addDrive(new CDriveItem(&m_driveList, path, distro.name + L" (WSL)"), path);
         }
 
         // Add shell-backed portable devices alongside the filesystem drive list
         for (const auto& device : FinderMtp::GetDevices())
         {
-            const auto item = new CDriveItem(&m_driveList, device.path, device.name);
-            item->StartQuery();
-            m_driveList.InsertListItem(m_driveList.GetItemCount(), { item });
-
-            if (std::ranges::contains(m_selectedDrives, device.path))
-            {
-                m_driveList.SelectItem(item);
-            }
+            addDrive(new CDriveItem(&m_driveList, device.path, device.name), device.path);
         }
         m_driveList.SortItems();
-        m_suppressItemChanged = wasSuppressingItemChanged;
     }
 
     // Create list of local drives to append "All Local Drives" option
     std::vector<std::wstring> localDrives;
     for (const int i : std::views::iota(0, m_driveList.GetItemCount()))
     {
-        if (const CDriveItem* item = m_driveList.GetItem(i);
-            !item->IsMtp() && !item->IsWsl() && !item->IsRemote() && !item->IsSUBSTed())
+        if (const CDriveItem* item = m_driveList.GetItem(i); item->IsLocalVolume())
         {
             localDrives.emplace_back(item->GetDrive());
         }
@@ -889,41 +865,42 @@ void CSelectDrivesDlg::OnOK()
     if (!SaveSelection()) return;
 
     // Switch focus to file tree view
-    const auto tabbedView = CMainFrame::Get()->GetFileTabbedView();
-    tabbedView->SetActiveTab(FileTab::Tree);
+    CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Tree);
 
     CLayoutDialog::OnOK();
 }
 
+int CSelectDrivesDlg::SelectedMode() const
+{
+    return GetCheckedRadioButton(IDC_RADIO_TARGET_DRIVES_ALL, IDC_RADIO_TARGET_FOLDER) - IDC_RADIO_TARGET_DRIVES_ALL;
+}
+
 bool CSelectDrivesDlg::SaveSelection()
 {
-    m_radio = GetCheckedRadioButton(IDC_RADIO_TARGET_DRIVES_ALL,
-        IDC_RADIO_TARGET_FOLDER) - IDC_RADIO_TARGET_DRIVES_ALL;
-    m_folderName = GetText(IDC_BROWSE_FOLDER);
+    m_radio = SelectedMode();
 
     m_drives.clear();
-    m_selectedDrives.clear();
+    std::vector<std::wstring> selectedDrives;
     if (m_radio == RADIO_TARGET_FOLDER)
     {
         // Normalize every pipe-separated path on its own and rebuild the spec from the results
-        const auto folders = NormalizeScanPaths(m_folderName);
+        const auto folders = NormalizeScanPaths(GetText(IDC_BROWSE_FOLDER));
         if (folders.empty()) return false;
         m_folderName = JoinString(folders);
 
         // Store each target independently, preserving exact cloud keys and local path comparisons.
+        auto& history = COptions::SelectDrivesFolder.Obj();
         for (const auto& folder : folders | std::views::reverse)
         {
             if (StorageSource::IsPath(folder)) { RememberCloudTarget(folder); continue; }
-            auto& history = COptions::SelectDrivesFolder.Obj();
             std::erase_if(history, [&folder](const std::wstring& previous) {
                 return _wcsicmp(previous.c_str(), folder.c_str()) == 0;
             });
             history.insert(history.begin(), folder);
         }
 
-        std::erase_if(COptions::SelectDrivesFolder.Obj(), StorageSource::IsPath);
-        COptions::SelectDrivesFolder.Obj().resize(std::min(static_cast<size_t>(COptions::FolderHistoryCount),
-            COptions::SelectDrivesFolder.Obj().size()));
+        std::erase_if(history, StorageSource::IsPath);
+        history.resize(std::min(static_cast<size_t>(COptions::FolderHistoryCount), history.size()));
     }
 
     for (const int i : std::views::iota(0, m_driveList.GetItemCount()))
@@ -931,16 +908,12 @@ bool CSelectDrivesDlg::SaveSelection()
         const CDriveItem* item = m_driveList.GetItem(i);
         const bool selected = m_driveList.IsItemSelected(i);
 
-        // m_selectedDrives persists the user's manual selection across sessions
-        if (selected)
-        {
-            m_selectedDrives.emplace_back(item->GetDrive());
-        }
+        // Persist manual selection independently of the active scan mode.
+        if (selected) selectedDrives.emplace_back(item->GetDrive());
 
         // m_drives is the set of paths actually handed to the scanner
         // Keep "All Local Drives" limited to direct filesystem volumes
-        if ((m_radio == RADIO_TARGET_DRIVES_ALL && !item->IsMtp() && !item->IsWsl() && !item->IsRemote() &&
-            !item->IsSUBSTed()) ||
+        if ((m_radio == RADIO_TARGET_DRIVES_ALL && item->IsLocalVolume()) ||
             (m_radio == RADIO_TARGET_DRIVES_SUBSET && selected))
         {
             m_drives.emplace_back(item->GetDrive());
@@ -948,7 +921,7 @@ bool CSelectDrivesDlg::SaveSelection()
     }
 
     COptions::SelectDrivesRadio = m_radio;
-    COptions::SelectDrivesDrives = m_selectedDrives;
+    COptions::SelectDrivesDrives.Obj() = std::move(selectedDrives);
     COptions::ScanForDuplicates = IsChecked(IDC_SCAN_DUPLICATES);
     COptions::UseFastScanEngine = IsChecked(IDC_FAST_SCAN_CHECKBOX);
     return true;
@@ -956,11 +929,8 @@ bool CSelectDrivesDlg::SaveSelection()
 
 void CSelectDrivesDlg::UpdateButtons(const std::wstring* const folderOverride)
 {
-    const int currentRadio = GetCheckedRadioButton(IDC_RADIO_TARGET_DRIVES_ALL, IDC_RADIO_TARGET_FOLDER) - IDC_RADIO_TARGET_DRIVES_ALL;
-    const std::wstring currentFolder = folderOverride == nullptr ? GetText(IDC_BROWSE_FOLDER) : *folderOverride;
-
     bool enableOk = false, remoteOnly = false;
-    switch (currentRadio)
+    switch (SelectedMode())
     {
     case RADIO_TARGET_DRIVES_ALL:
         enableOk = true;
@@ -969,25 +939,29 @@ void CSelectDrivesDlg::UpdateButtons(const std::wstring* const folderOverride)
         enableOk = m_driveList.GetSelectedCount() > 0;
         break;
     case RADIO_TARGET_FOLDER:
-        if (!currentFolder.empty())
         {
+            const std::wstring currentFolder = folderOverride ? std::wstring{} : GetText(IDC_BROWSE_FOLDER);
+            const auto& folder = folderOverride ? *folderOverride : currentFolder;
+            if (folder.empty()) break;
+
             // Validate remote targets locally and check filesystem paths without blocking on network shares.
-            auto folders = SplitString(currentFolder);
+            auto folders = SplitString(folder);
             std::erase(folders, std::wstring{});
-            remoteOnly = !folders.empty() && std::ranges::all_of(folders, StorageSource::IsPath);
-            enableOk = !folders.empty() && std::ranges::all_of(folders, [](const std::wstring& part)
+            if (folders.empty()) break;
+            remoteOnly = std::ranges::all_of(folders, StorageSource::IsPath);
+            enableOk = std::ranges::all_of(folders, [](const std::wstring& part)
             {
                 return StorageSource::IsPath(part) ? StorageSource::Parse(part).has_value() :
                     part.starts_with(L"\\\\") || FinderBasic::DoesFileExist(part);
             });
+            break;
         }
-        break;
     default:
         assert(false);
     }
     m_okButton.EnableWindow(enableOk);
-    GetDlgItem(IDC_FAST_SCAN_CHECKBOX).ShowWindow(remoteOnly ? SW_HIDE : SW_SHOW);
-    GetDlgItem(IDC_SCAN_DUPLICATES).ShowWindow(remoteOnly ? SW_HIDE : SW_SHOW);
+    for (const int id : { IDC_FAST_SCAN_CHECKBOX, IDC_SCAN_DUPLICATES })
+        GetDlgItem(id).ShowWindow(remoteOnly ? SW_HIDE : SW_SHOW);
 }
 
 void CSelectDrivesDlg::UpdateFilterButton()
@@ -1005,15 +979,15 @@ void CSelectDrivesDlg::OnBnClickedFastScanCheckbox()
         if (ShowMessageBox(*this, Localization::Lookup(IDS_ELEVATION_QUESTION),
             wds::strWinDirStat, MB_YESNO | MB_ICONQUESTION) == IDYES)
         {
-            const auto previousSettings = std::tuple{ COptions::UseFastScanEngine.Obj(),
-                COptions::SelectDrivesRadio.Obj(), COptions::SelectDrivesDrives.Obj(), COptions::SelectDrivesFolder.Obj(),
+            auto previousSettings = std::tuple{ COptions::UseFastScanEngine.Obj(), COptions::SelectDrivesRadio.Obj(),
+                COptions::SelectDrivesDrives.Obj(), COptions::SelectDrivesFolder.Obj(),
                 COptions::ScanForDuplicates.Obj(), COptions::SelectDrivesCloud.Obj() };
             COptions::UseFastScanEngine = true;
             (void)SaveSelection();
             RunElevated({});
             std::tie(COptions::UseFastScanEngine.Obj(), COptions::SelectDrivesRadio.Obj(),
-                COptions::SelectDrivesDrives.Obj(), COptions::SelectDrivesFolder.Obj(), COptions::ScanForDuplicates.Obj(),
-                COptions::SelectDrivesCloud.Obj()) = previousSettings;
+                COptions::SelectDrivesDrives.Obj(), COptions::SelectDrivesFolder.Obj(),
+                COptions::ScanForDuplicates.Obj(), COptions::SelectDrivesCloud.Obj()) = std::move(previousSettings);
             PersistedSetting::WritePersistedProperties();
             return;
         }
@@ -1021,21 +995,9 @@ void CSelectDrivesDlg::OnBnClickedFastScanCheckbox()
     UpdateButtons();
 }
 
-void CSelectDrivesDlg::OnBnClickedRadioTargetDrivesAll()
+void CSelectDrivesDlg::OnTargetClicked(const UINT id)
 {
-    SetActiveRadio(IDC_RADIO_TARGET_DRIVES_ALL);
-    UpdateButtons();
-}
-
-void CSelectDrivesDlg::OnBnClickedRadioTargetDrivesSubset()
-{
-    SetActiveRadio(IDC_RADIO_TARGET_DRIVES_SUBSET);
-    UpdateButtons();
-}
-
-void CSelectDrivesDlg::OnBnClickedRadioTargetFolder()
-{
-    SetActiveRadio(IDC_RADIO_TARGET_FOLDER);
+    SetActiveRadio(id);
     UpdateButtons();
 }
 
@@ -1051,15 +1013,11 @@ void CSelectDrivesDlg::OnBnDoubleclickedRadio()
 
 void CSelectDrivesDlg::OnLvnItemChangedDrives(NMHDR* /*pNMHDR*/, LRESULT* pResult)
 {
-    if (m_suppressItemChanged || m_driveList.IsSorting())
-    {
-        *pResult = false;
-        return;
-    }
+    *pResult = false;
+    if (m_suppressItemChanged || m_driveList.IsSorting()) return;
+
     SetActiveRadio(IDC_RADIO_TARGET_DRIVES_SUBSET);
     UpdateButtons();
-
-    *pResult = false;
 }
 
 void CSelectDrivesDlg::OnBnClickedUpdateButtons()
@@ -1106,7 +1064,7 @@ void CSelectDrivesDlg::OnNMSetfocusTargetDrivesList(NMHDR*, LRESULT* pResult)
 {
     if (m_driveList.GetItemCount() > 0 && m_driveList.GetSelectedCount() == 0)
     {
-        m_driveList.SelectItem(m_driveList.GetItem(0));
+        m_driveList.SetItemState(0, LVIS_SELECTED, LVIS_SELECTED);
     }
 
     *pResult = 0;
@@ -1168,7 +1126,7 @@ void CSelectDrivesDlg::OnBnClickedFilterButton()
 
 void CSelectDrivesDlg::OnEditchangeBrowseFolder()
 {
-    // Force assessing folder to make the okay button light up
+    // Revalidate the typed path as soon as the folder edit changes.
     SetActiveRadio(IDC_RADIO_TARGET_FOLDER);
     UpdateButtons();
 }
@@ -1193,9 +1151,10 @@ void CSelectDrivesDlg::SetActiveRadio(const int radio)
     SetCheckedRadioButton(IDC_RADIO_TARGET_DRIVES_ALL, IDC_RADIO_TARGET_FOLDER, radio);
 
     // Keep the active mode's input first in the keyboard order.
-    const int firstInput = radio == IDC_RADIO_TARGET_FOLDER ? IDC_BROWSE_FOLDER : IDC_TARGET_DRIVES_LIST;
-    const int secondInput = radio == IDC_RADIO_TARGET_FOLDER ? IDC_TARGET_DRIVES_LIST : IDC_BROWSE_FOLDER;
-    GetDlgItem(secondInput).SetWindowPos(GetDlgItem(firstInput), 0, 0, 0, 0,
+    const bool folderFirst = radio == IDC_RADIO_TARGET_FOLDER;
+    const auto first = GetDlgItem(folderFirst ? IDC_BROWSE_FOLDER : IDC_TARGET_DRIVES_LIST);
+    const auto second = GetDlgItem(folderFirst ? IDC_TARGET_DRIVES_LIST : IDC_BROWSE_FOLDER);
+    second.SetWindowPos(first, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
@@ -1211,11 +1170,13 @@ bool CSelectCloudDlg::OnInitDialog()
     ModifyStyle(0, WS_CLIPCHILDREN);
     m_recent.SubclassDlgItem(IDC_REMOTE_RECENT, this);
     m_recent.SetExtendedStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-    m_recent.SetBkColor(DarkMode::SystemColor(COLOR_WINDOW));
-    m_recent.SetTextBkColor(DarkMode::SystemColor(COLOR_WINDOW));
+    const COLORREF background = DarkMode::SystemColor(COLOR_WINDOW);
+    m_recent.SetBkColor(background);
+    m_recent.SetTextBkColor(background);
     m_recent.SetTextColor(DarkMode::SystemColor(COLOR_WINDOWTEXT));
-    m_headingFont.Attach(CFont(GetDlgItem(IDC_REMOTE_RECENT_LABEL).GetFont(), FW_BOLD).Detach());
-    GetDlgItem(IDC_REMOTE_RECENT_LABEL).SetFont(m_headingFont);
+    const auto heading = GetDlgItem(IDC_REMOTE_RECENT_LABEL);
+    m_headingFont.Attach(CFont(heading.GetFont(), FW_BOLD).Detach());
+    heading.SetFont(m_headingFont);
     const std::array columns{ IDS_REMOTE_TARGET, IDS_REMOTE_PROVIDER, IDS_S3_ENDPOINT };
     for (const auto [index, key] : std::views::enumerate(columns))
     {
@@ -1230,16 +1191,17 @@ bool CSelectCloudDlg::OnInitDialog()
     const GdiObjectSelection font(&dc, GetDlgItem(IDC_REMOTE_NEW).GetFont());
     const CRect confirm = GetChildWindowRect(GetDlgItem(IDOK).Handle());
     const int buttonGap = GetChildWindowRect(GetDlgItem(IDCANCEL).Handle()).left - confirm.right;
-    const int margin = GetChildWindowRect(GetDlgItem(IDC_REMOTE_RECENT).Handle()).left;
+    const int margin = GetChildWindowRect(m_recent.Handle()).left;
     int left = margin;
     for (const int id : { IDC_REMOTE_NEW, IDC_REMOTE_EDIT, IDC_REMOTE_REMOVE })
     {
-        auto label = GetText(id);
+        const auto button = GetDlgItem(id);
+        auto label = button.GetText();
         std::erase(label, L'&');
-        CRect rect = GetChildWindowRect(GetDlgItem(id).Handle());
+        CRect rect = GetChildWindowRect(button.Handle());
         rect.left = left;
         rect.right = left + std::max<int>(confirm.Width(), dc.GetTextExtent(label).cx + 2 * margin);
-        GetDlgItem(id).MoveWindow(rect);
+        button.MoveWindow(rect);
         left = rect.right + buttonGap;
     }
     const CSize minimumSize = GetWindowRect().Size();
@@ -1267,29 +1229,22 @@ void CSelectCloudDlg::ReloadRecentTargets()
     m_recentTargets.clear();
     for (const auto& path : COptions::SelectDrivesCloud.Obj())
         if (StorageSource::Parse(path)) m_recentTargets.push_back(path);
-    m_recent.SetItemCountEx(static_cast<int>(m_recentTargets.size()));
-    if (!m_recentTargets.empty())
-    {
-        m_recent.SetItemState(0, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-        m_recent.EnsureVisible(0, false);
-    }
-    m_recent.Invalidate();
-    UpdateButtons();
-    GetDlgItem(m_recentTargets.empty() ? IDC_REMOTE_NEW : IDC_REMOTE_RECENT).SetFocus();
+    RefreshRecentList(0);
 }
 
 void CSelectCloudDlg::OnOK()
 {
     const int index = m_recent.GetFirstSelectedIndex();
     if (index < 0 || static_cast<size_t>(index) >= m_recentTargets.size()) return;
-    const auto target = *StorageSource::Parse(m_recentTargets[index]);
-    const auto credentials = StorageSource::GetCredentials(target);
-    if (credentials.user.empty() || credentials.secret.empty())
+    const auto target = StorageSource::Parse(m_recentTargets[index]);
+    if (!target) return;
+    const auto credentials = StorageSource::GetCredentials(*target);
+    if (!credentials.IsComplete())
     {
         if (!ShowEditor(index)) return;
         m_path = m_recentTargets.front();
     }
-    else m_path = target.ToString();
+    else m_path = target->ToString();
 
     // Scanning a connection promotes it without changing local scan preferences.
     RememberCloudTarget(m_path);
@@ -1304,9 +1259,10 @@ bool CSelectCloudDlg::ShowEditor(const int index)
     CCloudConnectionDlg dialog(index < 0 ? std::wstring{} : m_recentTargets[index], this);
     if (dialog.ShowModal() != IDOK) return false;
 
-    // Confirmed connections join the list; canceling an editor leaves history untouched.
-    RememberCloudTarget(dialog.GetSelectedPath());
-    COptions::SelectCloudProvider = static_cast<int>(StorageSource::Parse(dialog.GetSelectedPath())->protocol);
+    // Only confirmed connections enter history.
+    const auto& path = dialog.GetSelectedPath();
+    RememberCloudTarget(path);
+    COptions::SelectCloudProvider = static_cast<int>(StorageSource::Parse(path)->protocol);
     ReloadRecentTargets();
     return true;
 }
@@ -1329,7 +1285,12 @@ void CSelectCloudDlg::OnRemove()
     const auto removed = *StorageSource::Parse(m_recentTargets[index]);
     m_recentTargets.erase(m_recentTargets.begin() + index);
     StorageSource::ForgetCredentials(removed, m_recentTargets);
-    m_recent.SetItemCountEx(static_cast<int>(m_recentTargets.size()));
+    RefreshRecentList(index);
+    }
+
+    void CSelectCloudDlg::RefreshRecentList(const int index)
+    {
+        m_recent.SetItemCountEx(static_cast<int>(m_recentTargets.size()));
     if (!m_recentTargets.empty())
     {
         const int next = std::min(index, static_cast<int>(m_recentTargets.size()) - 1);
@@ -1350,8 +1311,8 @@ void CSelectCloudDlg::UpdateButtons()
     if (selected)
     {
         const auto credentials = StorageSource::GetCredentials(*StorageSource::Parse(m_recentTargets[index]));
-        status = Localization::Lookup(credentials.user.empty() || credentials.secret.empty() ?
-            IDS_REMOTE_CREDENTIALS_REQUIRED : IDS_REMOTE_CREDENTIALS_AVAILABLE);
+        status = Localization::Lookup(credentials.IsComplete() ?
+            IDS_REMOTE_CREDENTIALS_AVAILABLE : IDS_REMOTE_CREDENTIALS_REQUIRED);
     }
     else if (m_recentTargets.empty()) status = Localization::Lookup(IDS_REMOTE_EMPTY);
     SetText(IDC_REMOTE_STATUS, status);
@@ -1374,7 +1335,9 @@ void CSelectCloudDlg::OnDisplayInfo(NMHDR* header, LRESULT* result)
     *result = 0;
     auto& item = reinterpret_cast<NMLVDISPINFO*>(header)->item;
     if (!(item.mask & LVIF_TEXT) || item.iItem < 0 || static_cast<size_t>(item.iItem) >= m_recentTargets.size()) return;
-    const auto target = *StorageSource::Parse(m_recentTargets[item.iItem]);
+    const auto parsed = StorageSource::Parse(m_recentTargets[item.iItem]);
+    if (!parsed) return;
+    const auto& target = *parsed;
     if (item.iSubItem == 0)
         m_cell = target.protocol == RemoteProtocol::WebDav ? L"/" + target.prefix :
             (target.account.empty() ? L"" : target.account + L"/") + target.bucket + L"/" + target.prefix;
@@ -1390,9 +1353,11 @@ void CSelectCloudDlg::OnSize(const UINT type, const int width, const int height)
     if (!m_initialized) return;
     CLayoutDialog::OnSize(type, width, height);
     const int available = m_recent.GetClientRect().Width() - ScaleForDpi(4);
-    m_recent.SetColumnWidth(0, available * 42 / 100);
-    m_recent.SetColumnWidth(1, available * 20 / 100);
-    m_recent.SetColumnWidth(2, available - available * 42 / 100 - available * 20 / 100);
+    const int pathWidth = available * 42 / 100;
+    const int providerWidth = available * 20 / 100;
+    m_recent.SetColumnWidth(0, pathWidth);
+    m_recent.SetColumnWidth(1, providerWidth);
+    m_recent.SetColumnWidth(2, available - pathWidth - providerWidth);
 }
 
 void CSelectCloudDlg::SavePersistentAttributes() const
