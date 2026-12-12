@@ -8,6 +8,7 @@
 #include "PageTreeMap.h"
 
 static constexpr UINT c_MaxHeight = 200;
+static constexpr int CustomPresetIndex = std::to_underlying(CTreeMap::Preset::HighContrast) + 1;
 
 CPageTreeMap::CPageTreeMap()
     : MessageTarget(IDD, L"IDS_PAGE_GRAPHS_TITLE")
@@ -22,8 +23,8 @@ bool CPageTreeMap::PreprocessMessage(MSG* pMsg)
         for (CSliderCtrl* slider : { &m_brightness, &m_cushionShading, &m_height, &m_scaleFactor })
         {
             if (control == nullptr || slider->Handle() != control.Handle()) continue;
-            // Perform "Natural Scroll" (Up = Increase)
-            const short delta = static_cast<short>(HIWORD(pMsg->wParam));
+            // Move one step per wheel event, with upward rotation increasing the value.
+            const short delta = GET_WHEEL_DELTA_WPARAM(pMsg->wParam);
             slider->SetPos(slider->GetPos() + (delta > 0 ? 1 : -1));
             OnSomethingChanged();
             return true;
@@ -45,21 +46,16 @@ void CPageTreeMap::InitializePage()
     m_scaleFactor.SubclassDlgItem(IDC_SCALEFACTOR, this);
     m_lightSource.SubclassDlgItem(IDC_LIGHTSOURCE, this);
 
-    m_brightness.SetPageSize(10);
-    m_cushionShading.SetPageSize(10);
+    for (auto* slider : { &m_brightness, &m_cushionShading, &m_scaleFactor }) slider->SetPageSize(10);
     m_height.SetRange(0, c_MaxHeight, true);
     m_height.SetPageSize(c_MaxHeight / 10);
-    m_scaleFactor.SetPageSize(10);
     m_lightSource.SetRange(CSize(400, 400));
 
     m_options = COptions::TreeMapOptions;
     m_customOptions = COptions::GetCustomTreeMapPreset();
     m_highlightColor.SetColor(COptions::TreeMapHighlightColor);
-    for (const std::wstring& style : SplitString(
-        Localization::Lookup(IDS_PAGE_GRAPHS_STYLES), L','))
-    {
+    for (const auto& style : SplitString(Localization::Lookup(IDS_PAGE_GRAPHS_STYLES), L','))
         m_styleCombo.AddString(style);
-    }
     assert(m_styleCombo.GetCount() == static_cast<int>(TreeMapLayout::Style::Moore) + 1);
     for (const auto preset : { IDS_MENU_GRAPH_PRESET_CLASSIC, IDS_MENU_GRAPH_PRESET_CALM,
         IDS_MENU_GRAPH_PRESET_FLAT, IDS_MENU_GRAPH_PRESET_PASTEL,
@@ -67,11 +63,11 @@ void CPageTreeMap::InitializePage()
     {
         m_presetCombo.AddString(GetLocalizedMenuText(preset));
     }
-    assert(m_presetCombo.GetCount() == static_cast<int>(CTreeMap::Preset::HighContrast) + 2);
+    assert(m_presetCombo.GetCount() == CustomPresetIndex + 1);
 
-    UpdateOptions(false);
+    LoadOptions();
     UpdatePresetSelection();
-    UpdateStatics();
+    UpdateLabels();
     m_preview.SetOptions(&m_options);
 }
 
@@ -80,7 +76,7 @@ std::optional<CPropertyPage::ValidationError> CPageTreeMap::PrepareSettings()
     int style = 0;
     if (auto error = ReadSelection(IDC_TREEMAPSTYLE, style,
         COptions::TreeMapStyle.Min(), COptions::TreeMapStyle.Max())) return error;
-    UpdateOptions(true);
+    ReadOptions();
     Stage([options = m_options, customOptions = m_customOptions]
     {
         if (customOptions) COptions::SaveCustomTreeMapPreset(*customOptions);
@@ -95,32 +91,30 @@ std::optional<CPropertyPage::ValidationError> CPageTreeMap::PrepareSettings()
     return {};
 }
 
-void CPageTreeMap::UpdateOptions(const bool save)
+void CPageTreeMap::ReadOptions()
 {
-    if (save)
-    {
-        m_options.SetBrightnessPercent(m_brightness.GetPos());
-        m_options.SetAmbientLightPercent(100 - m_cushionShading.GetPos());
-        m_options.SetHeightPercent(m_height.GetPos());
-        m_options.SetScaleFactorPercent(m_scaleFactor.GetPos());
-        m_options.SetLightSourcePoint(m_lightSource.GetPos());
-        m_options.style = static_cast<TreeMapLayout::Style>(GetComboSelection(IDC_TREEMAPSTYLE));
-        m_options.grid = IsChecked(IDC_TREEMAPGRID);
-    }
-    else
-    {
-        m_brightness.SetPos(m_options.GetBrightnessPercent());
-        m_cushionShading.SetPos(100 - m_options.GetAmbientLightPercent());
-        m_height.SetPos(m_options.GetHeightPercent());
-        m_scaleFactor.SetPos(m_options.GetScaleFactorPercent());
-        m_lightSource.SetPos(m_options.GetLightSourcePoint());
-        SetComboSelection(IDC_TREEMAPSTYLE, static_cast<int>(m_options.style));
-        SetChecked(IDC_TREEMAPGRID, m_options.grid);
-        m_gridColor.SetColor(CTreeMap::GetGridColor(m_options));
-    }
+    m_options.SetBrightnessPercent(m_brightness.GetPos());
+    m_options.SetAmbientLightPercent(100 - m_cushionShading.GetPos());
+    m_options.SetHeightPercent(m_height.GetPos());
+    m_options.SetScaleFactorPercent(m_scaleFactor.GetPos());
+    m_options.SetLightSourcePoint(m_lightSource.GetPos());
+    m_options.style = static_cast<TreeMapLayout::Style>(GetComboSelection(IDC_TREEMAPSTYLE));
+    m_options.grid = IsChecked(IDC_TREEMAPGRID);
 }
 
-void CPageTreeMap::UpdateStatics()
+void CPageTreeMap::LoadOptions()
+{
+    m_brightness.SetPos(m_options.GetBrightnessPercent());
+    m_cushionShading.SetPos(100 - m_options.GetAmbientLightPercent());
+    m_height.SetPos(m_options.GetHeightPercent());
+    m_scaleFactor.SetPos(m_options.GetScaleFactorPercent());
+    m_lightSource.SetPos(m_options.GetLightSourcePoint());
+    SetComboSelection(IDC_TREEMAPSTYLE, static_cast<int>(m_options.style));
+    SetChecked(IDC_TREEMAPGRID, m_options.grid);
+    m_gridColor.SetColor(CTreeMap::GetGridColor(m_options));
+}
+
+void CPageTreeMap::UpdateLabels()
 {
     m_gridColor.SetText(Localization::Lookup(m_options.gridColor == CLR_DEFAULT
         ? IDS_PAGE_GRAPHS_GRID_AUTO : IDS_PAGE_GRAPHS_GRID_COLOR));
@@ -130,11 +124,11 @@ void CPageTreeMap::UpdateStatics()
     SetText(IDC_STATICSCALEFACTOR, m_scaleFactor.GetPos());
 }
 
-void CPageTreeMap::UpdatePresetSelection()
+void CPageTreeMap::UpdatePresetSelection(const bool rememberCustom)
 {
     const auto preset = CTreeMap::GetMatchingPreset(m_options);
-    m_presetCombo.SetCurSel(preset ? std::to_underlying(*preset)
-        : std::to_underlying(CTreeMap::Preset::HighContrast) + 1);
+    if (!preset && rememberCustom) m_customOptions = m_options;
+    m_presetCombo.SetCurSel(preset ? std::to_underlying(*preset) : CustomPresetIndex);
 }
 
 void CPageTreeMap::OnSomethingChanged()
@@ -142,10 +136,9 @@ void CPageTreeMap::OnSomethingChanged()
     if (!IsInitialized())
         return;
 
-    UpdateOptions(true);
-    if (!CTreeMap::GetMatchingPreset(m_options)) m_customOptions = m_options;
-    UpdatePresetSelection();
-    UpdateStatics();
+    ReadOptions();
+    UpdatePresetSelection(true);
+    UpdateLabels();
     m_preview.SetOptions(&m_options);
     m_preview.Invalidate();
     SetModified();
@@ -162,7 +155,7 @@ void CPageTreeMap::OnPresetChanged()
 {
     const int preset = m_presetCombo.GetCurSel();
     if (preset < 0) return;
-    if (preset > static_cast<int>(CTreeMap::Preset::HighContrast))
+    if (preset >= CustomPresetIndex)
     {
         if (m_customOptions) ApplyAppearance(*m_customOptions);
         else UpdatePresetSelection();
@@ -176,6 +169,6 @@ void CPageTreeMap::ApplyAppearance(const CTreeMap::Options& appearance)
 {
     m_options.SetAppearance(appearance);
 
-    UpdateOptions(false);
+    LoadOptions();
     OnSomethingChanged();
 }

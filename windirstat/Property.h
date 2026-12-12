@@ -11,7 +11,6 @@ class PersistedSetting
 protected:
 
     static std::vector<PersistedSetting*>& GetPropertySet();
-    static bool ReadBinaryProperty(const std::wstring & section, const std::wstring & entry, LPVOID dest, size_t size);
     std::wstring m_entry;
     std::wstring m_section;
 

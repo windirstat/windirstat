@@ -45,9 +45,7 @@ enum class GraphPane : std::uint8_t
     Sunburst,
 };
 
-// GraphPaneStyle historically stored treemap layouts (0, 1, 4, 5) alongside
-// flame graph (2) and sunburst (3). Decode those values while keeping the
-// runtime pane model independent from TreeMapLayout::Style.
+// Stored values 0, 1, 4 and 5 select the treemap pane independently of its layout style.
 constexpr GraphPane DecodeGraphPane(const int persisted) noexcept
 {
     if (persisted == 2) return GraphPane::FlameGraph;
@@ -76,27 +74,27 @@ enum LAYOUT_VIEW_TYPE : char
     VT_VISUALIZATION = 2
 };
 
-// Window layouts offered by the layout popup; the persisted value is the card index.
+// The layout popup stores the selected card index.
 constexpr int LayoutCount = 12;
 
 struct USERDEFINEDCLEANUP
 {
     USERDEFINEDCLEANUP() : USERDEFINEDCLEANUP(L"") {}
     USERDEFINEDCLEANUP(const std::wstring_view sEntry) :
-        Title(Setting<std::wstring>(sEntry, L"Title", L"")),
-        CommandLine(Setting<std::wstring>(sEntry, L"CommandLine", L"")),
-        Enabled(Setting(sEntry, L"Enable", false, CheckboxBind(IDC_ENABLED))),
-        VirginTitle(Setting(sEntry, L"VirginTitle", true)),
-        WorksForDrives(Setting(sEntry, L"WorksForDrives", false, CheckboxBind(IDC_WORKSFORDRIVES))),
-        WorksForDirectories(Setting(sEntry, L"WorksForDirectories", false, CheckboxBind(IDC_WORKSFORDIRECTORIES))),
-        WorksForFiles(Setting(sEntry, L"WorksForFiles", false, CheckboxBind(IDC_WORKSFORFILES))),
-        WorksForUncPaths(Setting(sEntry, L"WorksForUncPaths", false, CheckboxBind(IDC_WORKSFORUNCPATHS))),
-        RecurseIntoSubdirectories(Setting(sEntry, L"RecurseIntoSubdirectories",
-            false, CheckboxBind(IDC_RECURSEINTOSUBDIRECTORIES))),
-        AskForConfirmation(Setting(sEntry, L"AskForConfirmation", false, CheckboxBind(IDC_ASKFORCONFIRMATION))),
-        ShowConsoleWindow(Setting(sEntry, L"ShowConsoleWindow", false, CheckboxBind(IDC_SHOWCONSOLEWINDOW))),
-        WaitForCompletion(Setting(sEntry, L"WaitForCompletion", false, CheckboxBind(IDC_WAITFORCOMPLETION))),
-        RefreshPolicy(Setting(sEntry, L"RefreshPolicy", 0)) {}
+        Title(sEntry, L"Title", L""),
+        CommandLine(sEntry, L"CommandLine", L""),
+        Enabled(sEntry, L"Enable", false, CheckboxBind(IDC_ENABLED)),
+        VirginTitle(sEntry, L"VirginTitle", true),
+        WorksForDrives(sEntry, L"WorksForDrives", false, CheckboxBind(IDC_WORKSFORDRIVES)),
+        WorksForDirectories(sEntry, L"WorksForDirectories", false, CheckboxBind(IDC_WORKSFORDIRECTORIES)),
+        WorksForFiles(sEntry, L"WorksForFiles", false, CheckboxBind(IDC_WORKSFORFILES)),
+        WorksForUncPaths(sEntry, L"WorksForUncPaths", false, CheckboxBind(IDC_WORKSFORUNCPATHS)),
+        RecurseIntoSubdirectories(sEntry, L"RecurseIntoSubdirectories",
+            false, CheckboxBind(IDC_RECURSEINTOSUBDIRECTORIES)),
+        AskForConfirmation(sEntry, L"AskForConfirmation", false, CheckboxBind(IDC_ASKFORCONFIRMATION)),
+        ShowConsoleWindow(sEntry, L"ShowConsoleWindow", false, CheckboxBind(IDC_SHOWCONSOLEWINDOW)),
+        WaitForCompletion(sEntry, L"WaitForCompletion", false, CheckboxBind(IDC_WAITFORCOMPLETION)),
+        RefreshPolicy(sEntry, L"RefreshPolicy", 0) {}
 
     Setting<std::wstring> Title;
     Setting<std::wstring> CommandLine;
@@ -112,8 +110,7 @@ struct USERDEFINEDCLEANUP
     Setting<bool> WaitForCompletion;
     Setting<int> RefreshPolicy;
 
-    // This will not transfer the property persistent settings but allows
-    // this to be used as a generalized structure in the cleanup page
+    // Copies carry the editable values. The destination keeps its own persistence keys.
     USERDEFINEDCLEANUP(const USERDEFINEDCLEANUP& other) : USERDEFINEDCLEANUP() { *this = other; }
     USERDEFINEDCLEANUP(USERDEFINEDCLEANUP&&) noexcept = default;
     USERDEFINEDCLEANUP& operator=(const USERDEFINEDCLEANUP& other)
@@ -135,10 +132,7 @@ struct USERDEFINEDCLEANUP
     }
 };
 
-//
-// COptions. Reads and writes all persistent settings
-// like window position, column order etc.
-//
+// Application settings and the runtime options derived from their persisted values.
 class COptions final
 {
     inline static constexpr std::wstring_view OptionsGeneral = L"Options";
@@ -394,12 +388,14 @@ public:
     static void SetColumnVisible(std::vector<int>& visibility, int subitem, bool visible);
     static void LoadAppSettings();
     static void RescaleFontDependentState(int oldPercent, int newPercent);
-    static void PreProcessPersistedSettings();
-    static void PostProcessPersistedSettings();
     static void SetUserDefinedCleanups(const std::vector<USERDEFINEDCLEANUP>& cleanups);
     static void SetTreeMapOptions(const CTreeMap::Options& options, bool notify = true);
     static void SaveCustomTreeMapPreset(const CTreeMap::Options& options);
     static std::optional<CTreeMap::Options> GetCustomTreeMapPreset();
 
     static LCID GetLocaleForFormatting();
+
+private:
+    static void PreProcessPersistedSettings();
+    static void PostProcessPersistedSettings();
 };

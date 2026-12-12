@@ -79,14 +79,12 @@ std::wstring PersistedSettingStorage::ReadString(const std::wstring& section, co
 
         while (true)
         {
-            std::wstring value(bufferSize, L'\0');
-            const DWORD length = GetPrivateProfileStringW(section.c_str(), entry.c_str(), defaultValue.c_str(),
-                value.data(), bufferSize, m_iniPath->c_str());
-            if (length < bufferSize - 1)
-            {
-                value.resize(length);
-                return value;
-            }
+            std::wstring value;
+            value.resize_and_overwrite(bufferSize, [&](wchar_t* buffer, size_t) noexcept {
+                return GetPrivateProfileStringW(section.c_str(), entry.c_str(), defaultValue.c_str(),
+                    buffer, bufferSize, m_iniPath->c_str());
+            });
+            if (value.size() < bufferSize - 1) return value;
             // Do not return a truncated setting that could later be saved destructively.
             if (bufferSize == maximumBufferSize) return defaultValue;
             bufferSize = std::min(bufferSize * 2, maximumBufferSize);
@@ -242,13 +240,6 @@ std::vector<PersistedSetting*>& PersistedSetting::GetPropertySet()
     return _properties;
 }
 
-bool PersistedSetting::ReadBinaryProperty(const std::wstring& section, const std::wstring& entry,
-    const LPVOID dest, const size_t size)
-{
-    return GetPersistedSettingStorage().ReadBinary(section, entry,
-        { static_cast<std::byte*>(dest), size });
-}
-
 // Setting<int> Processing
 
 template <> void Setting<int>::ReadPersistedProperty()
@@ -280,28 +271,35 @@ template <> void Setting<bool>::WritePersistedProperty()
 template <> void Setting<std::wstring>::ReadPersistedProperty()
 {
     m_value = GetPersistedSettingStorage().ReadString(m_section, m_entry, m_value);
+    // Multiline settings store each line break as a record separator.
+    if (!m_value.contains(L'\x1E')) return;
     static const std::wregex reRead(LR"(\x1E)");
     m_value = std::regex_replace(m_value, reRead, L"\r\n");
 }
 
 template <> void Setting<std::wstring>::WritePersistedProperty()
 {
-    static const std::wregex reWrite(LR"(\r\n|\r|\n)");
-    const std::wstring valueCleaned = std::regex_replace(m_value, reWrite, L"\x1E");
-    GetPersistedSettingStorage().WriteString(m_section, m_entry, valueCleaned);
+    auto& storage = GetPersistedSettingStorage();
+    if (m_value.find_first_of(L"\r\n") == m_value.npos) storage.WriteString(m_section, m_entry, m_value);
+    else
+    {
+        static const std::wregex lineBreak(LR"(\r\n|\r|\n)");
+        storage.WriteString(m_section, m_entry, std::regex_replace(m_value, lineBreak, L"\x1E"));
+    }
 }
 
 // Setting<WINDOWPLACEMENT> Processing
 
 template <> void Setting<WINDOWPLACEMENT>::ReadPersistedProperty()
 {
-    if (ReadBinaryProperty(m_section, m_entry, &m_value, sizeof(WINDOWPLACEMENT)))
+    if (GetPersistedSettingStorage().ReadBinary(m_section, m_entry, std::as_writable_bytes(std::span{ &m_value, 1 })))
     {
         // The user owns the main-window size; only adjust it for the display DPI.
-        m_value.rcNormalPosition.left = ScaleForScreenDpi(m_value.rcNormalPosition.left);
-        m_value.rcNormalPosition.top = ScaleForScreenDpi(m_value.rcNormalPosition.top);
-        m_value.rcNormalPosition.right = ScaleForScreenDpi(m_value.rcNormalPosition.right);
-        m_value.rcNormalPosition.bottom = ScaleForScreenDpi(m_value.rcNormalPosition.bottom);
+        auto& rect = m_value.rcNormalPosition;
+        rect.left = ScaleForScreenDpi(rect.left);
+        rect.top = ScaleForScreenDpi(rect.top);
+        rect.right = ScaleForScreenDpi(rect.right);
+        rect.bottom = ScaleForScreenDpi(rect.bottom);
     }
 }
 
@@ -309,10 +307,11 @@ template <> void Setting<WINDOWPLACEMENT>::WritePersistedProperty()
 {
     // Scale rcNormalPosition from current DPI to 96 DPI for storage
     WINDOWPLACEMENT normalizedWp = m_value;
-    normalizedWp.rcNormalPosition.left = UnscaleForScreenDpi(m_value.rcNormalPosition.left);
-    normalizedWp.rcNormalPosition.top = UnscaleForScreenDpi(m_value.rcNormalPosition.top);
-    normalizedWp.rcNormalPosition.right = UnscaleForScreenDpi(m_value.rcNormalPosition.right);
-    normalizedWp.rcNormalPosition.bottom = UnscaleForScreenDpi(m_value.rcNormalPosition.bottom);
+    auto& rect = normalizedWp.rcNormalPosition;
+    rect.left = UnscaleForScreenDpi(rect.left);
+    rect.top = UnscaleForScreenDpi(rect.top);
+    rect.right = UnscaleForScreenDpi(rect.right);
+    rect.bottom = UnscaleForScreenDpi(rect.bottom);
     GetPersistedSettingStorage().WriteBinary(m_section, m_entry,
         std::as_bytes(std::span{ &normalizedWp, 1 }));
 }
@@ -321,14 +320,12 @@ template <> void Setting<WINDOWPLACEMENT>::WritePersistedProperty()
 
 template <> void Setting<std::vector<std::wstring>>::ReadPersistedProperty()
 {
-    const std::wstring s = GetPersistedSettingStorage().ReadString(m_section, m_entry);
-    m_value = SplitString(s);
+    m_value = SplitString(GetPersistedSettingStorage().ReadString(m_section, m_entry));
 }
 
 template <> void Setting<std::vector<std::wstring>>::WritePersistedProperty()
 {
-    const std::wstring result = JoinString(m_value);
-    GetPersistedSettingStorage().WriteString(m_section, m_entry, result);
+    GetPersistedSettingStorage().WriteString(m_section, m_entry, JoinString(m_value));
 }
 
 // Setting<std::vector<int>> Processing
@@ -336,8 +333,8 @@ template <> void Setting<std::vector<std::wstring>>::WritePersistedProperty()
 template <> void Setting<std::vector<int>>::ReadPersistedProperty()
 {
     m_value.clear();
-    for (const std::wstring s = GetPersistedSettingStorage().ReadString(m_section, m_entry);
-        const auto& token : SplitString(s, L','))
+    const bool widths = m_entry == L"ColumnWidths";
+    for (const auto& token : SplitString(GetPersistedSettingStorage().ReadString(m_section, m_entry), L','))
     {
         // Reject malformed lists so the control can restore its default layout.
         wchar_t* end = nullptr;
@@ -350,20 +347,20 @@ template <> void Setting<std::vector<int>>::ReadPersistedProperty()
         }
 
         // Scale from stored 96 DPI values to current DPI
-        if (m_entry == L"ColumnWidths") value = ScaleForDpi(value);
+        if (widths) value = ScaleForDpi(value);
         m_value.push_back(value);
     }
 }
 
 template <> void Setting<std::vector<int>>::WritePersistedProperty()
 {
+    const bool widths = m_entry == L"ColumnWidths";
     std::wstring result;
-    for (const auto part : m_value)
+    for (const int value : m_value)
     {
-        const auto val = (m_entry == L"ColumnWidths") ? UnscaleForDpi(part) : part;
-        result += std::to_wstring(val) + L',';
+        if (!result.empty()) result += L',';
+        result += std::to_wstring(widths ? UnscaleForDpi(value) : value);
     }
-    if (result.ends_with(L',')) result.pop_back();
 
     GetPersistedSettingStorage().WriteString(m_section, m_entry, result);
 }
@@ -372,7 +369,7 @@ template <> void Setting<std::vector<int>>::WritePersistedProperty()
 
 template <> void Setting<COLORREF>::ReadPersistedProperty()
 {
-    ReadBinaryProperty(m_section, m_entry, &m_value, sizeof(COLORREF));
+    GetPersistedSettingStorage().ReadBinary(m_section, m_entry, std::as_writable_bytes(std::span{ &m_value, 1 }));
 }
 
 template <> void Setting<COLORREF>::WritePersistedProperty()
@@ -385,7 +382,7 @@ template <> void Setting<COLORREF>::WritePersistedProperty()
 template <> void Setting<double>::ReadPersistedProperty()
 {
     const double def = m_value;
-    ReadBinaryProperty(m_section, m_entry, &m_value, sizeof(double));
+    GetPersistedSettingStorage().ReadBinary(m_section, m_entry, std::as_writable_bytes(std::span{ &m_value, 1 }));
     if (m_value != def && m_min != m_max) m_value = std::clamp(m_value, m_min, m_max);
 }
 
@@ -398,7 +395,7 @@ template <> void Setting<double>::WritePersistedProperty()
 
 template <> void Setting<RECT>::ReadPersistedProperty()
 {
-    if (ReadBinaryProperty(m_section, m_entry, &m_value, sizeof(RECT)))
+    if (GetPersistedSettingStorage().ReadBinary(m_section, m_entry, std::as_writable_bytes(std::span{ &m_value, 1 })))
     {
         const RECT stored = m_value;
         m_value.left = ScaleForScreenDpi(stored.left);

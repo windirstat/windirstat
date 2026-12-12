@@ -29,20 +29,20 @@ void CSettingsPage::AdjustControls()
 
 void CSettingsPage::SetModified(const bool changed)
 {
-    if (m_initialized || !changed)
-        CPropertyPage::SetModified(changed);
+    // Loading controls may emit change notifications before the page is ready.
+    if (m_initialized || !changed) CPropertyPage::SetModified(changed);
 }
 
 bool CSettingsPage::OnEraseBkgnd(CDC* pDC)
 {
-    const CRect rect = GetClientRect();
-    pDC->FillSolidRect(rect, DarkMode::SystemColor(
-        DarkMode::IsDarkModeActive() ? COLOR_WINDOW : COLOR_BTNFACE));
+    const int color = DarkMode::IsDarkModeActive() ? COLOR_WINDOW : COLOR_BTNFACE;
+    pDC->FillSolidRect(GetClientRect(), DarkMode::SystemColor(color));
     return true;
 }
 
 std::optional<CPropertyPage::ValidationError> CSettingsPage::PrepareApply()
 {
+    // Drop drafts from any previous validation attempt before reading the controls again.
     m_pending.clear();
     m_effects.clear();
     return PrepareSettings();
@@ -78,14 +78,14 @@ std::optional<CPropertyPage::ValidationError> CSettingsPage::ReadSelection(
 {
     value = GetComboSelection(control);
     if (value < minimum || value > maximum)
-        return ValidationError{ ::GetDlgItem(Handle(), control),
-            TranslateError(ERROR_INVALID_DATA) };
+        return ValidationError{ GetDlgItem(control).Handle(), TranslateError(ERROR_INVALID_DATA) };
     return {};
 }
 
 std::optional<CPropertyPage::ValidationError> CSettingsPage::ValidateRegex(
     const UINT control, const std::wstring& pattern) const
 {
+    if (pattern.empty()) return {};
     try { std::wregex{ pattern, std::regex::icase | std::regex::optimize }; }
     catch (const std::regex_error&)
     {

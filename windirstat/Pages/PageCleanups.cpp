@@ -15,10 +15,9 @@ void CPageCleanups::InitializePage()
     m_ctlRefreshPolicy.SubclassDlgItem(IDC_REFRESHPOLICY, this);
     m_ctlTitle.SubclassDlgItem(IDC_TITLE, this);
 
-    // Combobox data correspond to enum REFRESHPOLICY:
-    m_ctlRefreshPolicy.AddString(Localization::Lookup(IDS_POLICY_NOREFRESH));
-    m_ctlRefreshPolicy.AddString(Localization::Lookup(IDS_POLICY_REFRESH_ENTRY));
-    m_ctlRefreshPolicy.AddString(Localization::Lookup(IDS_POLICY_REFRESH_PARENT));
+    // Keep the combo indices in REFRESHPOLICY order.
+    for (const auto label : { IDS_POLICY_NOREFRESH, IDS_POLICY_REFRESH_ENTRY, IDS_POLICY_REFRESH_PARENT })
+        m_ctlRefreshPolicy.AddString(Localization::Lookup(label));
 
     m_udc = COptions::UserDefinedCleanups;
     for (const USERDEFINEDCLEANUP& udc : m_udc) m_customCleanupList.AddString(udc.Title.Obj());
@@ -29,10 +28,12 @@ void CPageCleanups::InitializePage()
 
 std::optional<CPropertyPage::ValidationError> CPageCleanups::PrepareSettings()
 {
-    int refreshPolicy = 0;
     if (HasCurrentUdc())
+    {
+        int refreshPolicy = 0;
         if (auto error = ReadSelection(IDC_REFRESHPOLICY, refreshPolicy,
             RP_NO_REFRESH, RP_REFRESH_THIS_ENTRYS_PARENT)) return error;
+    }
     CheckEmptyTitle();
     DialogToCurrentUdc();
     Stage([cleanups = m_udc] { COptions::SetUserDefinedCleanups(cleanups); });
@@ -52,11 +53,13 @@ void CPageCleanups::CheckEmptyTitle()
 {
     if (!HasCurrentUdc() || !GetText(IDC_TITLE).empty()) return;
 
+    // Renaming the outgoing row must preserve the selection that triggered this change.
     const int selection = m_customCleanupList.GetCurSel();
     const std::wstring title = Localization::Format(IDS_USER_DEFINED_CLEANUPd, m_current);
     DialogToCurrentUdc();
-    m_udc[m_current].Title = title;
-    m_udc[m_current].VirginTitle = true;
+    auto& cleanup = m_udc[m_current];
+    cleanup.Title = title;
+    cleanup.VirginTitle = true;
 
     const ScopedValue updating(m_updating, true);
     SetText(IDC_TITLE, title);
@@ -95,6 +98,7 @@ void CPageCleanups::OnSomethingChanged()
 {
     if (m_updating || !HasCurrentUdc()) return;
 
+    // Recursion needs a folder target and must wait for the command to finish.
     if (!IsChecked(IDC_WORKSFORDRIVES) && !IsChecked(IDC_WORKSFORDIRECTORIES))
         SetChecked(IDC_RECURSEINTOSUBDIRECTORIES, false);
     if (!IsChecked(IDC_WAITFORCOMPLETION)) SetComboSelection(IDC_REFRESHPOLICY, RP_NO_REFRESH);
@@ -145,9 +149,10 @@ void CPageCleanups::OnEnChangeTitle()
     if (m_updating || !HasCurrentUdc()) return;
 
     OnSomethingChanged();
-    m_udc[m_current].VirginTitle = false;
+    auto& cleanup = m_udc[m_current];
+    cleanup.VirginTitle = false;
     m_customCleanupList.DeleteString(m_current);
-    m_customCleanupList.InsertString(m_current, m_udc[m_current].Title.Obj());
+    m_customCleanupList.InsertString(m_current, cleanup.Title.Obj());
     m_customCleanupList.SetCurSel(m_current);
 }
 
@@ -171,6 +176,7 @@ void CPageCleanups::OnBnClickedRemove()
 
     m_udc.erase(m_udc.begin() + m_current);
     m_customCleanupList.DeleteString(m_current);
+    // Removing the last row selects the predecessor, or clears selection when the list is empty.
     if (std::cmp_equal(m_current, m_udc.size())) --m_current;
     m_customCleanupList.SetCurSel(m_current);
 

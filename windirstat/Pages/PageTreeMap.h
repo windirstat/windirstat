@@ -25,9 +25,10 @@ public:
     bool PreprocessMessage(MSG* pMsg) override;
 
 protected:
-    void UpdateOptions(bool save = true);
-    void UpdateStatics();
-    void UpdatePresetSelection();
+    void LoadOptions();
+    void ReadOptions();
+    void UpdateLabels();
+    void UpdatePresetSelection(bool rememberCustom = false);
     void ApplyAppearance(const CTreeMap::Options& appearance);
     void OnSomethingChanged();
 

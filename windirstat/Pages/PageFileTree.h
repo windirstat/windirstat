@@ -39,7 +39,6 @@ protected:
     }};
 
     int m_fileTreeColorCount = TREELISTCOLORCOUNT;
-    COLORREF m_fileTreeColor[TREELISTCOLORCOUNT] = {};
 
     CColorButton m_colorButton[TREELISTCOLORCOUNT];
     CSliderCtrl m_slider;

@@ -38,7 +38,11 @@ protected:
 
     CComboBox m_combo;
 
-    // Helper methods for context menu registry operations
+    static int CurrentDarkMode()
+    {
+        return std::clamp<int>(COptions::DarkMode, std::to_underlying(DM_DISABLED), std::to_underlying(DM_USE_WINDOWS));
+    }
+
     static bool IsContextMenuRegistered(HKEY root);
     static bool SetContextMenuRegistration(bool enable);
 

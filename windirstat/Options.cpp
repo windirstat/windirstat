@@ -15,34 +15,16 @@ void COptions::SanitizeRect(RECT& rect)
 
     rc.Normalize();
 
-    const CRect rcDesktop(GetDesktopWindow());
+    const CRect desktop(GetDesktopWindow());
+    const auto bounds = desktop.Size();
+    if (rc.Width() > bounds.cx) rc.right = rc.left + bounds.cx;
+    if (rc.Height() > bounds.cy) rc.bottom = rc.top + bounds.cy;
 
-    if (rc.Width() > rcDesktop.Width())
-    {
-        rc.right = rc.left + rcDesktop.Width();
-    }
-    if (rc.Height() > rcDesktop.Height())
-    {
-        rc.bottom = rc.top + rcDesktop.Height();
-    }
+    if (rc.left < 0) rc.Offset(-rc.left, 0);
+    if (rc.left > desktop.right - visible) rc.Offset(-visible, 0);
 
-    if (rc.left < 0)
-    {
-        rc.Offset(-rc.left, 0);
-    }
-    if (rc.left > rcDesktop.right - visible)
-    {
-        rc.Offset(-visible, 0);
-    }
-
-    if (rc.top < 0)
-    {
-        rc.Offset(0, -rc.top);
-    }
-    if (rc.top > rcDesktop.bottom - visible)
-    {
-        rc.Offset(0, -visible);
-    }
+    if (rc.top < 0) rc.Offset(0, -rc.top);
+    if (rc.top > desktop.bottom - visible) rc.Offset(0, -visible);
 
     rect = rc;
 }
@@ -52,32 +34,33 @@ void COptions::SetTreeMapOptions(const CTreeMap::Options& options, const bool no
     TreeMapOptions = options;
     SaveCustomTreeMapPreset(options);
 
-    TreeMapStyle = static_cast<int>(TreeMapOptions.style);
-    TreeMapGrid = TreeMapOptions.grid;
-    TreeMapShowExtensions = TreeMapOptions.showExtensions;
-    TreeMapShowFolderFrames = TreeMapOptions.showFolderFrames;
-    TreeMapFolderFramesDrawThreshold = TreeMapOptions.folderFramesDrawThreshold;
-    TreeMapGridColor = TreeMapOptions.gridColor;
-    TreeMapBrightness = TreeMapOptions.GetBrightnessPercent();
-    TreeMapSaturation = TreeMapOptions.GetSaturationPercent();
-    TreeMapContrastLabels = TreeMapOptions.contrastLabels;
-    TreeMapHeightFactor = TreeMapOptions.GetHeightPercent();
-    TreeMapScaleFactor = TreeMapOptions.GetScaleFactorPercent();
-    TreeMapAmbientLightPercent = TreeMapOptions.GetAmbientLightPercent();
-    TreeMapLightSourceX = TreeMapOptions.GetLightSourceXPercent();
-    TreeMapLightSourceY = TreeMapOptions.GetLightSourceYPercent();
+    TreeMapStyle = static_cast<int>(options.style);
+    TreeMapGrid = options.grid;
+    TreeMapShowExtensions = options.showExtensions;
+    TreeMapShowFolderFrames = options.showFolderFrames;
+    TreeMapFolderFramesDrawThreshold = options.folderFramesDrawThreshold;
+    TreeMapGridColor = options.gridColor;
+    TreeMapBrightness = options.GetBrightnessPercent();
+    TreeMapSaturation = options.GetSaturationPercent();
+    TreeMapContrastLabels = options.contrastLabels;
+    TreeMapHeightFactor = options.GetHeightPercent();
+    TreeMapScaleFactor = options.GetScaleFactorPercent();
+    TreeMapAmbientLightPercent = options.GetAmbientLightPercent();
+    TreeMapLightSourceX = options.GetLightSourceXPercent();
+    TreeMapLightSourceY = options.GetLightSourceYPercent();
 
     if (notify) CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_TREEMAP_STYLE);
 }
 
 void COptions::SaveCustomTreeMapPreset(const CTreeMap::Options& options)
 {
+    // Switching to a built-in preset must preserve the last custom appearance.
     if (CTreeMap::GetMatchingPreset(options)) return;
 
-    TreeMapCustomPreset = std::vector<int>{ options.grid, static_cast<int>(options.gridColor),
+    TreeMapCustomPreset.Obj().assign({ options.grid, static_cast<int>(options.gridColor),
         options.contrastLabels, options.GetBrightnessPercent(), options.GetSaturationPercent(),
         options.GetAmbientLightPercent(), options.GetHeightPercent(), options.GetScaleFactorPercent(),
-        options.GetLightSourceXPercent(), options.GetLightSourceYPercent() };
+        options.GetLightSourceXPercent(), options.GetLightSourceYPercent() });
 }
 
 std::optional<CTreeMap::Options> COptions::GetCustomTreeMapPreset()
@@ -106,11 +89,9 @@ void COptions::PreProcessPersistedSettings()
     UserDefinedCleanups.clear();
     try
     {
-        // A missing count identifies settings written before cleanups became dynamic. Load the former ten slots so
-        // PostProcessPersistedSettings can retain the configured ones; a new installation still collapses to empty.
+        // A missing count requires reading all ten slots before trailing unused entries can be dropped.
         constexpr int legacyCleanupCount = 10;
-        const int count = UserDefinedCleanupCount < 0 ?
-            legacyCleanupCount : UserDefinedCleanupCount.Obj();
+        const int count = UserDefinedCleanupCount < 0 ? legacyCleanupCount : UserDefinedCleanupCount.Obj();
         UserDefinedCleanups.reserve(static_cast<size_t>(count));
         for (const int i : std::views::iota(0, count))
         {
@@ -129,12 +110,12 @@ void COptions::PostProcessPersistedSettings()
     {
         const auto isUnusedLegacyCleanup = [](const USERDEFINEDCLEANUP& cleanup)
         {
-            const std::array options = { cleanup.Enabled.Obj(), cleanup.WorksForDrives.Obj(),
-                cleanup.WorksForDirectories.Obj(), cleanup.WorksForFiles.Obj(), cleanup.WorksForUncPaths.Obj(),
-                cleanup.RecurseIntoSubdirectories.Obj(), cleanup.AskForConfirmation.Obj(),
-                cleanup.ShowConsoleWindow.Obj(), cleanup.WaitForCompletion.Obj() };
             return cleanup.VirginTitle.Obj() && cleanup.CommandLine.Obj().empty() &&
-                std::ranges::none_of(options, std::identity{}) && cleanup.RefreshPolicy.Obj() == RP_NO_REFRESH;
+                !cleanup.Enabled.Obj() && !cleanup.WorksForDrives.Obj() && !cleanup.WorksForDirectories.Obj() &&
+                !cleanup.WorksForFiles.Obj() && !cleanup.WorksForUncPaths.Obj() &&
+                !cleanup.RecurseIntoSubdirectories.Obj() && !cleanup.AskForConfirmation.Obj() &&
+                !cleanup.ShowConsoleWindow.Obj() && !cleanup.WaitForCompletion.Obj() &&
+                cleanup.RefreshPolicy.Obj() == RP_NO_REFRESH;
         };
         while (!UserDefinedCleanups.empty() && isUnusedLegacyCleanup(UserDefinedCleanups.back()))
         {
@@ -142,8 +123,9 @@ void COptions::PostProcessPersistedSettings()
         }
     }
     UserDefinedCleanupCount = static_cast<int>(UserDefinedCleanups.size());
-    if (FontSizePercent != 0) FontSizePercent = std::clamp<int>(FontSizePercent, 100, 200);
-    if (ToolBarSizePercent != 0) ToolBarSizePercent = std::clamp<int>(ToolBarSizePercent, 100, 200);
+    // Zero follows the system scale. Explicit overrides use the supported percentage range.
+    for (auto* scale : { &FontSizePercent, &ToolBarSizePercent })
+        if (scale->Obj() != 0) scale->Obj() = std::clamp(scale->Obj(), 100, 200);
 
     // File-tree visibility is also consumed by non-UI exports, so initialize its defaults before any view exists.
     if (auto& visibility = FileTreeColumnVisibility.Obj(); visibility.empty())
@@ -151,7 +133,7 @@ void COptions::PostProcessPersistedSettings()
         visibility = { 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 0 };
     }
 
-    // Adjust windows for sanity
+    // Normalize saved window bounds before creating any windows.
     SanitizeRect(MainWindowPlacement.Obj().rcNormalPosition);
     SanitizeRect(AboutWindowRect.Obj());
     SanitizeRect(DriveSelectWindowRect.Obj());
@@ -160,7 +142,7 @@ void COptions::PostProcessPersistedSettings()
     // Compile filters, if any
     CFiltering::CompileFilters();
 
-    // Set up the language for the environment
+    // Fall back to the user's locale, its neutral language, then neutral English.
     if (const auto& languages = Localization::GetLanguageList();
         !languages.contains(static_cast<LANGID>(LanguageId)))
     {
@@ -189,14 +171,10 @@ void COptions::PostProcessPersistedSettings()
     TreeMapOptions.SetLightSourceYPercent(TreeMapLightSourceY);
     SaveCustomTreeMapPreset(TreeMapOptions);
 
-    // Adjust Title to language default Title
+    // Keep custom titles intact when the display language changes.
     for (auto&& [i, cleanup] : std::views::enumerate(UserDefinedCleanups))
-    {
         if (cleanup.Title.Obj().empty() || cleanup.VirginTitle)
-        {
             cleanup.Title = Localization::Format(IDS_USER_DEFINED_CLEANUPd, i);
-        }
-    }
 }
 
 void COptions::SetUserDefinedCleanups(const std::vector<USERDEFINEDCLEANUP>& cleanups)
@@ -205,27 +183,25 @@ void COptions::SetUserDefinedCleanups(const std::vector<USERDEFINEDCLEANUP>& cle
     UserDefinedCleanups.reserve(cleanups.size());
     for (const auto [i, cleanup] : std::views::enumerate(cleanups))
     {
-        UserDefinedCleanups.emplace_back(std::format(L"{}\\UserDefinedCleanup{:02}", OptionsCleanups, i));
-        UserDefinedCleanups.back() = cleanup;
+        const auto section = std::format(L"{}\\UserDefinedCleanup{:02}", OptionsCleanups, i);
+        UserDefinedCleanups.emplace_back(section) = cleanup;
     }
     UserDefinedCleanupCount = static_cast<int>(UserDefinedCleanups.size());
 }
 
 bool COptions::IsColumnVisible(const std::vector<int>& visibility, const int subitem) noexcept
 {
-    return subitem >= 0 &&
-        (subitem >= static_cast<int>(visibility.size()) || visibility[subitem] != 0);
+    // Columns omitted from a saved layout default to visible.
+    return subitem >= 0 && (std::cmp_greater_equal(subitem, visibility.size()) || visibility[subitem] != 0);
 }
 
 void COptions::SetColumnVisible(std::vector<int>& visibility, const int subitem, const bool visible)
 {
     if (subitem < 0) return;
 
-    if (subitem >= static_cast<int>(visibility.size()))
-    {
-        visibility.resize(subitem + 1, 1);
-    }
-    visibility[subitem] = visible;
+    const auto column = static_cast<size_t>(subitem);
+    if (column >= visibility.size()) visibility.resize(column + 1, 1);
+    visibility[column] = visible;
 }
 
 LCID COptions::GetLocaleForFormatting()
@@ -239,6 +215,7 @@ void COptions::LoadAppSettings()
     // Odr-use the final inline Setting to initialize and register all Settings before loading persisted values.
     static_cast<void>(MainWindowPlacement.Obj());
     PreProcessPersistedSettings();
+    // Resolve scale overrides before loading settings expressed in pixels.
     FontSizePercent.ReadPersistedProperty();
     ToolBarSizePercent.ReadPersistedProperty();
     ::SetFontSizePercent(ResolveTextScalePercent(FontSizePercent));
