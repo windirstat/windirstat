@@ -31,8 +31,9 @@ void CIconHandler::Initialize()
         m_largestImage = Icons::IconFromFontChar(L'⋙', DarkMode::SystemColor(COLOR_WINDOWTEXT));
         m_unknownImage = Icons::IconFromFontChar(L'?', RGB(0xCC,0xB8,0x66), true);
         m_scanErrorImage = LoadIconW(nullptr, IDI_WARNING);
-        m_defaultFileImage = FetchShellIcon(GetSysDirectory() + L"\\~", 0, FILE_ATTRIBUTE_NORMAL);
-        m_defaultFolderImage = FetchShellIcon(GetSysDirectory() + L"\\~", 0, FILE_ATTRIBUTE_DIRECTORY);
+        const auto placeholder = GetSysDirectory() + L"\\~";
+        m_defaultFileImage = FetchShellIcon(placeholder, 0, FILE_ATTRIBUTE_NORMAL);
+        m_defaultFolderImage = FetchShellIcon(placeholder, 0, FILE_ATTRIBUTE_DIRECTORY);
 
         // Cache icon for boot drive
         std::wstring drive(MAX_PATH, wds::chrNull);
@@ -45,16 +46,14 @@ void CIconHandler::Initialize()
         for (auto* queue : { &m_fastQueue, &m_slowQueue }) queue->StartThreads(MAX_ICON_THREADS, [this, queue]
         {
             if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE))) return;
-            for (auto itemOpt = queue->Pop(); itemOpt.has_value(); itemOpt = queue->Pop())
+            while (auto request = queue->Pop())
             {
-                auto& [lookup, requestId] = itemOpt.value();
+                auto& [lookup, requestId] = *request;
                 auto& [item, control, path, attr, icon, desc] = lookup;
                 std::wstring descTmp;
                 const HICON iconTmp = FetchShellIcon(path, 0, attr, desc != nullptr ? &descTmp : nullptr);
 
-                // Join the UI thread and see if the item still exists
-                // since it could have been deleted since originally
-                // requested
+                // A row may be gone or its address reused. Only the current request can update it.
                 CMainFrame::Get()->InvokeInMessageThread([&]
                 {
                     const auto pending = m_pendingLookups.find(item);
@@ -63,7 +62,7 @@ void CIconHandler::Initialize()
                     const auto i = control->FindListItem(item);
                     if (i == -1 || !item->IsVisible()) return;
                     *icon = iconTmp;
-                    if (desc != nullptr) *desc = descTmp;
+                    if (desc != nullptr) *desc = std::move(descTmp);
                     control->RedrawItems(i, i);
                 });
             }
@@ -86,22 +85,21 @@ void CIconHandler::DoAsyncShellInfoLookup(IconLookup&& lookupInfo)
         *icon = (attr & FILE_ATTRIBUTE_DIRECTORY) ? m_defaultFolderImage : m_defaultFileImage;
     }
 
-    static constexpr std::array<std::wstring_view, 4> slowExts = { L".exe", L".ico", L".lnk", L".url" };
-    const auto dot = path.rfind(L'.');
-    const bool isSlow = dot != std::wstring::npos &&
-        std::ranges::any_of(slowExts, [ext = path.c_str() + dot](const std::wstring_view e) { return _wcsicmp(ext, e.data()) == 0; });
-
     // FILE_ATTRIBUTE_OFFLINE indicates the file is not immediately available locally
     // (cloud placeholder, Remote Storage, etc.). SHGetFileInfo opens these file types
     // directly despite SHGFI_USEFILEATTRIBUTES, triggering a download.
     // Redirect to a synthetic extension-only path so the type icon is used instead.
+    const auto dot = path.rfind(L'.');
     if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_OFFLINE) != 0)
     {
-        path = GetSysDirectory() + L"\\~" + (dot == std::wstring::npos ? path : path.substr(dot));
+        path.replace(0, dot == std::wstring::npos ? 0 : dot, GetSysDirectory() + L"\\~");
         m_fastQueue.Push({ std::move(lookupInfo), requestId });
         return;
     }
 
+    static constexpr std::array slowExtensions{ L".exe", L".ico", L".lnk", L".url" };
+    const bool isSlow = dot != std::wstring::npos && std::ranges::any_of(slowExtensions,
+        [ext = path.c_str() + dot](const wchar_t* suffix) { return _wcsicmp(ext, suffix) == 0; });
     (isSlow ? m_slowQueue : m_fastQueue).Push({ std::move(lookupInfo), requestId });
 }
 

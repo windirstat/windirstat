@@ -38,18 +38,16 @@ public:
 
     HICON FetchShellIcon(const std::wstring& path, UINT flags = 0, DWORD attr = FILE_ATTRIBUTE_NORMAL, std::wstring* psTypeName = nullptr);
 
+private:
     using PendingIconLookup = std::pair<IconLookup, std::uint64_t>;
     BlockingQueue<PendingIconLookup> m_fastQueue{ false };
     BlockingQueue<PendingIconLookup> m_slowQueue{ false };
 
-private:
     // Only the UI thread accesses request identities; completed requests retain no item state.
     std::unordered_map<const CWdsListItem*, std::uint64_t> m_pendingLookups;
     std::uint64_t m_nextLookupId = 0;
     std::map<std::pair<HICON, int>, SmartPointer<HICON, decltype(&DestroyIcon)>> m_sizedIcons;
     COLORREF m_iconColor = CLR_INVALID;
-
-public:
 
     HICON m_freeSpaceImage = nullptr;    // <Free Space>
     HICON m_unknownImage = nullptr;      // <Unknown>
@@ -68,7 +66,7 @@ public:
     HICON m_mountPointImage = nullptr;   // Mount point icon
     HICON m_myComputerImage = nullptr;   // My computer icon
 
-    // Trivial getters
+public:
     HICON GetMyComputerImage() const { return m_myComputerImage; }
     HICON GetMountPointImage() const { return m_mountPointImage; }
     HICON GetJunctionImage() const { return m_junctionImage; }
@@ -78,7 +76,6 @@ public:
     HICON GetUnknownImage() const { return m_unknownImage; }
     HICON GetScanErrorImage() const { return m_scanErrorImage; }
     HICON GetEmptyImage() const { return m_emptyImage; }
-    HICON GetDefaultFileImage() const { return m_defaultFileImage; }
     HICON GetHardlinksImage() const { return m_hardlinksImage; }
     HICON GetFilesImage() const { return m_filesImage; }
     HICON GetDupesImage() const { return m_dupesImage; }

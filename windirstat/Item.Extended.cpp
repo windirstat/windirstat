@@ -269,25 +269,10 @@ COLORREF CItem::GetItemTextColor() const
 {
     const DWORD attr = GetAttributes();
 
-    // This happens e.g. on a Unicode-capable FS when using ANSI APIs
-    // to list files with ("real") Unicode names
-    if (attr == INVALID_FILE_ATTRIBUTES)
-    {
-        return CTreeListItem::GetItemTextColor();
-    }
-
-    // Check for compressed flag
-    if (attr & FILE_ATTRIBUTE_COMPRESSED)
-    {
-        return CDirStatApp::Get()->AltColor();
-    }
-
-    if (attr & FILE_ATTRIBUTE_ENCRYPTED)
-    {
-        return CDirStatApp::Get()->AltEncryptionColor();
-    }
-
-    // The rest is not colored
+    // Unknown attributes have every bit set, including the compressed and encrypted flags.
+    if (attr == INVALID_FILE_ATTRIBUTES) return CTreeListItem::GetItemTextColor();
+    if (attr & FILE_ATTRIBUTE_COMPRESSED) return CDirStatApp::Get()->AltColor();
+    if (attr & FILE_ATTRIBUTE_ENCRYPTED) return CDirStatApp::Get()->AltEncryptionColor();
     return CTreeListItem::GetItemTextColor();
 }
 
@@ -440,12 +425,11 @@ HICON CItem::GetIcon()
     // Supply synthetic filesystem paths for remote file-type icons.
     const CItem* refItem = GetLinkedItem();
     const bool remote = !refItem->SupportsFilesystemApis();
-    const std::wstring iconPath = refItem->GetIconPath();
     const DWORD attributes = remote ?
         (refItem->IsTypeOrFlag(IT_DIRECTORY) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL) :
         refItem->GetAttributes();
-    CDirStatApp::Get()->GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
-        viewState->control, iconPath, attributes, &viewState->icon, nullptr));
+    GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
+        viewState->control, refItem->GetIconPath(), attributes, &viewState->icon, nullptr));
 
     return viewState->icon;
 }

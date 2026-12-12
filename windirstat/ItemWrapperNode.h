@@ -50,7 +50,7 @@ protected:
             return viewState->icon;
         }
 
-        CDirStatApp::Get()->GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
+        GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
             viewState->control, m_item->GetIconPath(), m_item->GetAttributes(), &viewState->icon, nullptr));
         return viewState->icon;
     }

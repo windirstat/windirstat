@@ -21,16 +21,12 @@ void CXySlider::Initialize()
         m_rcAll = GetClientRect();
         constexpr int s_gripperRadius = 8;
 
-        m_zero.x = m_rcAll.Width() / 2;
-        m_zero.y = m_rcAll.Height() / 2;
-        m_radius.cx = m_rcAll.Width() / 2 - 1;
-        m_radius.cy = m_rcAll.Height() / 2 - 1;
+        m_zero = m_rcAll.Center();
 
         m_rcInner = m_rcAll;
         m_rcInner.Deflate(s_gripperRadius - 3, s_gripperRadius - 3);
-        m_gripperRadius.cx = s_gripperRadius;
-        m_gripperRadius.cy = s_gripperRadius;
-        m_range = m_radius - m_gripperRadius;
+        m_gripperRadius = { s_gripperRadius, s_gripperRadius };
+        m_range = CSize(m_zero.x - 1, m_zero.y - 1) - m_gripperRadius;
 
         m_inited = true;
     }
@@ -61,14 +57,8 @@ void CXySlider::SetPos(const CPoint pt)
 
 CRect CXySlider::GetGripperRect() const
 {
-    CRect rc(
-        -m_gripperRadius.cx,
-        -m_gripperRadius.cy,
-        m_gripperRadius.cx + 1,
-        m_gripperRadius.cy + 1
-    );
-    rc.Offset(m_zero);
-    rc.Offset(m_pos);
+    CRect rc(-m_gripperRadius.cx, -m_gripperRadius.cy, m_gripperRadius.cx + 1, m_gripperRadius.cy + 1);
+    rc.Offset(m_zero + m_pos);
     return rc;
 }
 
@@ -92,7 +82,7 @@ void CXySlider::NotifyParent() const
         .code     = XYSLIDER_CHANGED
     };
 
-    GetParent().SendMessage(WM_NOTIFY, GetDlgCtrlID(), &hdr);
+    GetParent().SendMessage(WM_NOTIFY, hdr.idFrom, &hdr);
 }
 
 void CXySlider::PaintBackground(CDC* pdc)
@@ -117,7 +107,7 @@ void CXySlider::PaintBackground(CDC* pdc)
 
     // Make circle square to avoid ellipse distortion
     const int diameter = std::min(circle.Width(), circle.Height());
-    const CPoint center{ (circle.left + circle.right) / 2, (circle.top + circle.bottom) / 2 };
+    const CPoint center = circle.Center();
     circle.left = center.x - diameter / 2;
     circle.top = center.y - diameter / 2;
     circle.right = circle.left + diameter;
@@ -139,13 +129,8 @@ void CXySlider::PaintGripper(CDC* pdc) const
     COLORREF color = DarkMode::SystemColor(COLOR_BTNFACE);
     if (m_gripperHighlight)
     {
-        auto r = GetRValue(color);
-        auto g = GetGValue(color);
-        auto b = GetBValue(color);
-        r += (255 - r) / 3;
-        g += (255 - g) / 3;
-        b += (255 - b) / 3;
-        color = RGB(r, g, b);
+        const auto lighten = [](int channel) { return channel + (255 - channel) / 3; };
+        color = RGB(lighten(GetRValue(color)), lighten(GetGValue(color)), lighten(GetBValue(color)));
     }
     pdc->FillSolidRect(rc, color);
     pdc->DrawEdge(rc, EDGE_RAISED, BF_RECT);
@@ -153,10 +138,11 @@ void CXySlider::PaintGripper(CDC* pdc) const
     const CPen pen(PS_SOLID, 1, DarkMode::SystemColor(COLOR_3DSHADOW));
     GdiObjectSelection sopen(pdc, &pen);
 
-    pdc->MoveTo(rc.left, rc.top + rc.Height() / 2);
-    pdc->LineTo(rc.right, rc.top + rc.Height() / 2);
-    pdc->MoveTo(rc.left + rc.Width() / 2, rc.top);
-    pdc->LineTo(rc.left + rc.Width() / 2, rc.bottom);
+    const CPoint center{ rc.left + rc.Width() / 2, rc.top + rc.Height() / 2 };
+    pdc->MoveTo(rc.left, center.y);
+    pdc->LineTo(rc.right, center.y);
+    pdc->MoveTo(center.x, rc.top);
+    pdc->LineTo(center.x, rc.bottom);
 }
 
 void CXySlider::DoMoveBy(const int cx, const int cy)
@@ -166,12 +152,9 @@ void CXySlider::DoMoveBy(const int cx, const int cy)
 
     RedrawWindow();
 
-    const CPoint oldpos = m_externalPos;
+    const CPoint previous = m_externalPos;
     InternToExtern();
-    if (m_externalPos != oldpos)
-    {
-        NotifyParent();
-    }
+    if (m_externalPos != previous) NotifyParent();
 }
 
 void CXySlider::DoDrag(const CPoint & point)
@@ -185,23 +168,9 @@ void CXySlider::DoDrag(const CPoint & point)
     const CPoint ptMax(m_zero + m_range + inGripper);
 
     SetCapture();
-    while (true)
+    MSG msg;
+    while (GetMessage(&msg, nullptr, 0, 0) > 0 && msg.message != WM_LBUTTONUP && HasCapture())
     {
-        MSG msg;
-        if (!GetMessage(&msg, nullptr, 0, 0))
-        {
-            break;
-        }
-
-        if (msg.message == WM_LBUTTONUP)
-        {
-            break;
-        }
-
-        if (!HasCapture())
-        {
-            break;
-        }
 
         if (msg.message == WM_MOUSEMOVE)
         {
@@ -210,11 +179,8 @@ void CXySlider::DoDrag(const CPoint & point)
             pt.x = std::clamp(pt.x, ptMin.x, ptMax.x);
             pt.y = std::clamp(pt.y, ptMin.y, ptMax.y);
 
-            const int dx = pt.x - pt0.x;
-            const int dy = pt.y - pt0.y;
-
-            DoMoveBy(dx, dy);
-
+            const CSize delta = pt - pt0;
+            DoMoveBy(delta.cx, delta.cy);
             pt0 = pt;
         }
         else
@@ -229,18 +195,13 @@ void CXySlider::DoDrag(const CPoint & point)
 
 void CXySlider::DoPage(const CPoint & point)
 {
-    const CSize sz = point - (m_zero + m_pos);
+    const CSize direction = point - (m_zero + m_pos);
+    assert(direction.cx != 0 || direction.cy != 0);
 
-    assert(sz.cx != 0 || sz.cy != 0);
-
-    const double len = std::hypot(sz.cx, sz.cy);
-
-    constexpr double d = 10;
-
-    const int dx = static_cast<int>(d * sz.cx / len);
-    const int dy = static_cast<int>(d * sz.cy / len);
-
-    DoMoveBy(dx, dy);
+    constexpr double pagePixels = 10;
+    const double length = std::hypot(direction.cx, direction.cy);
+    DoMoveBy(static_cast<int>(pagePixels * direction.cx / length),
+        static_cast<int>(pagePixels * direction.cy / length));
 }
 
 void CXySlider::HighlightGripper(const bool on)
@@ -291,12 +252,6 @@ void CXySlider::OnLButtonDblClk(UINT /*nFlags*/, const CPoint point)
 {
     SetFocus();
 
-    if (GetGripperRect().Contains(point))
-    {
-        DoMoveBy(-m_pos.x, -m_pos.y);
-    }
-    else
-    {
-        DoPage(point);
-    }
+    if (GetGripperRect().Contains(point)) DoMoveBy(-m_pos.x, -m_pos.y);
+    else DoPage(point);
 }
