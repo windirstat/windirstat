@@ -44,14 +44,17 @@ namespace
 
     struct Region
     {
+        // Keep shared edges identical through nested splits so both neighbors round to the same pixel.
         double left = 0.0;
         double bottom = 0.0;
-        double width = 0.0;
-        double height = 0.0;
+        double right = 0.0;
+        double top = 0.0;
         State orientation;
 
         double AspectRatio() const
         {
+            const double width = right - left;
+            const double height = top - bottom;
             const double shorter = std::min(width, height);
             return shorter > 0.0 ? std::max(width, height) / shorter
                 : std::numeric_limits<double>::infinity();
@@ -73,23 +76,21 @@ namespace
         std::pair<Region, Region> SplitVertical(double fraction) const;
 
     private:
-        std::pair<Region, Region> SplitX(double fraction) const
+        std::pair<Region, Region> SplitX(const double fraction) const
         {
-            fraction = std::clamp(fraction, 0.0, 1.0);
-            const double splitWidth = width * fraction;
+            const double split = std::lerp(left, right, std::clamp(fraction, 0.0, 1.0));
             return {
-                { left, bottom, splitWidth, height, orientation },
-                { left + splitWidth, bottom, width - splitWidth, height, orientation },
+                { left, bottom, split, top, orientation },
+                { split, bottom, right, top, orientation },
             };
         }
 
-        std::pair<Region, Region> SplitY(double fraction) const
+        std::pair<Region, Region> SplitY(const double fraction) const
         {
-            fraction = std::clamp(fraction, 0.0, 1.0);
-            const double splitHeight = height * fraction;
+            const double split = std::lerp(bottom, top, std::clamp(fraction, 0.0, 1.0));
             return {
-                { left, bottom, width, splitHeight, orientation },
-                { left, bottom + splitHeight, width, height - splitHeight, orientation },
+                { left, bottom, right, split, orientation },
+                { left, split, right, top, orientation },
             };
         }
     };
@@ -533,8 +534,8 @@ namespace
         const auto roundCoordinate = [](const double value) { return static_cast<LONG>(std::lround(value)); };
         CRect rectangle(
             parent.left + roundCoordinate(region.left),
-            parent.bottom - roundCoordinate(region.bottom + region.height),
-            parent.left + roundCoordinate(region.left + region.width),
+            parent.bottom - roundCoordinate(region.top),
+            parent.left + roundCoordinate(region.right),
             parent.bottom - roundCoordinate(region.bottom));
         rectangle.left = std::clamp(rectangle.left, parent.left, parent.right);
         rectangle.top = std::clamp(rectangle.top, parent.top, parent.bottom);
