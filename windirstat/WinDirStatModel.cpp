@@ -39,26 +39,26 @@ void CWinDirStatModel::ClearScanState()
 {
     CWaitCursor wc;
 
-    // Wait for system to fully shut down
+    // Stop scan workers before releasing data they can access.
     StopScanningEngine(Abort);
 
     // Stop watchers
-    if (CFileWatcherControl::Get() != nullptr) CFileWatcherControl::Get()->StopMonitoring();
+    if (auto* watcher = CFileWatcherControl::Get()) watcher->StopMonitoring();
 
     // Clean out icon queue
     GetIconHandler()->ClearAsyncShellInfoQueue();
 
     // Reset extension data
-    GetExtensionData()->clear();
+    m_extensionData.clear();
     m_registeredExtensions.clear();
 
-    // Clean up visual artifacts - controllers manage their own root items
-    if (CFileTopControl::Get() != nullptr) CFileTopControl::Get()->DeleteAllItems();
-    if (CFileTreeControl::Get() != nullptr) CFileTreeControl::Get()->DeleteAllItems();
-    if (CFileDupeControl::Get() != nullptr) CFileDupeControl::Get()->DeleteAllItems();
-    if (CFileSearchControl::Get() != nullptr) CFileSearchControl::Get()->DeleteAllItems();
-    if (CFileWatcherControl::Get() != nullptr) CFileWatcherControl::Get()->ClearResults();
-    if (CFilePermsControl::Get() != nullptr) CFilePermsControl::Get()->DeleteAllItems();
+    // Clear control-owned rows before releasing the scan root.
+    if (auto* top = CFileTopControl::Get()) top->DeleteAllItems();
+    if (auto* tree = CFileTreeControl::Get()) tree->DeleteAllItems();
+    if (auto* duplicates = CFileDupeControl::Get()) duplicates->DeleteAllItems();
+    if (auto* search = CFileSearchControl::Get()) search->DeleteAllItems();
+    if (auto* watcher = CFileWatcherControl::Get()) watcher->ClearResults();
+    if (auto* permissions = CFilePermsControl::Get()) permissions->DeleteAllItems();
 
     // Clean up structures
     delete m_rootItem;
@@ -66,12 +66,11 @@ void CWinDirStatModel::ClearScanState()
     m_zoomItem = nullptr;
 }
 
-bool CWinDirStatModel::ResetScan()
+void CWinDirStatModel::ResetScan()
 {
     ClearScanState();
-    SetScanPathSpec(wds::strEmpty);
+    m_scanPathSpec.clear();
     NotifyPanes(MODEL_CHANGE_NEW_ROOT);
-    return true;
 }
 
 bool CWinDirStatModel::StartScan(const std::wstring& pathSpec)
@@ -80,80 +79,63 @@ bool CWinDirStatModel::StartScan(const std::wstring& pathSpec)
     CMainFrame::Get()->ExpandFileTabbedView();
 
     // Decode list of folders to scan, discarding blanks and selections already covered by another root
-    const std::vector<std::wstring> selections = NormalizeScanPaths(pathSpec);
+    const auto selections = NormalizeScanPaths(pathSpec);
     if (selections.empty()) return false;
 
     // Prepare for new root and delete any existing data
     ClearScanState();
 
     // Persist the full scan spec, which may contain pipe-separated roots.
-    Get()->SetScanPathSpec(JoinString(selections));
+    m_scanPathSpec = JoinString(selections);
 
-    const auto isDrivePath = [](const std::wstring& path)
+    // Each selection uses the same storage backend whether scanned alone or under This PC.
+    const auto createRoot = [](const std::wstring& path, const ITEMTYPE flags)
     {
-        return path.size() == 3 && path[1] == L':' && path[2] == L'\\' &&
-            (path[0] >= L'A' && path[0] <= L'Z' || path[0] >= L'a' && path[0] <= L'z');
+        if (StorageSource::IsPath(path)) return CItem::Create(IT_DIRECTORY | ITF_REMOTE | flags, path);
+        if (FinderMtp::IsPath(path))
+        {
+            // Register the shell path and show the device name when available.
+            const std::wstring name = FinderMtp::GetDisplayName(path);
+            auto* item = CItem::Create(IT_DIRECTORY | ITF_MTP | flags, name.empty() ? path : name);
+            item->SetIndex(FinderMtp::RegisterPath(path, path));
+            return item;
+        }
+
+        const bool drive = path.size() == 3 && path.ends_with(L":\\") &&
+            ((path[0] >= L'A' && path[0] <= L'Z') || (path[0] >= L'a' && path[0] <= L'z'));
+        const ITEMTYPE type = drive ? IT_DRIVE : FinderWsl::IsPath(path) ? IT_DIRECTORY | ITF_WSL : IT_DIRECTORY;
+        return CItem::Create(type | flags, path);
     };
 
-    // Build and register an MTP root with its display name and shell path
-    const auto createMtpItem = [](const std::wstring& path, const ITEMTYPE flags)
-    {
-        std::wstring name = FinderMtp::GetDisplayName(path);
-        if (name.empty()) name = path;
-        const auto item = CItem::Create(IT_DIRECTORY | ITF_MTP | flags, name);
-        item->SetIndex(FinderMtp::RegisterPath(path, path));
-        return item;
-    };
-
-    // Determine if we should add multiple roots under a single node
-    if (selections.size() >= 2)
+    // Multiple scan targets share a single This PC root.
+    if (selections.size() > 1)
     {
         // Fetch the localized string for the root computer object
-        CComHeapPtr<wchar_t> ppszName;
-        CComPtr<IShellItem> psi;
+        CComHeapPtr<wchar_t> displayName;
+        CComPtr<IShellItem> computer;
         if (FAILED(SHGetKnownFolderItem(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, nullptr,
-            IID_PPV_ARGS(&psi))) ||
-            FAILED(psi->GetDisplayName(SIGDN_NORMALDISPLAY, &ppszName)))
+            IID_PPV_ARGS(&computer))) || FAILED(computer->GetDisplayName(SIGDN_NORMALDISPLAY, &displayName)))
         {
             assert(false);
         }
 
-        const std::wstring name = ppszName != nullptr ?
-            static_cast<wchar_t*>(ppszName) : Localization::Lookup(IDS_THISPC);
+        const std::wstring name = displayName != nullptr ?
+            static_cast<wchar_t*>(displayName) : Localization::Lookup(IDS_THISPC);
         m_rootItem = CItem::Create(IT_MYCOMPUTER | ITF_ROOTITEM, name);
 
         // Add the selected filesystem, device, and remote roots under This PC.
         for (const auto& rootFolder : selections)
         {
-            if (StorageSource::IsPath(rootFolder))
-            {
-                m_rootItem->AddChild(CItem::Create(IT_DIRECTORY | ITF_REMOTE, rootFolder));
-                continue;
-            }
-            if (FinderMtp::IsPath(rootFolder))
-            {
-                m_rootItem->AddChild(createMtpItem(rootFolder, ITF_NONE));
-                continue;
-            }
-
-            const bool isDrive = isDrivePath(rootFolder);
-            const auto child = CItem::Create(isDrive ? IT_DRIVE :
-                FinderWsl::IsPath(rootFolder) ? IT_DIRECTORY | ITF_WSL : IT_DIRECTORY, rootFolder);
+            auto* child = createRoot(rootFolder, ITF_NONE);
             m_rootItem->AddChild(child);
 
             // Folder roots are never visited by the drive metadata pass, so read their stats here
-            if (!isDrive) child->UpdateStatsFromDisk();
+            if (child->IsTypeOrFlag(IT_DIRECTORY)) child->UpdateStatsFromDisk();
         }
     }
     else
     {
-        // Create a storage-specific root for a single selection
-        const ITEMTYPE type = isDrivePath(selections.front()) ? IT_DRIVE :
-            FinderWsl::IsPath(selections.front()) ? IT_DIRECTORY | ITF_WSL : IT_DIRECTORY;
-        m_rootItem = StorageSource::IsPath(selections.front()) ?
-            CItem::Create(IT_DIRECTORY | ITF_REMOTE | ITF_ROOTITEM, selections.front()) :
-            FinderMtp::IsPath(selections.front()) ? createMtpItem(selections.front(), ITF_ROOTITEM) :
-            CItem::Create(type | ITF_ROOTITEM, selections.front());
+        m_rootItem = createRoot(selections.front(), ITF_ROOTITEM);
         m_rootItem->UpdateStatsFromDisk();
     }
 
@@ -162,7 +144,7 @@ bool CWinDirStatModel::StartScan(const std::wstring& pathSpec)
 
     // Update new root for display
     NotifyPanes(MODEL_CHANGE_NEW_ROOT);
-    StartScanningEngine(std::vector({ Get()->GetRootItem() }));
+    StartScanningEngine({ m_rootItem });
     return true;
 }
 
@@ -172,30 +154,19 @@ bool CWinDirStatModel::OpenLoadedScan(CItem* loadedRoot)
 
     ClearScanState();
 
-    // Determine root spec string using GetNameView to avoid temporary allocations
-    std::wstring spec(loadedRoot->GetNameView());
-    // Preserve registered MTP paths when rebuilding single- or multi-root scan specs
+    // Use drive letters and registered device paths when rebuilding the list of scan targets.
     if (loadedRoot->IsTypeOrFlag(IT_MYCOMPUTER))
     {
-        std::vector<std::wstring> folders;
-        std::ranges::transform(loadedRoot->GetChildren(), std::back_inserter(folders),
-            [](const CItem* obj) -> std::wstring
-            {
-                // GetPath() already yields the registered MTP path or the stored folder path
-                return obj->IsTypeOrFlag(IT_DRIVE) ? GetDrive(obj->GetNameView()) : obj->GetPath();
-            });
-        spec = JoinString(folders);
+        m_scanPathSpec.clear();
+        for (const auto [index, root] : std::views::enumerate(loadedRoot->GetChildren()))
+        {
+            if (index != 0) m_scanPathSpec += wds::chrPipe;
+            m_scanPathSpec += root->IsTypeOrFlag(IT_DRIVE) ? GetDrive(root->GetNameView()) : root->GetPath();
+        }
     }
-    else if (loadedRoot->IsTypeOrFlag(ITF_MTP))
-    {
-        spec = loadedRoot->GetPath();
-    }
-    else if (loadedRoot->IsTypeOrFlag(IT_DRIVE))
-    {
-        spec = GetDrive(loadedRoot->GetNameView());
-    }
-
-    Get()->SetScanPathSpec(spec);
+    else if (loadedRoot->IsTypeOrFlag(ITF_MTP)) m_scanPathSpec = loadedRoot->GetPath();
+    else if (loadedRoot->IsTypeOrFlag(IT_DRIVE)) m_scanPathSpec = GetDrive(loadedRoot->GetNameView());
+    else m_scanPathSpec = loadedRoot->GetNameView();
 
     m_rootItem = loadedRoot;
     m_zoomItem = m_rootItem;
@@ -205,22 +176,11 @@ bool CWinDirStatModel::OpenLoadedScan(CItem* loadedRoot)
     return true;
 }
 
-// The scan spec can be a pipe-separated list of folders, not a filesystem path.
-//
-void CWinDirStatModel::SetScanPathSpec(const std::wstring& pathSpec)
-{
-    // MRU would be fine but is not implemented yet.
-    m_scanPathSpec = pathSpec;
-    SetScanTitle(m_scanPathSpec);
-}
-
-// Prefix the window title (with percentage or "Scanning")
-//
+// Prefix the scan targets with the current progress or scanning status.
 void CWinDirStatModel::SetScanTitlePrefix(const std::wstring& prefix) const
 {
-    std::wstring scanName = std::format(L"{} {}", prefix, GetScanTitle());
-    scanName = TrimString(scanName);
-    CMainFrame::Get()->UpdateFrameTitleForScan(scanName);
+    std::wstring scanName = std::format(L"{} {}", prefix, m_scanPathSpec);
+    CMainFrame::Get()->UpdateFrameTitleForScan(TrimString(scanName));
 }
 
 COLORREF CWinDirStatModel::GetCushionColor(const std::wstring & ext)
@@ -260,19 +220,6 @@ ULONGLONG CWinDirStatModel::GetRootSize() const
     assert(m_rootItem != nullptr);
     assert(IsRootDone());
     return m_rootItem->GetSizeLogical();
-}
-
-// Starts a refresh of all mount points in our tree.
-// Called when the user changes the follow mount points option.
-//
-void CWinDirStatModel::RefreshReparsePointItems() const
-{
-    CWaitCursor wc;
-
-    if (CItem* root = GetRootItem(); nullptr != root)
-    {
-        RecurseRefreshReparsePoints(root);
-    }
 }
 
 bool CWinDirStatModel::IsRootDone() const
@@ -328,8 +275,7 @@ void CWinDirStatModel::SetHighlightExtension(const std::wstring & ext, const boo
     CMainFrame::Get()->UpdatePaneText();
 }
 
-// The root item has been deleted.
-//
+// Clear the deleted scan root and reset progress on the UI thread.
 void CWinDirStatModel::UnlinkRoot()
 {
     CMainFrame::Get()->InvokeInMessageThread([this]
@@ -343,14 +289,14 @@ void CWinDirStatModel::UnlinkRoot()
 
 // Determines whether a UDC works for a given item.
 //
-bool CWinDirStatModel::UserDefinedCleanupWorksForItem(USERDEFINEDCLEANUP* udc, const CItem* item) const
+bool CWinDirStatModel::UserDefinedCleanupWorksForItem(const USERDEFINEDCLEANUP* udc, const CItem* item) const
 {
     // Restrict command-based cleanups to items addressable by filesystem APIs
     return item != nullptr && item->SupportsFilesystemApis() && (
-        (item->IsTypeOrFlag(IT_DRIVE) && udc->WorksForDrives) ||
-        (item->IsTypeOrFlag(IT_DIRECTORY) && udc->WorksForDirectories) ||
-        (item->IsTypeOrFlag(IT_FILE) && udc->WorksForFiles) ||
-        (item->HasUncPath() && udc->WorksForUncPaths));
+        (item->IsTypeOrFlag(IT_DRIVE) && udc->WorksForDrives.Obj()) ||
+        (item->IsTypeOrFlag(IT_DIRECTORY) && udc->WorksForDirectories.Obj()) ||
+        (item->IsTypeOrFlag(IT_FILE) && udc->WorksForFiles.Obj()) ||
+        (item->HasUncPath() && udc->WorksForUncPaths.Obj()));
 }
 
 bool CWinDirStatModel::TryOpenFileInExplorer(const CItem* item, const std::wstring& verb)
@@ -430,40 +376,33 @@ void CWinDirStatModel::OpenItem(const CItem* item, const std::wstring & verb)
     ShellExecuteEx(&sei);
 }
 
-void CWinDirStatModel::RecurseRefreshReparsePoints(CItem* items) const
+// Refresh eligible descendants after reparse point preferences change.
+void CWinDirStatModel::RefreshReparsePointItems() const
 {
-    std::vector<CItem*> toRefresh;
+    CWaitCursor wc;
+    if (!m_rootItem) return;
 
-    if (items == nullptr) return;
-    std::vector reparseStack({items});
+    std::vector<CItem*> toRefresh;
+    std::vector reparseStack{ m_rootItem };
     while (!reparseStack.empty())
     {
-        const auto qitem = reparseStack.back();
+        const auto* parent = reparseStack.back();
         reparseStack.pop_back();
 
-        if (!qitem->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE)) continue;
-        for (const auto& child : qitem->GetChildren())
+        if (!parent->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE)) continue;
+        for (auto* child : parent->GetChildren())
         {
             if (!(child->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE) || child->IsTypeOrFlag(ITF_ROOTITEM)))
             {
                 continue;
             }
 
-            if (CDirStatApp::Get()->IsFollowingAllowed(child->GetReparseTag()))
-            {
-                toRefresh.push_back(child);
-            }
-            else
-            {
-                reparseStack.push_back(child);
-            }
+            if (CDirStatApp::Get()->IsFollowingAllowed(child->GetReparseTag())) toRefresh.push_back(child);
+            else reparseStack.push_back(child);
         }
     }
 
-    if (!toRefresh.empty())
-    {
-        RefreshItem(toRefresh);
-    }
+    if (!toRefresh.empty()) RefreshItem(std::move(toRefresh));
 }
 
 void CWinDirStatModel::RebuildExtensionData()
@@ -831,7 +770,11 @@ void CWinDirStatModel::RunDeletions(CProgressDlg& progress)
         const std::scoped_lock lock(m_deletionMutex);
         m_deletionRefresh.append_range(refresh);
         if (aborted) m_deletionAborted = true;
-        if (!error.empty()) m_deletionErrors += (m_deletionErrors.empty() ? L"" : L"\n") + error;
+        if (!error.empty())
+        {
+            if (!m_deletionErrors.empty()) m_deletionErrors += L'\n';
+            m_deletionErrors += error;
+        }
     }
 }
 
@@ -855,7 +798,7 @@ void CWinDirStatModel::FinishDeletions()
     m_deleting = false;
     if (std::exchange(m_deletionAbandoned, false) || m_deletionConfirming) return;
     if (!errors.empty()) ShowMessageBox(GetMainWindowHandle(), errors, wds::strWinDirStat, MB_OK | MB_ICONERROR);
-    if (!refresh.empty()) RefreshItem(refresh);
+    if (!refresh.empty()) RefreshItem(std::move(refresh));
 }
 
 void CWinDirStatModel::CancelDeletions(const bool abandon)
@@ -878,13 +821,10 @@ void CWinDirStatModel::SetZoomItem(CItem* item)
     NotifyPanes(MODEL_CHANGE_ZOOM, previousZoom);
 }
 
-// Starts a refresh of an item.
-// If the physical item has been deleted,
-// updates selection, zoom and working item accordingly.
-//
-void CWinDirStatModel::RefreshItem(const std::vector<CItem*>& item) const
+// The scanner updates the selection and zoom if an item no longer exists.
+void CWinDirStatModel::RefreshItem(std::vector<CItem*> items) const
 {
-    Get()->StartScanningEngine(item);
+    Get()->StartScanningEngine(std::move(items));
 }
 
 bool CWinDirStatModel::ConfirmOperation(const std::wstring_view operationId, Setting<bool>& prompt,
@@ -922,35 +862,24 @@ void CWinDirStatModel::PerformUserDefinedCleanup(USERDEFINEDCLEANUP* udc, const 
 
     const std::wstring path = item->GetPath();
 
-    // Verify that path still exists
-    if (item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE))
+    // Verify that the selected filesystem path still exists.
+    const bool directory = item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE);
+    assert(directory || item->IsTypeOrFlag(IT_FILE));
+    if (directory ? !FolderExists(path) && !DriveExists(path) : !::PathFileExists(path.c_str()))
     {
-        if (!FolderExists(path) && !DriveExists(path))
-        {
-            DisplayError(Localization::Format(IDS_PATHs_NOT_EXIST, path));
-            throw std::exception{};
-        }
-    }
-    else
-    {
-        assert(item->IsTypeOrFlag(IT_FILE));
-
-        if (!::PathFileExists(path.c_str()))
-        {
-            DisplayError(Localization::Format(IDS_PATHs_NOT_EXIST, path));
-            throw std::exception{};
-        }
+        DisplayError(Localization::Format(IDS_PATHs_NOT_EXIST, path));
+        throw std::exception{};
     }
 
     if (udc->RecurseIntoSubdirectories)
     {
-        assert(item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY));
-
+        assert(directory);
         RecursiveUserDefinedCleanup(udc, path, path);
     }
     else
     {
-        CallUserDefinedCleanup(item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE), udc->CommandLine.Obj(), path, path, udc->ShowConsoleWindow, udc->WaitForCompletion);
+        CallUserDefinedCleanup(directory, udc->CommandLine.Obj(), path, path,
+            udc->ShowConsoleWindow, udc->WaitForCompletion);
     }
 }
 
@@ -975,7 +904,8 @@ void CWinDirStatModel::RefreshAfterUserDefinedCleanup(const USERDEFINEDCLEANUP* 
 
     case RP_REFRESH_THIS_ENTRYS_PARENT:
         {
-            refreshQueue.push_back(nullptr == item->GetParent() ? item : item->GetParent());
+            auto* parent = item->GetParent();
+            refreshQueue.push_back(parent ? parent : item);
         }
         break;
     }
@@ -1083,24 +1013,17 @@ bool CWinDirStatModel::SearchListHasFocus()
     return LF_SEARCHLIST == CMainFrame::Get()->GetLogicalFocus();
 }
 
-bool CWinDirStatModel::WatcherListHasFocus()
-{
-    return LF_WATCHERLIST == CMainFrame::Get()->GetLogicalFocus();
-}
-
-bool CWinDirStatModel::PermsListHasFocus()
-{
-    return LF_PERMSLIST == CMainFrame::Get()->GetLogicalFocus();
-}
-
 CTreeListControl* CWinDirStatModel::GetFocusControl()
 {
-    if (DupeListHasFocus()) return CFileDupeControl::Get();
-    if (TopListHasFocus()) return CFileTopControl::Get();
-    if (SearchListHasFocus()) return CFileSearchControl::Get();
-    if (WatcherListHasFocus()) return CFileWatcherControl::Get();
-    if (PermsListHasFocus()) return CFilePermsControl::Get();
-    return CFileTreeControl::Get();
+    switch (CMainFrame::Get()->GetLogicalFocus())
+    {
+        case LF_DUPELIST:    return CFileDupeControl::Get();
+        case LF_TOPLIST:     return CFileTopControl::Get();
+        case LF_SEARCHLIST:  return CFileSearchControl::Get();
+        case LF_WATCHERLIST: return CFileWatcherControl::Get();
+        case LF_PERMSLIST:   return CFilePermsControl::Get();
+        default:             return CFileTreeControl::Get();
+    }
 }
 
 void CWinDirStatModel::NotifyPanes(const MODEL_CHANGE change, CItem* item)
@@ -1112,32 +1035,25 @@ void CWinDirStatModel::NotifyPanesExcept(CWnd* sender, const MODEL_CHANGE change
 {
     InvalidateSelectionCache();
 
-    if (CMainFrame::Get() != nullptr)
-    {
-        CMainFrame::Get()->UpdateAllPanes(sender, change, item);
-    }
+    if (auto* frame = CMainFrame::Get()) frame->UpdateAllPanes(sender, change, item);
 }
 
 std::span<CItem* const> CWinDirStatModel::GetSelectedItemsView()
 {
-    // Check if we can use cached results
+    // A focus change invalidates the cached selection even without a model update.
     const auto currentFocus = CMainFrame::Get()->GetLogicalFocus();
-    if (m_selectionCacheValid && m_cachedFocus == currentFocus)
-    {
-        return m_cachedSelection;
-    }
+    if (m_selectionCacheValid && m_cachedFocus == currentFocus) return m_cachedSelection;
 
-    // Query fresh selection data
-    auto selection = GetFocusControl()->GetAllSelected<CItem>();
+    // Query both direct and visual selections from the same control.
+    auto* control = GetFocusControl();
+    auto selection = control->GetAllSelected<CItem>();
 
-    // Expand any visual items if the direct item fetch did not work, and file tree <Files> nodes in any selection
-    const bool expandVisual = selection.empty() || GetFocusControl() == CFileTreeControl::Get();
-    if (expandVisual) for (const auto item : GetFocusControl()->GetAllSelected<CTreeListItem>(true))
+    // Expand file tree <Files> groups and visual-only selections.
+    const bool expandVisual = selection.empty() || control == CFileTreeControl::Get();
+    if (expandVisual) for (const auto item : control->GetAllSelected<CTreeListItem>(true))
     {
-        // If item has no direct link but has children, expand to children
-        // Skip root container nodes (no parent) - they should not proxy as a full selection
-        if (item->GetLinkedItem()) continue;
-        if (item->GetParent() == nullptr) continue;
+        // Direct matches are already present. Root containers must not select the entire tree.
+        if (item->GetLinkedItem() || !item->GetParent()) continue;
 
         for (const auto i : std::views::iota(0, item->GetTreeListChildCount()))
         {
