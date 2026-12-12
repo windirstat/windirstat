@@ -39,7 +39,6 @@ private:
 
 // Locale and formatting
 std::wstring GetLocaleString(LCTYPE lctype, LCID lcid);
-std::wstring GetLocaleString(LCTYPE lctype, const std::wstring& localeName);
 std::wstring GetLocaleLanguage(LANGID langid);
 std::wstring FormatBytes(ULONGLONG n) noexcept;
 std::wstring FormatSizeSuffixes(ULONGLONG n) noexcept;
@@ -62,9 +61,9 @@ std::wstring GlobToRegex(const std::wstring& glob, bool useAnchors = true);
 // String helpers
 void ReplaceString(std::wstring& subject, std::wstring_view search, std::wstring_view replace);
 std::wstring& TrimString(std::wstring& s, wchar_t c = L' ', bool endOnly = false) noexcept;
-std::wstring MakeLower(const std::wstring& s);
+std::wstring MakeLower(std::wstring lower);
 std::wstring JoinString(const std::vector<std::wstring>& items, WCHAR delim = wds::chrPipe);
-std::vector<std::wstring> SplitString(const std::wstring& string, WCHAR delim = wds::chrPipe);
+std::vector<std::wstring> SplitString(std::wstring_view text, WCHAR delim = wds::chrPipe);
 std::wstring QuoteArgument(std::wstring_view argument);
 
 // Attribute parsing
@@ -116,7 +115,7 @@ std::wstring GetAppFolder();
 
 // Resources
 std::wstring GetTextResource(UINT id);
-std::wstring GetAcceleratorString(UINT commandID);
+std::wstring_view GetAcceleratorString(UINT commandID);
 
 // Rect struct
 using CSmallRect = struct CSmallRect

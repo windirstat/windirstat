@@ -41,14 +41,13 @@ bool Localization::CrackStrings(const std::wstring_view data)
     {
         // Parse the string after the first equals
         std::wstring line(std::from_range, range);
-        ReplaceString(line, L"\r", wds::strEmpty);
+        std::erase(line, L'\r');
         ReplaceString(line, L"\\n", L"\n");
         ReplaceString(line, L"\\t", L"\t");
-        if (const auto e = line.find_first_of(wds::chrEqual); e != wds::szNpos)
-        {
-            m_map[line.substr(0, e)] = line.substr(e + 1);
-            loaded = true;
-        }
+        const auto separator = line.find(wds::chrEqual);
+        if (separator == line.npos) continue;
+        m_map[line.substr(0, separator)].assign(line, separator + 1);
+        loaded = true;
     }
     return loaded;
 }
@@ -60,7 +59,8 @@ std::set<LANGID> Localization::GetLanguageList()
     const std::wstring& data = GetResourceData();
     for (size_t pos = data.find(L"\n["); pos != std::wstring::npos; pos = data.find(L"\n[", pos + 1))
     {
-        uniqueLangs.emplace(data.substr(pos + 2, data.find(L']', pos) - pos - 2));
+        const auto start = pos + 2;
+        uniqueLangs.emplace(data, start, data.find(L']', start) - start);
     }
 
     // Also check for external language files
@@ -91,8 +91,10 @@ bool Localization::LoadResource(const LANGID language)
     const LCID lcid = MAKELCID(language, SORT_DEFAULT);
 
     // Parse a "[language]" section of the combined resource up to the next section
-    const auto crackSection = [](const std::wstring& name)
+    bool englishLoaded = false;
+    const auto crackSection = [&](const std::wstring& name)
     {
+        if (englishLoaded && name == L"en") return true;
         const std::wstring_view data = GetResourceData();
         const std::wstring header = L"\n[" + name + L"]";
         const size_t start = data.find(header);
@@ -101,17 +103,25 @@ bool Localization::LoadResource(const LANGID language)
     };
 
     // Load English strings first as a baseline fallback
-    crackSection(L"en");
+    englishLoaded = crackSection(L"en");
     m_rightToLeft = false;
 
     if (GetLocaleInfo(lcid, LOCALE_SLANGUAGE, nullptr, 0) == 0) return true;
 
-    // Short-circuit the language resource loading sequence at the first successful load
-    const bool loaded =
-        LoadExternalLanguage(LOCALE_SNAME, language) ||                                 // External BCP 47 language file
-        LoadExternalLanguage(LOCALE_SISO639LANGNAME, language) ||                       // External ISO 639-1 language file
-        crackSection(GetLocaleString(LOCALE_SNAME, language)) ||                        // Built-in BCP 47 resource
-        crackSection(GetLocaleString(LOCALE_SISO639LANGNAME, language));                // Built-in ISO 639-1 resource
+    // External translations take precedence. Within each source prefer the full locale name.
+    const std::wstring folder = GetAppFolder() + L"\\";
+    const auto loadExternal = [&](const std::wstring& name)
+    {
+        const auto file = L"lang_" + name + L".txt";
+        return FinderBasic::DoesFileExist(folder, file) && LoadFile(folder + file);
+    };
+    const auto locale = GetLocaleString(LOCALE_SNAME, language);
+    bool loaded = loadExternal(locale);
+    if (!loaded)
+    {
+        const auto iso = GetLocaleString(LOCALE_SISO639LANGNAME, language);
+        loaded = loadExternal(iso) || crackSection(locale) || crackSection(iso);
+    }
     m_rightToLeft = loaded && GetLocaleString(LOCALE_IREADINGLAYOUT, lcid) == L"1";
     return loaded;
 }
@@ -123,23 +133,23 @@ void Localization::UpdateMenu(MenuRef menu)
         const std::wstring text = menu.GetItemText(i);
         if (text.empty()) continue;
 
-        if (text.starts_with(L"ID") && Contains(text))
+        if (const auto* label = FindLabel(text))
         {
             MENUITEMINFOW mi{ .cbSize = sizeof(MENUITEMINFOW) };
             mi.fMask = MIIM_ID;
             menu.GetItemInfo(i, &mi);
 
             // Build the menu text with localized string and accelerator
-            std::wstring menuText = m_map[text];
-            if (mi.wID != std::bit_cast<UINT>(-1))
+            std::wstring menuText = *label;
+            if (mi.wID != UINT_MAX)
             {
-                const std::wstring accel = GetAcceleratorString(mi.wID);
-                if (!accel.empty()) menuText += L"\t" + accel;
+                const auto accel = GetAcceleratorString(mi.wID);
+                if (!accel.empty()) menuText.append(L"\t").append(accel);
             }
 
             // Set the item text
             mi.fMask = MIIM_STRING;
-            mi.dwTypeData = const_cast<LPWSTR>(menuText.c_str());
+            mi.dwTypeData = menuText.data();
             menu.SetItemInfo(i, &mi);
         }
 
@@ -151,9 +161,7 @@ void Localization::UpdateTabControl(CTabControl& tab)
 {
     for (const int i : std::views::iota(0, tab.GetTabCount()))
     {
-        const std::wstring_view label = tab.GetTabLabel(i);
-        if (label.starts_with(L"ID") && Contains(label))
-            tab.SetTabLabel(i, L" " + Lookup(label) + L" ");
+        if (const auto* label = FindLabel(tab.GetTabLabel(i))) tab.SetTabLabel(i, L" " + *label + L" ");
     }
 }
 
@@ -162,13 +170,12 @@ void Localization::UpdateWindowText(WindowRef wnd)
     wnd.SetFont(GetAppFont(wnd.Handle()));
 
     // Update window text if it's a localizable ID
-    const std::wstring text = wnd.GetText();
-    const bool localizable = text.starts_with(L"ID") && Contains(text);
-    if (localizable) wnd.SetText(m_map[text]);
+    const auto* label = FindLabel(wnd.GetText());
+    if (label != nullptr) wnd.SetText(*label);
     std::array<WCHAR, MAX_CLASS_NAME> className{};
     GetClassNameW(wnd.Handle(), className.data(), static_cast<int>(className.size()));
     if (_wcsicmp(className.data(), WC_BUTTON) == 0 ||
-        (localizable && _wcsicmp(className.data(), WC_STATIC) == 0))
+        (label != nullptr && _wcsicmp(className.data(), WC_STATIC) == 0))
         wnd.ModifyStyleEx(WS_EX_RTLREADING, m_rightToLeft ? WS_EX_RTLREADING : 0);
 }
 
@@ -183,39 +190,31 @@ void Localization::UpdateDialogs(WindowRef wnd)
     }
 }
 
-// Try to find and load external language file, return false if failed.
-bool Localization::LoadExternalLanguage(const LCTYPE lcttype, const LCID lcid)
-{
-    const std::wstring filename = L"lang_" + GetLocaleString(lcttype, lcid) + L".txt";
-    const std::wstring langFolder = GetAppFolder() + L"\\";
-
-    return FinderBasic::DoesFileExist(langFolder, filename) && LoadFile(langFolder + filename);
-}
-
 bool Localization::LoadFile(const std::wstring& file)
 {
     // Open the file
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return {};
+    std::ifstream f(file, std::ios::binary | std::ios::ate);
+    const std::streamoff size = f.tellg();
+    if (size <= 0 || size > std::numeric_limits<int>::max()) return false;
 
-    const std::vector b((std::istreambuf_iterator(f)), {});
-    if (b.empty()) return {};
-
-    // Process the data
-    return CrackStrings(ConvertToWideString({ b.data(), b.size() }));
+    // Process the data after reading the complete file.
+    std::string data(static_cast<size_t>(size), '\0');
+    return f.seekg(0) && f.read(data.data(), size) && CrackStrings(ConvertToWideString(data));
 }
 
-std::wstring Localization::ConvertToWideString(const std::string_view & sv)
+std::wstring Localization::ConvertToWideString(const std::string_view text)
 {
-    if (sv.empty()) return {};
+    if (text.empty()) return {};
 
-    const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, sv.data(),
-        static_cast<int>(sv.size()), nullptr, 0);
+    const int length = static_cast<int>(text.size());
+    const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length, nullptr, 0);
     if (required <= 0) return {};
 
-    std::wstring out(required, L'\0');
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, sv.data(),
-        static_cast<int>(sv.size()), out.data(), required) <= 0) return {};
+    std::wstring out;
+    out.resize_and_overwrite(static_cast<size_t>(required), [&](wchar_t* data, size_t) noexcept {
+        return static_cast<size_t>(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+            text.data(), length, data, required));
+    });
 
     return out;
 }

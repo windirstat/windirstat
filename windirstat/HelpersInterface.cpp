@@ -30,14 +30,13 @@ static wchar_t GetLocaleSeparator() noexcept
     return separator;
 }
 
-static std::wstring FormatLongLongNormal(ULONGLONG n)
+std::wstring FormatCount(ULONGLONG n) noexcept
 {
     if (n == 0) return L"0";
 
     const wchar_t sep = GetLocaleSeparator<LOCALE_STHOUSAND>();
     std::array<WCHAR, 32> buffer;
-    size_t pos = buffer.size() - 1;
-    buffer[pos] = L'\0';
+    size_t pos = buffer.size();
 
     for (int count = 0; n > 0; ++count, n /= 10)
     {
@@ -45,43 +44,29 @@ static std::wstring FormatLongLongNormal(ULONGLONG n)
         buffer[--pos] = L'0' + n % 10;
     }
 
-    return { buffer.begin() + pos, buffer.end() - 1 };
+    return { buffer.begin() + pos, buffer.end() };
 }
 
 std::wstring GetLocaleString(const LCTYPE lctype, const LCID lcid)
 {
     wchar_t name[LOCALE_NAME_MAX_LENGTH]{};
-    if (LCIDToLocaleName(lcid, name, LOCALE_NAME_MAX_LENGTH, LOCALE_ALLOW_NEUTRAL_NAMES) == 0) return {};
+    if (!LCIDToLocaleName(lcid, name, LOCALE_NAME_MAX_LENGTH, LOCALE_ALLOW_NEUTRAL_NAMES) || !name[0]) return {};
 
-    return GetLocaleString(lctype, name);
-}
-
-std::wstring GetLocaleString(const LCTYPE lctype, const std::wstring& localeName)
-{
-    if (localeName.empty()) return {};
-
-    const int len = GetLocaleInfoEx(localeName.c_str(), lctype, nullptr, 0);
+    const int len = GetLocaleInfoEx(name, lctype, nullptr, 0);
     if (len <= 0) return {};
 
     std::wstring s(len - 1, L'\0');
-    GetLocaleInfoEx(localeName.c_str(), lctype, s.data(), len);
+    GetLocaleInfoEx(name, lctype, s.data(), len);
     return s;
 }
 
 std::wstring GetLocaleLanguage(const LANGID langid)
 {
-    // Check if this is a neutral language (no specific region)
-    if (SUBLANGID(langid) == SUBLANG_NEUTRAL)
-    {
-        // Use just the language name without the full display name
-        const std::wstring s = GetLocaleString(LOCALE_SENGLISHLANGUAGENAME, langid);
-        const std::wstring n = GetLocaleString(LOCALE_SNATIVELANGUAGENAME, langid);
-        return s + L" - " + n;
-    }
-
-    const std::wstring s = GetLocaleString(LOCALE_SENGLISHDISPLAYNAME, langid);
-    const std::wstring n = GetLocaleString(LOCALE_SNATIVEDISPLAYNAME, langid);
-    return s + L" - " + n;
+    const bool neutral = SUBLANGID(langid) == SUBLANG_NEUTRAL;
+    auto label = GetLocaleString(neutral ? LOCALE_SENGLISHLANGUAGENAME : LOCALE_SENGLISHDISPLAYNAME, langid);
+    label += L" - ";
+    label += GetLocaleString(neutral ? LOCALE_SNATIVELANGUAGENAME : LOCALE_SNATIVEDISPLAYNAME, langid);
+    return label;
 }
 
 std::wstring FormatBytes(const ULONGLONG n) noexcept
@@ -91,7 +76,7 @@ std::wstring FormatBytes(const ULONGLONG n) noexcept
         return FormatSizeSuffixes(n);
     }
 
-    return FormatLongLongNormal(n) + L" " + GetSizeUnitLabels().front();
+    return FormatCount(n) + L" " + GetSizeUnitLabels().front();
 }
 
 std::wstring FormatSizeSuffixes(const ULONGLONG n) noexcept
@@ -118,20 +103,16 @@ std::wstring FormatSizeSuffixes(const ULONGLONG n) noexcept
     return std::to_wstring(n) + L" " + GetSizeUnitLabels().front();
 }
 
-std::wstring FormatCount(const ULONGLONG n) noexcept
-{
-    return FormatLongLongNormal(n);
-}
-
 std::wstring FormatDouble(const double d) noexcept
 {
     assert(d >= 0);
-    const int x = std::lround(d * 100);
-    const int i = x / 100;
-    const int r = x % 100;
-
-    return std::to_wstring(i) + GetLocaleSeparator<LOCALE_SDECIMAL>() +
-        std::wstring({ static_cast<wchar_t>(L'0' + r / 10), static_cast<wchar_t>(L'0' + r % 10) });
+    const int hundredths = std::lround(d * 100);
+    const int fraction = hundredths % 100;
+    auto result = std::to_wstring(hundredths / 100);
+    result += GetLocaleSeparator<LOCALE_SDECIMAL>();
+    result += static_cast<wchar_t>(L'0' + fraction / 10);
+    result += static_cast<wchar_t>(L'0' + fraction % 10);
+    return result;
 }
 
 std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
@@ -146,7 +127,8 @@ std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
     const LCID lcid = COptions::GetLocaleForFormatting();
 
     std::array<WCHAR, 64> date;
-    GetDateFormat(lcid, DATE_SHORTDATE, &st, nullptr, date.data(), std::ssize(date));
+    const int dateSize = GetDateFormat(lcid, DATE_SHORTDATE, &st, nullptr, date.data(), std::ssize(date));
+    if (dateSize == 0) return {};
 
     const bool showSeconds = seconds || COptions::ShowTimeSeconds;
     const DWORD timeFlags = showSeconds ? 0 : TIME_NOSECONDS;
@@ -186,7 +168,7 @@ std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
     }
     time.pop_back();
 
-    return std::wstring(date.data()) + L"  " + time;
+    return std::wstring(date.data(), dateSize - 1) + L"  " + time;
 }
 
 static constexpr struct { DWORD flag; wchar_t code; } attributeCodes[] =
@@ -234,13 +216,12 @@ std::wstring FormatHex(const std::span<const BYTE> bytes, const bool upper)
 
 std::wstring FormatMilliseconds(const ULONGLONG ms) noexcept
 {
-    const ULONGLONG sec = (ms + 500) / 1000;
-    const ULONGLONG s = sec % 60;
-    const ULONGLONG min = sec / 60;
-    const ULONGLONG m = min % 60;
-    const ULONGLONG h = min / 60;
-
-    return (h == 0) ? std::format(L"{}:{:02}", m, s) : std::format(L"{}:{:02}:{:02}", h, m, s);
+    const auto totalSeconds = (ms + 500) / 1000;
+    const auto hours = totalSeconds / 3600;
+    const auto minutes = totalSeconds / 60 % 60;
+    const auto seconds = totalSeconds % 60;
+    return hours == 0 ? std::format(L"{}:{:02}", minutes, seconds) :
+        std::format(L"{}:{:02}:{:02}", hours, minutes, seconds);
 }
 
 std::wstring FormatVolumeNameOfRootPath(const std::wstring& rootPath)
@@ -325,9 +306,8 @@ std::wstring& TrimString(std::wstring& s, const wchar_t c, const bool endOnly) n
     return s;
 }
 
-std::wstring MakeLower(const std::wstring& s)
+std::wstring MakeLower(std::wstring lower)
 {
-    std::wstring lower = s;
     _wcslwr_s(lower.data(), lower.size() + 1);
     return lower;
 }
@@ -335,25 +315,29 @@ std::wstring MakeLower(const std::wstring& s)
 std::wstring JoinString(const std::vector<std::wstring>& items, const WCHAR delim)
 {
     if (items.empty()) return {};
-    size_t len = 0;
-    for (const auto& item : items) len += item.size() + 1;
+    if (items.size() == 1) return items.front();
+
+    size_t len = items.size();
+    for (const auto& item : items) len += item.size();
     std::wstring result;
-    result.reserve(len);
-    for (const auto& item : items)
-    {
-        if (!result.empty()) result += delim;
-        result += item;
-    }
+    result.resize_and_overwrite(len, [&](wchar_t* out, const size_t size) noexcept {
+        for (const auto& item : items)
+        {
+            out = std::copy(item.begin(), item.end(), out);
+            *out++ = delim;
+        }
+        return size - 1;
+    });
     return result;
 }
 
 // Quotes one argument so that CommandLineToArgvW-compatible parsers read it back unchanged.
 std::wstring QuoteArgument(const std::wstring_view argument)
 {
-    if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == std::wstring_view::npos)
-        return std::wstring(argument);
+    if (!argument.empty() && argument.find_first_of(L" \t\n\v\"") == argument.npos) return std::wstring(argument);
 
     std::wstring quoted = L"\"";
+    quoted.reserve(argument.size() + 2);
     size_t backslashes = 0;
     for (const wchar_t c : argument)
     {
@@ -362,14 +346,14 @@ std::wstring QuoteArgument(const std::wstring_view argument)
         backslashes = 0;
         quoted += c;
     }
-    quoted.append(backslashes * 2, L'\\');
-    return quoted + L'"';
+    quoted.append(backslashes * 2, L'\\').push_back(L'"');
+    return quoted;
 }
 
-std::vector<std::wstring> SplitString(const std::wstring& string, const WCHAR delim)
+std::vector<std::wstring> SplitString(const std::wstring_view text, const WCHAR delim)
 {
     std::vector<std::wstring> selections;
-    for (const auto part : std::views::split(string, delim))
+    for (const auto part : std::views::split(text, delim))
     {
         selections.emplace_back(std::from_range, part);
         TrimString(selections.back());
@@ -398,7 +382,7 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
             {
                 return target->SameConnection(other) && other.prefix.starts_with(target->prefix);
             });
-            remote.push_back(*target);
+            remote.push_back(std::move(*target));
             continue;
         }
         const bool isMtp = FinderMtp::IsPath(path);
@@ -423,8 +407,8 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
     }
 
     std::vector<std::wstring> paths;
-    paths.reserve(roots.size());
-    for (auto& [path, key] : roots) paths.emplace_back(std::move(path));
+    paths.reserve(roots.size() + remote.size());
+    for (auto& path : roots | std::views::keys) paths.push_back(std::move(path));
     for (const auto& target : remote) paths.push_back(target.ToString());
     return paths;
 }
@@ -432,6 +416,7 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
 // Attribute parsing
 DWORD ParseAttributes(const std::wstring_view& attributes) noexcept
 {
+    if (attributes.empty()) return 0;
     if (attributes == wds::strInvalidAttributes) return INVALID_FILE_ATTRIBUTES;
 
     DWORD attr = 0;
@@ -459,13 +444,17 @@ FILETIME CurrentSystemFileTime() noexcept
 std::wstring GetCOMSPEC()
 {
     std::array<WCHAR, MAX_PATH> cmd;
-    if (::GetEnvironmentVariable(L"COMSPEC", cmd.data(), std::ssize(cmd)) == 0)
-    {
-        VTRACE(L"COMSPEC not set.");
-        return L"cmd.exe";
-    }
+    DWORD size = GetEnvironmentVariable(L"COMSPEC", cmd.data(), std::ssize(cmd));
+    if (size != 0 && size < cmd.size()) return { cmd.data(), size };
 
-    return cmd.data();
+    for (std::wstring path; size != 0; )
+    {
+        path.resize(size);
+        size = GetEnvironmentVariable(L"COMSPEC", path.data(), size);
+        if (size != 0 && size < path.size()) { path.resize(size); return path; }
+    }
+    VTRACE(L"COMSPEC not set.");
+    return L"cmd.exe";
 }
 
 const std::wstring& GetSysDirectory() noexcept
@@ -532,7 +521,7 @@ bool ExecuteCommandInConsole(const std::wstring& command, const std::wstring& ti
 
 std::wstring GetLocalizedMenuText(const std::wstring_view textId, const std::wstring_view detail)
 {
-    static const std::wregex decorations(LR"(\s*\(&.\)(?:\t.*)?$|\t.*$|&(&?))",
+    static const std::wregex decorations(LR"(\s*\(&[^&]\)(?=\.{3}|…|\t|$)|\t.*$|&(&?))",
         std::regex_constants::optimize);
     std::wstring text = std::regex_replace(Localization::Lookup(textId), decorations, L"$1");
     return detail.empty() ? text : std::format(L"{} ({})", text, detail);
@@ -738,28 +727,27 @@ CComPtr<IContextMenu> GetContextMenu(const std::vector<CItem*>& items)
 // Application info
 std::wstring GetAppTitle()
 {
-    auto formatTag = [](const bool condition, const std::wstring_view text) -> std::wstring {
-        return condition ? std::format(L" {}", text) : L"";
-    };
-
-    return std::format(L"{}{}{} {}.{}.{}", Localization::LookupNeutral(IDS_APP_TITLE),
-        formatTag(CDirStatApp::InPortableMode(), Localization::Lookup(IDS_PORTABLE)),
-        formatTag(PRODUCTION == 0, L"Beta"), PRD_MAJVER, PRD_MINVER, PRD_PATCH);
+    auto title = Localization::LookupNeutral(IDS_APP_TITLE);
+    if (CDirStatApp::InPortableMode()) title.append(L" ").append(Localization::Lookup(IDS_PORTABLE));
+    if constexpr (!PRODUCTION) title += L" Beta";
+    std::format_to(std::back_inserter(title), L" {}.{}.{}", PRD_MAJVER, PRD_MINVER, PRD_PATCH);
+    return title;
 }
 
 std::wstring GetAppFileName(const std::wstring& ext)
 {
-    std::wstring s(MAX_PATH, wds::chrNull);
-    ::GetModuleFileName(nullptr, s.data(), MAX_PATH);
-    s.resize(wcslen(s.data()));
+    static const std::wstring path = [] {
+        std::wstring buffer(MAX_PATH, wds::chrNull);
+        DWORD length;
+        while ((length = GetModuleFileName(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()))) == buffer.size())
+            buffer.resize(buffer.size() * 2);
+        buffer.resize(length);
+        return buffer;
+    }();
 
-    // optional substitute extension
-    if (!ext.empty())
-    {
-        return std::filesystem::path(s).replace_extension(ext);
-    }
-
-    return s;
+    // Substitute the extension when requested.
+    if (!ext.empty()) return std::filesystem::path(path).replace_extension(ext);
+    return path;
 }
 
 std::wstring GetAppFolder()
@@ -814,7 +802,7 @@ std::wstring GetTextResource(const UINT id)
     return Localization::ConvertToWideString(std::exchange(output, {}));
 }
 
-std::wstring GetAcceleratorString(const UINT commandID)
+std::wstring_view GetAcceleratorString(const UINT commandID)
 {
     static std::vector<std::pair<UINT, std::wstring>> cache;
 
@@ -822,8 +810,8 @@ std::wstring GetAcceleratorString(const UINT commandID)
     if (cache.empty())
     {
         // Define mappings for modifier keys and special keys to their string representations
-        static constexpr struct { UINT key; std::wstring_view name; }
-        Modifiers[] = {
+        struct KeyName { UINT key; std::wstring_view name; };
+        static constexpr KeyName Modifiers[] = {
             { FCONTROL,      L"Ctrl"  }, { FALT,        L"Alt"   }, { FSHIFT,      L"Shift" } },
         SpecialKeys[] = {
             // Directional Keys
@@ -840,7 +828,7 @@ std::wstring GetAcceleratorString(const UINT commandID)
         // Load all accelerator objects and get count
         const HACCEL hAccel = LoadAccelerators(GetAppInstance(), MAKEINTRESOURCE(IDR_MAINFRAME));
         const int count = CopyAcceleratorTable(hAccel, nullptr, 0);
-        if (count == 0) return wds::strEmpty;
+        if (count == 0) return {};
 
         // Read all from the table
         std::vector<ACCEL> accels(count);
@@ -855,15 +843,11 @@ std::wstring GetAcceleratorString(const UINT commandID)
         });
 
         // Compute strings for all the commands in the table
+        cache.reserve(accels.size());
         for (const auto& [virtKey, key, cmd] : accels)
         {
-            auto cacheEntry = std::ranges::find(cache, cmd, &std::pair<UINT, std::wstring>::first);
-            if (cacheEntry == cache.end())
-            {
-                cache.emplace_back(cmd, wds::strEmpty);
-                cacheEntry = std::prev(cache.end());
-            }
-            auto& result = cacheEntry->second;
+            if (cache.empty() || cache.back().first != cmd) cache.emplace_back(cmd, wds::strEmpty);
+            auto& result = cache.back().second;
 
             if (!result.empty()) result.append(L" / ");
 
@@ -885,25 +869,26 @@ std::wstring GetAcceleratorString(const UINT commandID)
 
             // Function keys
             if (key >= VK_F1 && key <= VK_F24)
-                result.append(std::format(L"F{}", key - VK_F1 + 1));
+                std::format_to(std::back_inserter(result), L"F{}", key - VK_F1 + 1);
 
             // Letter and Number keys
             else if ((key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9'))
                 result.push_back(static_cast<WCHAR>(key));
 
             // Special keys
-            else if (const auto it = std::ranges::find_if(SpecialKeys, [key](const auto& mapping)
-                { return mapping.key == key; }); it != std::ranges::end(SpecialKeys))
+            else if (const auto it = std::ranges::find(SpecialKeys, key, &KeyName::key);
+                it != std::ranges::end(SpecialKeys))
                 result.append(it->name);
 
             // Fallback for other keys - show hex code
-            else result.append(std::format(L"VK_{:X}", key));
+            else std::format_to(std::back_inserter(result), L"VK_{:X}", key);
         }
     }
 
     // Look up the requested command ID in the cache
     const auto cacheEntry = std::ranges::lower_bound(cache, commandID, {}, &std::pair<UINT, std::wstring>::first);
-    return (cacheEntry != cache.end() && cacheEntry->first == commandID) ? cacheEntry->second : wds::strEmpty;
+    if (cacheEntry == cache.end() || cacheEntry->first != commandID) return {};
+    return cacheEntry->second;
 }
 
 // Return the deleted text when handled, or nullopt when the message does not remove a history entry.
@@ -917,7 +902,7 @@ std::optional<std::wstring> RemoveSelectedHistoryEntry(const MSG* pMsg, CComboBo
     const int selection = comboBox.GetCurSel();
     if (selection == CB_ERR) return std::nullopt;
 
-    const std::wstring removed = comboBox.GetItemText(selection);
+    auto removed = comboBox.GetItemText(selection);
     const auto entry = std::ranges::find(history, removed);
     if (entry == history.end() || comboBox.DeleteString(selection) == CB_ERR) return std::nullopt;
 
