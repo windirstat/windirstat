@@ -183,10 +183,10 @@ void CWinDirStatModel::SetScanTitlePrefix(const std::wstring& prefix) const
     CMainFrame::Get()->UpdateFrameTitleForScan(TrimString(scanName));
 }
 
-COLORREF CWinDirStatModel::GetCushionColor(const std::wstring & ext)
+COLORREF CWinDirStatModel::GetCushionColor(const std::wstring& ext) const
 {
-    const auto& record = GetExtensionData()->find(ext);
-    assert(record != GetExtensionData()->end());
+    const auto record = m_extensionData.find(ext);
+    assert(record != m_extensionData.end());
     return record->second.color;
 }
 
@@ -196,8 +196,7 @@ SExtensionRecord* CWinDirStatModel::GetExtensionDataRecord(const std::wstring& e
     return &m_extensionData[ext];
 }
 
-// Snapshots every ".ext" key directly under HKEY_CLASSES_ROOT. Rebuilt with the extension
-// data so registration tests are lock-free set lookups
+// Cache registered extensions for the scan so grouping and highlighting can query them without registry I/O.
 void CWinDirStatModel::RebuildRegisteredExtensions()
 {
     if (!m_registeredExtensions.empty()) return;
@@ -206,11 +205,13 @@ void CWinDirStatModel::RebuildRegisteredExtensions()
     if (classes.Open(HKEY_CLASSES_ROOT, nullptr, KEY_READ) != ERROR_SUCCESS) return;
 
     wchar_t name[UCHAR_MAX + 1];
-    for (DWORD i = 0, length = std::size(name); classes.EnumKey(i, name, &length) == ERROR_SUCCESS; ++i, length = std::size(name))
+    for (DWORD i = 0; ; ++i)
     {
+        DWORD length = std::size(name);
+        if (classes.EnumKey(i, name, &length) != ERROR_SUCCESS) break;
         if (name[0] != L'.') continue;
         _wcslwr_s(name, std::size(name));
-        m_registeredExtensions.emplace(name);
+        m_registeredExtensions.emplace(name, length);
     }
 }
 
@@ -411,58 +412,39 @@ void CWinDirStatModel::RebuildExtensionData()
     RebuildRegisteredExtensions();
 
     // Do initial extension information population if necessary
-    if (m_extensionData.empty())
-    {
-        GetRootItem()->ExtensionDataProcessChildren();
-    }
+    if (m_extensionData.empty()) GetRootItem()->ExtensionDataProcessChildren();
 
     // Each registered extension is colored on its own; when grouping is enabled the
     // unregistered extensions are gathered so the whole group can share one color
     const bool group = COptions::GroupUnregisteredTypes;
-    std::vector<CExtensionData::iterator> individual;
-    std::vector<CExtensionData::iterator> unregistered;
-    individual.reserve(m_extensionData.size());
-    for (auto it = m_extensionData.begin(); it != m_extensionData.end(); ++it)
+    std::vector<std::pair<ULONGLONG, SExtensionRecord*>> units;
+    std::vector<SExtensionRecord*> unregistered;
+    ULONGLONG unregisteredBytes = 0;
+    if (!group) units.reserve(m_extensionData.size());
+    for (auto& [extension, record] : m_extensionData)
     {
-        const bool grouped = group && !it->first.empty() && !IsExtensionRegistered(it->first);
-        (grouped ? unregistered : individual).emplace_back(it);
+        if (group && !extension.empty() && !IsExtensionRegistered(extension))
+        {
+            unregistered.emplace_back(&record);
+            unregisteredBytes += record.GetBytes();
+        }
+        else units.emplace_back(record.GetBytes(), &record);
     }
+    if (!unregistered.empty()) units.emplace_back(unregisteredBytes, nullptr);
 
-    // Rank color units by descending bytes; the unregistered group is a single unit
-    // (marked with index 'groupUnit') sized by the sum of its members
-    constexpr size_t groupUnit = SIZE_MAX;
-    const ULONGLONG unregisteredBytes = std::ranges::fold_left(unregistered, ULONGLONG{ 0 },
-        [](const ULONGLONG total, const auto& it) { return total + it->second.GetBytes(); });
+    // Rank color groups by total bytes, largest first.
+    std::ranges::sort(units, std::greater{}, &std::pair<ULONGLONG, SExtensionRecord*>::first);
 
-    std::vector<std::pair<ULONGLONG, size_t>> units;
-    units.reserve(individual.size() + 1);
-    for (const auto [i, it] : std::views::enumerate(individual))
-    {
-        units.emplace_back(it->second.GetBytes(), static_cast<size_t>(i));
-    }
-    if (!unregistered.empty()) units.emplace_back(unregisteredBytes, groupUnit);
-
-    // Sort the color units based on total bytes in descending order
-    std::ranges::sort(units, [](const auto& a, const auto& b) { return a.first > b.first; });
-
-    // Initialize colors if not already done
-    static std::vector<COLORREF> colors;
-    if (colors.empty())
-    {
-        CTreeMap::GetDefaultPalette(colors);
-    }
+    const auto colors = CTreeMap::GetDefaultPalette();
 
     // Assign palette colors by rank: distinct primary colors first, then the shared fallback
     for (const auto [rank, unit] : std::views::enumerate(units))
     {
         const COLORREF color = colors[std::min(static_cast<size_t>(rank), colors.size() - 1)];
-        if (unit.second == groupUnit)
-        {
-            for (const auto& it : unregistered) it->second.color = color;
-        }
+        if (unit.second) unit.second->color = color;
         else
         {
-            individual[unit.second]->second.color = color;
+            for (auto* record : unregistered) record->color = color;
         }
     }
 }

@@ -18,19 +18,20 @@ void CFlameGraphView::DrawEmptyPlaceholder(CDC* pDC, const CRect& rect)
     {
         const int y = rect.top + r * cellH;
         const int height = (r == rows - 1) ? rect.bottom - y : cellH;
+        if (height <= 0) continue;
 
-        if (CRect labelRc(rect.left, y, rect.left + 30, y + height);
-            labelRc.Height() >= 10) pDC->FillSolidRect(labelRc, RGB(30, 30, 30));
+        constexpr int labelWidth = 30;
+        int x = rect.left + labelWidth;
+        if (height >= 10) pDC->FillSolidRect(CRect(rect.left, y, x, y + height), RGB(30, 30, 30));
 
-        int x = rect.left + 30;
         const int colsThisRow = cols - r;
         for (const int c : std::views::iota(0, colsThisRow))
         {
             const int shade = 40 + r * 30 + c * 10;
             const int w = (c == colsThisRow - 1) ? rect.right - x : cellW;
 
-            if (CRect tile(x, y, x + w, y + height); tile.Width() > 0 && tile.Height() > 0)
-                pDC->FillSolidRect(tile, RGB(shade, shade, shade));
+            if (w > 0)
+                pDC->FillSolidRect(CRect(x, y, x + w, y + height), RGB(shade, shade, shade));
             x += w;
         }
     }
@@ -53,21 +54,21 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
         DiscardBase(true);
     }
 
-    // Preparing geometry also computes the exact visible depth, avoiding the
-    // former full hierarchy walk here followed by a second walk while drawing.
+    // Geometry preparation also determines visible depth for the current pixel width.
     int fullHeight = ComputeFlameFullHeight(rect.Width());
 
-    // A standard WS_VSCROLL bar changes the client width when SetScrollInfo
-    // shows or hides it, and Windows delivers the resulting WM_SIZE
-    // synchronously. Let that geometry settle before allocating the cached
-    // bitmap or computing horizontal layout. Keep fullHeight local because
-    // OnSize invalidates the member cache during that synchronous callback.
-    bool scrollInfoCurrent = false;
-    for ([[maybe_unused]] const int pass : std::views::iota(0, 2))
+    // Showing a scrollbar changes client width and sends WM_SIZE synchronously.
+    // Keep the height local while OnSize clears the cache, then allocate the bitmap at the settled width.
+    const auto updateScroll = [&]
     {
-        const int maxScroll = std::max(0, fullHeight - rect.Height());
-        m_scrollPos = std::clamp(m_scrollPos, 0, maxScroll);
-        UpdateScrollBar(fullHeight, rect.Height());
+        const int height = rect.Height();
+        m_scrollPos = std::clamp(m_scrollPos, 0, std::max(0, fullHeight - height));
+        UpdateScrollBar(fullHeight, height);
+    };
+    bool scrollInfoCurrent = false;
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        updateScroll();
         scrollInfoCurrent = true;
 
         const CRect updatedRc = GetClientRect();
@@ -97,9 +98,7 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
 
     if (!scrollInfoCurrent)
     {
-        const int maxScroll = std::max(0, fullHeight - rect.Height());
-        m_scrollPos = std::clamp(m_scrollPos, 0, maxScroll);
-        UpdateScrollBar(fullHeight, rect.Height());
+        updateScroll();
         assert(GetClientRect() == rect);
     }
 
@@ -169,8 +168,7 @@ void CFlameGraphView::DrawHighlightExtension(CDC* pdc)
     pdc->IntersectClipRect(CRect(0, m_flameGraph.GetBreadcrumbHeight(),
         client.Width(), client.Height()));
 
-    const auto clipBox = pdc->GetClipBox();
-    const CRect rcClip = clipBox ? *clipBox : GetClientRect();
+    const CRect rcClip = pdc->GetClipBox().value_or(client);
 
     m_flameGraph.VisitItemsIntersecting(rcClip, CPoint(0, -m_scrollPos),
         [&](const CItem* item, const CRect& itemRectangle)
@@ -190,7 +188,7 @@ void CFlameGraphView::DrawHover(CDC* pdc)
 
 void CFlameGraphView::DrawSelection(CDC* pdc)
 {
-    const auto& items = CWinDirStatModel::Get()->GetAllSelected();
+    const auto items = CWinDirStatModel::Get()->GetSelectedItemsView();
     for (const CItem* item : items)
     {
         HighlightSelectedItem(pdc, GetDisplayItem(item), items.size() == 1);
@@ -200,32 +198,26 @@ void CFlameGraphView::DrawSelection(CDC* pdc)
 void CFlameGraphView::HighlightSelectedItem(CDC* pdc, const CItem* item, const bool single,
     const bool hover) const
 {
-    CRect rc;
-    if (!m_flameGraph.TryGetItemRectangle(item, rc))
-    {
-        return;
-    }
-    const bool breadcrumb = m_flameGraph.IsBreadcrumb(item);
-    rc.Offset(0, breadcrumb ? 0 : -m_scrollPos);
+    const auto* entry = m_flameGraph.FindLayoutEntry(item);
+    if (!entry) return;
 
-    if (single)
-    {
-        const CRect rcClient = GetClientRect();
-
-        if (rcClient.left < rc.left) rc.left--;
-        if (rcClient.top < rc.top) rc.top--;
-        if (rc.right < rcClient.right) rc.right++;
-        if (rc.bottom < rcClient.bottom) rc.bottom++;
-    }
+    CRect rc = entry->rectangle;
+    const bool breadcrumb = entry->breadcrumb;
+    if (!breadcrumb) rc.Offset(0, -m_scrollPos);
 
     CRect clip = GetClientRect();
+    if (single)
+    {
+        if (clip.left < rc.left) rc.left--;
+        if (clip.top < rc.top) rc.top--;
+        if (rc.right < clip.right) rc.right++;
+        if (rc.bottom < clip.bottom) rc.bottom++;
+    }
+
     if (!breadcrumb)
         clip.top = std::max<LONG>(clip.top, m_flameGraph.GetBreadcrumbHeight());
     CRect visible;
-    if (rc.Width() <= 0 || rc.Height() <= 0 || !visible.Intersect(rc, clip))
-    {
-        return;
-    }
+    if (rc.IsEmpty() || !visible.Intersect(rc, clip)) return;
 
     const ScopedDcState dcState(pdc);
     pdc->IntersectClipRect(visible);
@@ -241,9 +233,7 @@ CItem* CFlameGraphView::FindItemAtPoint(CPoint point)
 
 bool CFlameGraphView::HasValidLayout() const
 {
-    CRect rectangle;
-    return m_flameGraph.TryGetItemRectangle(
-        CWinDirStatModel::Get()->GetZoomItem(), rectangle);
+    return m_flameGraph.FindLayoutEntry(CWinDirStatModel::Get()->GetZoomItem()) != nullptr;
 }
 
 void CFlameGraphView::DiscardBase(const bool invalidateFullHeight)
@@ -259,10 +249,7 @@ void CFlameGraphView::DiscardBase(const bool invalidateFullHeight)
 
 bool CFlameGraphView::ScrollCachedViewport(const int oldPosition)
 {
-    if (!IsDrawn() || !HasValidLayout() || m_size.cx <= 0 || m_size.cy <= 0)
-    {
-        return false;
-    }
+    if (!IsDrawn() || m_size.cx <= 0 || m_size.cy <= 0 || !HasValidLayout()) return false;
 
     const int delta = m_scrollPos - oldPosition;
     if (delta == 0) return true;
@@ -278,31 +265,18 @@ bool CFlameGraphView::ScrollCachedViewport(const int oldPosition)
     GdiObjectSelection selectBitmap(&memoryDc, &m_bitmap);
 
     const int distance = std::abs(delta);
-    if (distance >= scrollableHeight)
-    {
-        RenderViewport(&memoryDc, CRect(0, fixedTop, m_size.cx, m_size.cy));
-        return true;
-    }
-
     const CRect scrollRectangle(0, fixedTop, m_size.cx, m_size.cy);
-    if (!ScrollDC(memoryDc.Handle(), 0, -delta, &scrollRectangle,
-        &scrollRectangle, nullptr, nullptr))
+    if (distance >= scrollableHeight ||
+        !ScrollDC(memoryDc.Handle(), 0, -delta, &scrollRectangle, &scrollRectangle, nullptr, nullptr))
     {
         RenderViewport(&memoryDc, scrollRectangle);
         return true;
     }
 
-    CRect exposed;
-    if (delta > 0)
-    {
-        // Scrolling toward deeper rows moves retained pixels upward.
-        exposed.SetBounds(0, m_size.cy - distance, m_size.cx, m_size.cy);
-    }
-    else
-    {
-        exposed.SetBounds(0, fixedTop, m_size.cx, fixedTop + distance);
-    }
-
+    // Scrolling toward deeper rows moves retained pixels upward.
+    CRect exposed = scrollRectangle;
+    if (delta > 0) exposed.top = exposed.bottom - distance;
+    else exposed.bottom = exposed.top + distance;
     RenderViewport(&memoryDc, exposed);
     return true;
 }
@@ -317,8 +291,7 @@ void CFlameGraphView::SetScrollPosition(const int position)
     // viewport moves, so clear it before updating the scroll position.
     ClearHover();
     CancelZoomTransition();
-    const int oldPosition = m_scrollPos;
-    m_scrollPos = newPosition;
+    const int oldPosition = std::exchange(m_scrollPos, newPosition);
     if (!ScrollCachedViewport(oldPosition)) m_bitmap.Reset();
 
     UpdateScrollBar(m_fullHeight, m_size.cy);
@@ -330,20 +303,17 @@ void CFlameGraphView::UpdateScrollBar(const int fullHeight, const int pageHeight
     SCROLLINFO si{
         .cbSize = sizeof(SCROLLINFO),
         .fMask = SIF_RANGE | SIF_PAGE | SIF_POS,
+        .nMax = std::max(0, fullHeight - 1),
+        .nPage = static_cast<UINT>(std::max(0, pageHeight)),
+        .nPos = m_scrollPos
     };
-    si.nMin = 0;
-    si.nMax = std::max(0, fullHeight - 1);
-    si.nPage = static_cast<UINT>(std::max(0, pageHeight));
-    si.nPos = m_scrollPos;
     if (m_forceScrollBarVisible) si.fMask |= SIF_DISABLENOSCROLL;
 
     m_updatingScrollBar = true;
     SetScrollInfo(SB_VERT, &si, true);
     if (!m_forceScrollBarVisible && fullHeight <= pageHeight)
     {
-        // SIF_DISABLENOSCROLL is sticky for a standard window scrollbar:
-        // a later ordinary SetScrollInfo does not remove the disabled bar.
-        // Explicitly hide it when a resize/model change leaves forcing mode.
+        // A disabled standard scrollbar stays visible until explicitly hidden.
         ShowScrollBar(SB_VERT, false);
     }
     m_updatingScrollBar = false;
@@ -358,9 +328,7 @@ bool CFlameGraphView::EnsureFullHeightForInput()
     }
     if (m_fullHeight > 0) return true;
 
-    // Paint messages have lower priority than queued input. Recompute here so
-    // the first wheel or scrollbar action after a resize/model update is not
-    // discarded merely because OnDraw has not rebuilt the cached height yet.
+    // Input can arrive before paint rebuilds the cached height after a resize or model update.
     m_fullHeight = ComputeFlameFullHeight(m_size.cx);
     return m_fullHeight > 0;
 }
@@ -383,7 +351,7 @@ int CFlameGraphView::ComputeRowHeight(CDC* pDC) const
 int CFlameGraphView::ComputeFlameFullHeight(const int width)
 {
     const CItem* zoomItem = CWinDirStatModel::Get()->GetZoomItem();
-    return m_flameGraph.PrepareLayout(zoomItem, std::max(0, width), m_rowHeight);
+    return m_flameGraph.PrepareLayout(zoomItem, width, m_rowHeight);
 }
 
 void CFlameGraphView::ClearVisualizationLayout()
@@ -413,10 +381,9 @@ bool CFlameGraphView::CanReuseVisualizationLayout(const MODEL_CHANGE change) con
 
 CRect CFlameGraphView::GetTransitionRect(const CItem* item) const
 {
-    CRect rect;
-    if (m_flameGraph.TryGetItemRectangle(item, rect) && !m_flameGraph.IsBreadcrumb(item))
-        rect.Offset(0, -m_scrollPos);
-    return rect;
+    const auto* entry = m_flameGraph.FindLayoutEntry(item);
+    if (!entry) return {};
+    return entry->breadcrumb ? entry->rectangle : entry->rectangle + CPoint(0, -m_scrollPos);
 }
 
 void CFlameGraphView::OnVisualizationChanged(const MODEL_CHANGE change, const CItem* previousZoom)
@@ -424,11 +391,8 @@ void CFlameGraphView::OnVisualizationChanged(const MODEL_CHANGE change, const CI
     m_forceScrollBarVisible = false;
     CGraphView::OnVisualizationChanged(change, previousZoom);
 
-    // The zoom transition reads the old layout at its old scroll position
-    if (change == MODEL_CHANGE_ZOOM)
-    {
-        m_scrollPos = 0;
-    }
+    // Capture the transition at the current scroll position before showing the new root at the top.
+    if (change == MODEL_CHANGE_ZOOM) m_scrollPos = 0;
 }
 
 bool CFlameGraphView::OnMouseWheel(const UINT nFlags, const short zDelta, const CPoint pt)
@@ -451,11 +415,9 @@ bool CFlameGraphView::OnMouseWheel(const UINT nFlags, const short zDelta, const 
 
 void CFlameGraphView::OnVScroll(const UINT nSBCode, const UINT nPos, WindowRef)
 {
-    // A direct scrollbar action starts a new input sequence; do not carry a
-    // fractional high-resolution wheel delta into a later wheel gesture.
+    // A scrollbar gesture discards any fractional wheel movement.
     m_scrollWheelDeltaRemainder = 0;
-    if (nSBCode == SB_ENDSCROLL) return;
-    if (!EnsureFullHeightForInput()) return;
+    if (nSBCode == SB_ENDSCROLL || !EnsureFullHeightForInput()) return;
 
     const int cy = static_cast<int>(m_size.cy);
     int requested = m_scrollPos;

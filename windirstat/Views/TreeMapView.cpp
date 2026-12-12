@@ -12,7 +12,8 @@ void CTreeMapView::DrawEmptyPlaceholder(CDC* pDC, const CRect& rect)
     CTreeMap::Options options = COptions::TreeMapOptions;
     options.showExtensions = false;
     options.showFolderFrames = false;
-    if (!DarkMode::IsDarkModeActive())
+    const bool dark = DarkMode::IsDarkModeActive();
+    if (!dark)
     {
         options.brightness = CColorSpace::GraphPaletteBrightness;
         options.ambientLight = 1.0;
@@ -27,17 +28,16 @@ void CTreeMapView::DrawEmptyPlaceholder(CDC* pDC, const CRect& rect)
         Tile{ 66, 62, 16, 38, 50 }, Tile{ 82, 38, 18, 36, 86 }, Tile{ 82, 74, 18, 26, 68 },
     };
 
+    const int width = rect.Width();
+    const int height = rect.Height();
     for (const auto& [x, y, w, h, shade] : tiles)
     {
-        CRect tile(
-            rect.left + rect.Width()  * x / 100,
-            rect.top  + rect.Height() * y / 100,
-            rect.left + rect.Width()  * (x + w) / 100,
-            rect.top  + rect.Height() * (y + h) / 100);
+        const CRect tile(rect.left + width * x / 100, rect.top + height * y / 100,
+            rect.left + width * (x + w) / 100, rect.top + height * (y + h) / 100);
 
-        const int tileShade = DarkMode::IsDarkModeActive() ? shade : 255 - shade / 2;
-        if (tile.Width() > 0 && tile.Height() > 0)
-            m_treeMap.DrawColorPreview(pDC->Handle(), tile, RGB(tileShade, tileShade, tileShade), &options);
+        if (tile.IsEmpty()) continue;
+        const int tileShade = dark ? shade : 255 - shade / 2;
+        m_treeMap.DrawColorPreview(pDC->Handle(), tile, RGB(tileShade, tileShade, tileShade), &options);
     }
 }
 
@@ -48,7 +48,7 @@ bool CTreeMapView::CreateRenderBitmap(CDC* pDC, const CSize size)
         .biWidth = size.cx, .biHeight = -size.cy, .biPlanes = 1,
         .biBitCount = 32, .biCompression = BI_RGB } };
     void* bits = nullptr;
-    if (CBitmap bitmap((CreateDIBSection(pDC->Handle(), &bitmapInfo, DIB_RGB_COLORS, &bits, nullptr, 0))); bitmap)
+    if (CBitmap bitmap{ CreateDIBSection(pDC->Handle(), &bitmapInfo, DIB_RGB_COLORS, &bits, nullptr, 0) }; bitmap)
     {
         m_bitmap = std::move(bitmap);
         return true;
@@ -58,29 +58,20 @@ bool CTreeMapView::CreateRenderBitmap(CDC* pDC, const CSize size)
 
 void CTreeMapView::RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc)
 {
-    if (CWinDirStatModel::Get()->IsZoomed()) DrawZoomFrame(pDC, rect);
+    const auto* model = CWinDirStatModel::Get();
+    if (model->IsZoomed()) DrawZoomFrame(pDC, rect);
     m_layoutOrigin = rect.TopLeft();
-    m_treeMap.DrawTreeMap(pDC->Handle(), rect, CWinDirStatModel::Get()->GetZoomItem(),
+    m_treeMap.DrawTreeMap(pDC->Handle(), rect, model->GetZoomItem(),
         &COptions::TreeMapOptions, previewDc != nullptr ? previewDc->Handle() : nullptr);
 }
 
 void CTreeMapView::DrawZoomFrame(CDC* pdc, CRect& rc) const
 {
-    CRect r  = rc;
-    r.bottom = r.top + ZoomFrameWidth;
-    pdc->FillSolidRect(r, CWinDirStatModel::Get()->GetZoomColor());
-
-    r = rc;
-    r.top = r.bottom - ZoomFrameWidth;
-    pdc->FillSolidRect(r, CWinDirStatModel::Get()->GetZoomColor());
-
-    r = rc;
-    r.right = r.left + ZoomFrameWidth;
-    pdc->FillSolidRect(r, CWinDirStatModel::Get()->GetZoomColor());
-
-    r = rc;
-    r.left = r.right - ZoomFrameWidth;
-    pdc->FillSolidRect(r, CWinDirStatModel::Get()->GetZoomColor());
+    const COLORREF color = CWinDirStatModel::Get()->GetZoomColor();
+    pdc->FillSolidRect(CRect(rc.left, rc.top, rc.right, rc.top + ZoomFrameWidth), color);
+    pdc->FillSolidRect(CRect(rc.left, rc.bottom - ZoomFrameWidth, rc.right, rc.bottom), color);
+    pdc->FillSolidRect(CRect(rc.left, rc.top, rc.left + ZoomFrameWidth, rc.bottom), color);
+    pdc->FillSolidRect(CRect(rc.right - ZoomFrameWidth, rc.top, rc.right, rc.bottom), color);
 
     rc.Deflate(ZoomFrameWidth, ZoomFrameWidth);
 }
@@ -89,18 +80,11 @@ void CTreeMapView::DrawHighlightExtension(CDC* pdc)
 {
     CWaitCursor wc;
 
-    const CWinDirStatModel* model = CWinDirStatModel::Get();
-    const bool isZoomed = model->IsZoomed();
-
-    const CPoint offset = isZoomed
-        ? CPoint(ZoomFrameWidth, ZoomFrameWidth) : CPoint();
+    const CPoint offset = CWinDirStatModel::Get()->IsZoomed() ? CPoint(ZoomFrameWidth, ZoomFrameWidth) : CPoint();
     for (const CTreeMap::VisibleItem& visible : m_treeMap.GetVisibleItems())
     {
-        const CItem* item = visible.item;
-        if (!item->TmiIsLeaf() || !IsExtensionHighlighted(item)) continue;
-
-        CRect rc = visible.rectangle + offset;
-        RenderHighlightRectangle(pdc, rc);
+        if (IsExtensionHighlighted(visible.item))
+            RenderHighlightRectangle(pdc, visible.rectangle + offset);
     }
 }
 
@@ -111,18 +95,17 @@ void CTreeMapView::DrawHover(CDC* pdc)
 
 void CTreeMapView::DrawSelection(CDC* pdc)
 {
-    for (const auto& selectedItems = CWinDirStatModel::Get()->GetAllSelected(); const CItem* item : selectedItems)
+    auto* model = CWinDirStatModel::Get();
+    const CItem* zoom = model->GetZoomItem();
+    const auto selectedItems = model->GetSelectedItemsView();
+    for (const CItem* item : selectedItems)
     {
-        // Ignore if not a child of the current zoomed item
-        if (!CWinDirStatModel::Get()->GetZoomItem()->IsAncestorOf(item)) continue;
-
-        HighlightSelectedItem(pdc, GetDisplayItem(item), selectedItems.size() == 1);
+        // Only highlight descendants of the current zoom root.
+        if (zoom->IsAncestorOf(item)) HighlightSelectedItem(pdc, GetDisplayItem(item), selectedItems.size() == 1);
     }
 }
 
-// Draws the highlight rectangle of item. If single, the rectangle is slightly
-// bigger than the item rect; otherwise, it fits inside.
-//
+// Expand a single selection around its tile. Multiple selections stay inside their tiles.
 void CTreeMapView::HighlightSelectedItem(CDC* pdc, const CItem* item, const bool single,
     const bool hover) const
 {
@@ -150,26 +133,15 @@ void CTreeMapView::HighlightSelectedItem(CDC* pdc, const CItem* item, const bool
         if (rc.bottom < rcClient.bottom) rc.bottom++;
     }
 
-    if (rc.Width() <= 0 || rc.Height() <= 0)
-    {
-        return;
-    }
-
     RenderHighlightRectangle(pdc, rc, hover);
 }
 
-CItem* CTreeMapView::FindItemAtPoint(const CPoint point)
+CItem* CTreeMapView::FindItemAtPoint(CPoint point)
 {
     // Offset the click point if zoomed
-    CPoint pointClicked = point;
-
-    if (CWinDirStatModel::Get()->IsZoomed())
-    {
-        pointClicked.Offset(-ZoomFrameWidth, -ZoomFrameWidth);
-    }
-
-    return m_treeMap.FindItemByPoint(
-        CWinDirStatModel::Get()->GetZoomItem(), pointClicked);
+    const auto* model = CWinDirStatModel::Get();
+    if (model->IsZoomed()) point.Offset(-ZoomFrameWidth, -ZoomFrameWidth);
+    return m_treeMap.FindItemByPoint(model->GetZoomItem(), point);
 }
 
 bool CTreeMapView::HasValidLayout() const

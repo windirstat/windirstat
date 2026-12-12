@@ -85,7 +85,7 @@ public:
     const std::wstring& GetScanPathSpec() const { return m_scanPathSpec; }
     void SetScanTitlePrefix(const std::wstring& prefix) const;
 
-    COLORREF GetCushionColor(const std::wstring& ext);
+    COLORREF GetCushionColor(const std::wstring& ext) const;
     COLORREF GetZoomColor() const { return RGB(0, 0, 255); }
 
     CExtensionData* GetExtensionData() { return &m_extensionData; }
@@ -105,7 +105,7 @@ public:
     bool IsZoomed() const { return GetZoomItem() != GetRootItem(); }
 
     void SetHighlightExtension(const std::wstring& ext, bool unregistered = false);
-    std::wstring GetHighlightExtension() const { return m_highlightExtension; }
+    const std::wstring& GetHighlightExtension() const noexcept { return m_highlightExtension; }
     bool IsHighlightUnregistered() const { return m_highlightUnregistered; }
     const std::unordered_set<std::wstring>& GetHighlightExtensions() const { return m_highlightExtensions; }
 
