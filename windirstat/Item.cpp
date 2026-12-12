@@ -703,17 +703,16 @@ std::wstring CItem::GetOwner(const bool force) const
     if (!force && viewState == nullptr) return {};
 
     // If visible, use cached variable
-    std::wstring tmp;
-    std::wstring & ret = viewState != nullptr ? viewState->owner : tmp;
-    if (!ret.empty()) return ret;
+    if (viewState != nullptr && !viewState->owner.empty()) return viewState->owner;
 
     // Fetch owner information from drive
     SmartPointer ps(LocalFree, static_cast<PSECURITY_DESCRIPTOR>(nullptr));
     PSID sid = nullptr;
     GetNamedSecurityInfo(GetPathLong().c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION,
         &sid, nullptr, nullptr, nullptr, &ps);
-    ret = GetNameFromSid(sid);
-    return ret;
+    auto owner = GetNameFromSid(sid);
+    if (viewState != nullptr) viewState->owner = owner;
+    return owner;
 }
 
 void CItem::UpwardUpdateLastChange(const FILETIME& t) noexcept

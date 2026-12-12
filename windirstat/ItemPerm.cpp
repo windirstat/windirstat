@@ -9,15 +9,14 @@
 
 std::atomic<int> CItemPerm::m_ruleVersion = 0;
 
-// Cumulative rights required to satisfy each summarized level
-static constexpr std::array<ACCESS_MASK, PERMSLEVEL_COUNT> levelMasks =
+// Check standard permission levels in display order. Unmatched masks are special.
+static constexpr std::array<ACCESS_MASK, PERMSLEVEL_SPECIAL> levelMasks =
 {
     FILE_ALL_ACCESS,
     FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE,
     FILE_GENERIC_READ | FILE_GENERIC_EXECUTE,
     FILE_GENERIC_READ,
-    FILE_GENERIC_WRITE,
-    0
+    FILE_GENERIC_WRITE
 };
 
 CItemPerm::CItemPerm(std::shared_ptr<const Snapshot> snapshot, std::wstring account,
@@ -34,8 +33,11 @@ std::wstring CItemPerm::GetText(const int subitem) const
     if (subitem == COL_ITEMPERM_NAME) return m_snapshot->path;
     if (subitem == COL_ITEMPERM_ACCOUNT) return m_account;
     if (subitem == COL_ITEMPERM_TYPE) return GetAccessTypeName(m_deny);
-    if (subitem == COL_ITEMPERM_RIGHTS) return m_level == PERMSLEVEL_SPECIAL ?
-        std::format(L"{} (0x{:08X})", GetRightsLevelName(m_level), m_mask) : GetRightsLevelName(m_level);
+    if (subitem == COL_ITEMPERM_RIGHTS)
+    {
+        const auto& label = GetRightsLevelName(m_level);
+        return m_level == PERMSLEVEL_SPECIAL ? std::format(L"{} (0x{:08X})", label, m_mask) : label;
+    }
     if (subitem == COL_ITEMPERM_APPLIESTO) return GetAppliesText();
     if (subitem == COL_ITEMPERM_INHERITANCE) return GetInheritedName(m_inheritanceDisabled);
     return {};
@@ -76,7 +78,7 @@ HICON CItemPerm::GetIcon()
     if (viewState->icon != nullptr) return viewState->icon;
 
     // Fetch all icons
-    CDirStatApp::Get()->GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
+    GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
         viewState->control, m_snapshot->path, m_snapshot->attributes, &viewState->icon, nullptr));
     return nullptr;
 }
@@ -84,68 +86,70 @@ HICON CItemPerm::GetIcon()
 COLORREF CItemPerm::GetItemTextColor() const
 {
     // Recompute the rule color only when the configured rules have changed
-    if (m_colorVersion != GetRuleVersion())
+    if (const int version = m_ruleVersion.load(); m_colorVersion != version)
     {
-        m_colorVersion = GetRuleVersion();
-        m_color = GetRuleColor(m_account, m_mask);
+        m_color = GetRuleColor(version);
+        m_colorVersion = version;
     }
     return m_color != CLR_NONE ? m_color : CTreeListItem::GetItemTextColor();
 }
 
 PERMSLEVEL CItemPerm::ComputeRightsLevel(const ACCESS_MASK mask)
 {
-    for (const auto [level, levelMask] : std::views::enumerate(std::span(levelMasks).first(PERMSLEVEL_SPECIAL)))
+    for (const auto [level, levelMask] : std::views::enumerate(levelMasks))
     {
         if ((mask & levelMask) == levelMask) return static_cast<PERMSLEVEL>(level);
     }
     return PERMSLEVEL_SPECIAL;
 }
 
-bool CItemPerm::LevelSatisfied(const ACCESS_MASK mask, const PERMSLEVEL level)
+bool CItemPerm::LevelSatisfied(const PERMSLEVEL level) const
 {
-    if (level == PERMSLEVEL_SPECIAL) return ComputeRightsLevel(mask) == PERMSLEVEL_SPECIAL;
-    return (mask & levelMasks[level]) == levelMasks[level];
+    if (level == PERMSLEVEL_SPECIAL) return m_level == PERMSLEVEL_SPECIAL;
+    return (m_mask & levelMasks[level]) == levelMasks[level];
 }
 
-std::wstring CItemPerm::GetRightsLevelName(const PERMSLEVEL level)
+static const std::wstring& PermissionLabel(const std::vector<std::wstring>& names, const size_t index)
 {
-    static auto names = SplitString(Localization::Lookup(IDS_PERMS_LEVELS), L',');
-    const auto index = std::to_underlying(level);
-    return index < names.size() ? names[index] : std::wstring{};
+    static const std::wstring empty;
+    return index < names.size() ? names[index] : empty;
 }
 
-std::wstring CItemPerm::GetAccessTypeName(const bool deny)
+const std::wstring& CItemPerm::GetRightsLevelName(const PERMSLEVEL level)
 {
-    static auto names = SplitString(Localization::Lookup(IDS_PERMS_TYPES), L',');
-    const size_t index = deny ? 1 : 0;
-    return index < names.size() ? names[index] : std::wstring{};
+    static const auto names = SplitString(Localization::Lookup(IDS_PERMS_LEVELS), L',');
+    return PermissionLabel(names, std::to_underlying(level));
+}
+
+const std::wstring& CItemPerm::GetAccessTypeName(const bool deny)
+{
+    static const auto names = SplitString(Localization::Lookup(IDS_PERMS_TYPES), L',');
+    return PermissionLabel(names, deny ? 1 : 0);
 }
 
 PERMSAPPLIES CItemPerm::ComputeApplies(const BYTE aceFlags, const bool isContainer)
 {
-    // Inheritance flags only have meaning on containers; files apply to themselves only
+    // Only a container can pass an entry to its children.
     if (!isContainer) return PERMSAPPLIES_THIS;
-    const bool oi = (aceFlags & OBJECT_INHERIT_ACE) != 0;
-    const bool ci = (aceFlags & CONTAINER_INHERIT_ACE) != 0;
-    const bool io = (aceFlags & INHERIT_ONLY_ACE) != 0;
+    const bool files = (aceFlags & OBJECT_INHERIT_ACE) != 0;
+    const bool folders = (aceFlags & CONTAINER_INHERIT_ACE) != 0;
+    const bool childrenOnly = (aceFlags & INHERIT_ONLY_ACE) != 0;
 
-    // Map the OI/CI/IO combination to the standard "Applies to" classification
-    if (oi && ci) return io ? PERMSAPPLIES_SUB_FILES : PERMSAPPLIES_THIS_SUB_FILES;
-    if (ci)       return io ? PERMSAPPLIES_SUB : PERMSAPPLIES_THIS_SUB;
-    if (oi)       return io ? PERMSAPPLIES_FILES : PERMSAPPLIES_THIS_FILES;
+    if (files && folders) return childrenOnly ? PERMSAPPLIES_SUB_FILES : PERMSAPPLIES_THIS_SUB_FILES;
+    if (folders) return childrenOnly ? PERMSAPPLIES_SUB : PERMSAPPLIES_THIS_SUB;
+    if (files) return childrenOnly ? PERMSAPPLIES_FILES : PERMSAPPLIES_THIS_FILES;
     return PERMSAPPLIES_THIS;
 }
 
-std::wstring CItemPerm::GetAppliesName(const PERMSAPPLIES applies, const bool isContainer)
+const std::wstring& CItemPerm::GetAppliesText() const
 {
-    // Files have no inheritance scope so they use a dedicated single label
-    if (!isContainer) return Localization::Lookup(IDS_PERMS_APPLIES_FILE);
-    static auto names = SplitString(Localization::Lookup(IDS_PERMS_APPLIES), L'|');
-    const auto index = std::to_underlying(applies);
-    return index < names.size() ? names[index] : std::wstring{};
+    // Files have a dedicated label because only folders have child scopes.
+    if (!m_isContainer) return Localization::Lookup(IDS_PERMS_APPLIES_FILE);
+    static const auto names = SplitString(Localization::Lookup(IDS_PERMS_APPLIES), L'|');
+    return PermissionLabel(names, std::to_underlying(m_applies));
 }
 
-std::wstring CItemPerm::GetInheritedName(const bool disabled)
+const std::wstring& CItemPerm::GetInheritedName(const bool disabled)
 {
     // Reuse the shared yes/no strings, but strip button mnemonics before showing them in the grid/export.
     static const std::wstring yes = GetLocalizedMenuText(IDS_GENERIC_YES);
@@ -153,15 +157,15 @@ std::wstring CItemPerm::GetInheritedName(const bool disabled)
     return disabled ? no : yes;
 }
 
-COLORREF CItemPerm::GetRuleColor(const std::wstring& account, const ACCESS_MASK mask)
+COLORREF CItemPerm::GetRuleColor(const int version) const
 {
     // Account patterns are case-insensitive regular expressions; compile them once per change
     struct Rule { std::wregex account; int level; COLORREF color; };
     static std::vector<Rule> rules;
     static int cachedVersion = -1;
-    if (cachedVersion != m_ruleVersion.load())
+    if (cachedVersion != version)
     {
-        cachedVersion = m_ruleVersion.load();
+        cachedVersion = version;
         rules.clear();
         for (const auto [accountOpt, levelOpt, colorOpt] :
             std::views::zip(COptions::PermsColorAccount, COptions::PermsColorLevel, COptions::PermsColor))
@@ -174,11 +178,11 @@ COLORREF CItemPerm::GetRuleColor(const std::wstring& account, const ACCESS_MASK 
         }
     }
 
-    // Return the color of the first matching rule
-    for (const auto& [accountrule, level, color] : rules)
+    // The first matching rule wins. Zero accepts all rights and positive choices are one-based.
+    for (const auto& [accountPattern, level, color] : rules)
     {
-        if (!std::regex_search(account, accountrule)) continue;
-        if (level == 0 || LevelSatisfied(mask, static_cast<PERMSLEVEL>(level - 1))) return color;
+        if (!std::regex_search(m_account, accountPattern)) continue;
+        if (level == 0 || LevelSatisfied(static_cast<PERMSLEVEL>(level - 1))) return color;
     }
     return CLR_NONE;
 }

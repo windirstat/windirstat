@@ -438,12 +438,12 @@ std::wstring GetNameFromSid(const PSID sid)
     if (sid == nullptr || !IsValidSid(sid)) return {};
 
     // attempt to look up sid in cache (guarded since callers may be on worker threads)
-    const std::vector sidVec(ByteOffset<BYTE>(sid, 0), ByteOffset<BYTE>(sid, GetLengthSid(sid)));
+    const std::string_view sidBytes(static_cast<const char*>(sid), GetLengthSid(sid));
     static std::mutex nameMapMutex;
-    static std::map<std::vector<BYTE>, std::wstring> nameMap;
+    static std::map<std::string, std::wstring, std::less<>> nameMap;
     {
         std::scoped_lock lock(nameMapMutex);
-        if (const auto iter = nameMap.find(sidVec); iter != nameMap.end()) return iter->second;
+        if (const auto iter = nameMap.find(sidBytes); iter != nameMap.end()) return iter->second;
     }
 
     // query required buffer sizes first so long domains (e.g. APPLICATION PACKAGE AUTHORITY) resolve
@@ -463,7 +463,7 @@ std::wstring GetNameFromSid(const PSID sid)
 
             // omit the domain prefix for well-known identities with none (e.g. Everyone)
             std::scoped_lock lock(nameMapMutex);
-            return nameMap.try_emplace(sidVec, domainName.empty() ? accountName :
+            return nameMap.try_emplace(std::string(sidBytes), domainName.empty() ? accountName :
                 std::format(L"{}\\{}", domainName, accountName)).first->second;
         }
     }
@@ -472,7 +472,7 @@ std::wstring GetNameFromSid(const PSID sid)
     SmartPointer sidBuff(LocalFree, static_cast<LPWSTR>(nullptr));
     ConvertSidToStringSid(sid, &sidBuff);
     std::scoped_lock lock(nameMapMutex);
-    return nameMap.try_emplace(sidVec, sidBuff != nullptr ?
+    return nameMap.try_emplace(std::string(sidBytes), sidBuff != nullptr ?
         std::wstring(sidBuff) : std::wstring()).first->second;
 }
 
