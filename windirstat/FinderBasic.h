@@ -14,6 +14,7 @@ class FinderBasicContext final
 {
 public:
     FinderBasicContext() = default;
+    explicit FinderBasicContext(const CItem* root) : FinderBasicContext(root->GetPath()) {}
     explicit FinderBasicContext(std::wstring rootPath) : RootPath(std::move(rootPath))
     {
         if (!RootPath.empty() && RootPath.back() != L'\\') RootPath += L'\\';
@@ -29,6 +30,7 @@ public:
 
 class FinderBasic final : public Finder
 {
+    // Both native directory record formats share the header up to the optional file ID.
     #pragma pack(push, 1)
     using FILE_DIR_INFORMATION = struct
     {
@@ -73,6 +75,7 @@ class FinderBasic final : public Finder
     DWORD m_initialAttributes = INVALID_FILE_ATTRIBUTES;
     DWORD m_reparseTag = 0;
     std::optional<ULONGLONG> m_baseCapacity;
+    bool m_bufferHasFileId = false; // Layout of this buffer, independent of the shared volume preference
     bool m_statMode = false;
     bool m_isUncPath = false;
     bool m_baseCapacityQueried = false;
@@ -84,21 +87,20 @@ class FinderBasic final : public Finder
 public:
 
     FinderBasic() = default;
-    FinderBasic(const bool statMode) : m_statMode(statMode) {}
-    FinderBasic(FinderBasicContext* context) : m_context(context) {}
+    explicit FinderBasic(const bool statMode) : m_statMode(statMode) {}
+    explicit FinderBasic(FinderBasicContext* context) : m_context(context) {}
     FinderBasic(const bool statMode, FinderBasicContext* context) : m_context(context), m_statMode(statMode) {}
     ~FinderBasic() override = default;
 
     bool FindNext() override;
     bool FindFile(const CItem* item) override;
-    bool FindFile(const std::wstring& strFolder, const std::wstring& strName = L"", DWORD attr = INVALID_FILE_ATTRIBUTES);
+    bool FindFile(const std::wstring& folder, std::wstring_view name = {}, DWORD attr = INVALID_FILE_ATTRIBUTES);
     DWORD GetAttributes() const override { return m_currentInfo->FileAttributes; }
     std::wstring_view GetFileName() const override { return m_name; }
     ULONGLONG GetFileSizePhysical() const override { return m_currentInfo->AllocationSize.QuadPart; }
     ULONGLONG GetFileSizeLogical() const override { return m_currentInfo->EndOfFile.QuadPart; }
     FILETIME GetLastWriteTime() const override { return std::bit_cast<FILETIME>(m_currentInfo->LastWriteTime); }
-    // m_base is kept in clean Win32 form (the NT \??\ form lives only in
-    // m_baseNt), so the full path is a direct concatenation with the name
+    // Keep the NT namespace in m_baseNt so callers receive a Win32 path.
     std::wstring GetFilePath() const override { return m_base + m_name; }
     ULONGLONG GetIndex() const override;
     DWORD GetReparseTag() const override { return m_reparseTag; }
