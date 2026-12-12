@@ -15,6 +15,7 @@
 
 class CItem::ScanBatch final
 {
+    static constexpr size_t BatchSize = 128;
     CItem* m_parent;
     BlockingQueue<CItem*>* m_queue;
     std::vector<CItem*> m_children;
@@ -27,8 +28,8 @@ class CItem::ScanBatch final
 public:
     ScanBatch(CItem* parent, BlockingQueue<CItem*>* queue) : m_parent(parent), m_queue(queue)
     {
-        m_children.reserve(128);
-        if (COptions::ScanForDuplicates) m_duplicates.reserve(128);
+        m_children.reserve(BatchSize);
+        if (COptions::ScanForDuplicates && !parent->IsTypeOrFlag(ITF_REMOTE)) m_duplicates.reserve(BatchSize);
     }
     ~ScanBatch() { Flush(); }
 
@@ -53,7 +54,7 @@ public:
 
     void FlushIfNeeded(const bool force = false)
     {
-        if (!force && m_children.size() < 128 && GetTickCount64() - m_lastFlush < 100) return;
+        if (!force && m_children.size() < BatchSize && GetTickCount64() - m_lastFlush < 100) return;
 
         // Publish the batch before hashing; cancellation cleanup only publishes remaining children.
         Flush();
@@ -400,22 +401,27 @@ void CItem::RemoveAllChildren() const
     children.clear();
 }
 
-CItem* CItem::AddDirectory(const Finder& finder, ScanBatch& batch)
+static CItem* CreateScanChild(const CItem& parent, const Finder& finder, const ITEMTYPE type)
 {
-    // Bypass filesystem reparse restrictions when traversing MTP directories
-    const bool follow = IsTypeOrFlag(ITF_MTP) || !finder.IsProtectedReparsePoint() &&
-        CDirStatApp::Get()->IsFollowingAllowed(finder.GetReparseTag());
-
-    auto* const child = CItem::Create(IT_DIRECTORY, IsTypeOrFlag(ITF_REMOTE) ?
-        StorageSource::EscapeName(finder.GetFileName()) : finder.GetFileName());
-    child->SetIndex(finder.GetIndex());
-    // Preserve MTP shell metadata under the child index for later access
-    if (IsTypeOrFlag(ITF_MTP))
-        child->SetIndex(FinderMtp::RegisterPath({}, finder.GetShellPath(), finder.GetShellPidl()));
+    // Escape remote names for storage and keep MTP shell identities in the path registry.
+    const auto name = finder.GetFileName();
+    auto* const child = parent.IsTypeOrFlag(ITF_REMOTE) ?
+        CItem::Create(type, StorageSource::EscapeName(name)) : CItem::Create(type, name);
+    child->SetIndex(parent.IsTypeOrFlag(ITF_MTP) ?
+        FinderMtp::RegisterPath({}, finder.GetShellPath(), finder.GetShellPidl()) : finder.GetIndex());
     child->SetLastChange(finder.GetLastWriteTime());
     child->SetAttributes(finder.GetAttributes());
     child->SetReparseTag(finder.GetReparseTag());
-    if (finder.IsReserved() || this->IsTypeOrFlag(ITF_RESERVED)) child->SetFlag(ITF_RESERVED);
+    if (finder.IsReserved() || parent.IsTypeOrFlag(ITF_RESERVED)) child->SetFlag(ITF_RESERVED);
+    return child;
+}
+
+CItem* CItem::AddDirectory(const Finder& finder, ScanBatch& batch)
+{
+    // Bypass filesystem reparse restrictions when traversing MTP directories.
+    const bool follow = IsTypeOrFlag(ITF_MTP) || (!finder.IsProtectedReparsePoint() &&
+        CDirStatApp::Get()->IsFollowingAllowed(finder.GetReparseTag()));
+    auto* const child = CreateScanChild(*this, finder, IT_DIRECTORY);
     if ((finder.RequiresBasicEnumeration() || IsTypeOrFlag(ITF_BASIC)) && follow)
         child->SetFlag(ITF_BASIC);
     batch.Add(child);
@@ -427,18 +433,9 @@ CItem* CItem::AddDirectory(const Finder& finder, ScanBatch& batch)
 
 CItem* CItem::AddFile(const Finder& finder, ScanBatch& batch)
 {
-    auto* const child = CItem::Create(IT_FILE, IsTypeOrFlag(ITF_REMOTE) ?
-        StorageSource::EscapeName(finder.GetFileName()) : finder.GetFileName());
-    child->SetIndex(finder.GetIndex());
-    // Preserve MTP shell metadata under the child index for later access
-    if (IsTypeOrFlag(ITF_MTP))
-        child->SetIndex(FinderMtp::RegisterPath({}, finder.GetShellPath(), finder.GetShellPidl()));
+    auto* const child = CreateScanChild(*this, finder, IT_FILE);
     child->SetSizePhysical(finder.GetFileSizePhysical());
     child->SetSizeLogical(finder.GetFileSizeLogical());
-    child->SetLastChange(finder.GetLastWriteTime());
-    child->SetAttributes(finder.GetAttributes());
-    child->SetReparseTag(finder.GetReparseTag());
-    if (finder.IsReserved() || this->IsTypeOrFlag(ITF_RESERVED)) child->SetFlag(ITF_RESERVED);
     batch.Add(child);
     child->SetDone();
     return child;
@@ -1229,14 +1226,23 @@ void CItem::UpdateStatsFromDisk()
 void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
 {
     // Build the hierarchy directly from flat pages without scheduling synthetic prefixes for network reads.
-    std::unordered_map<std::wstring, CItem*> directories{ { L"", this } };
-    std::unique_ptr<ScanBatch> batch;
+    std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> directories{ { L"", this } };
+    std::optional<ScanBatch> batch;
     CItem* batchParent = nullptr;
+    const auto addDirectory = [queue](CItem* parent, const std::wstring_view name)
+    {
+        auto* child = CItem::Create(IT_DIRECTORY, StorageSource::EscapeName(name));
+        child->SetAttributes(FILE_ATTRIBUTE_DIRECTORY);
+        ScanBatch directoryBatch(parent, queue);
+        directoryBatch.Add(child);
+        directoryBatch.Flush();
+        return child;
+    };
     finder.UseFlatListing(true);
     for (bool found = finder.FindFile(this); found; found = finder.FindNext())
     {
         queue->WaitIfSuspended();
-        const std::wstring relative = finder.GetRelativeKey();
+        const auto relative = finder.GetRelativeKey();
         size_t start = 0;
         CItem* parent = this;
         for (size_t slash = relative.find(L'/'); slash != relative.npos; slash = relative.find(L'/', start))
@@ -1246,14 +1252,8 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
                 parent = foundDirectory->second;
             else
             {
-                auto* child = CItem::Create(IT_DIRECTORY,
-                    StorageSource::EscapeName(relative.substr(start, slash - start)));
-                child->SetAttributes(FILE_ATTRIBUTE_DIRECTORY);
-                ScanBatch directoryBatch(parent, queue);
-                directoryBatch.Add(child);
-                directoryBatch.Flush();
-                directories.emplace(prefix, child);
-                parent = child;
+                parent = addDirectory(parent, relative.substr(start, slash - start));
+                directories.emplace(prefix, parent);
             }
             start = slash + 1;
         }
@@ -1263,17 +1263,8 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
             if (start == relative.size()) parent->UpwardUpdateLastChange(finder.GetLastWriteTime());
             else
             {
-                const auto prefix = relative + L"/";
-                auto [entry, inserted] = directories.try_emplace(prefix, nullptr);
-                if (inserted)
-                {
-                    auto* child = CItem::Create(IT_DIRECTORY, StorageSource::EscapeName(finder.GetFileName()));
-                    child->SetAttributes(FILE_ATTRIBUTE_DIRECTORY);
-                    ScanBatch directoryBatch(parent, queue);
-                    directoryBatch.Add(child);
-                    directoryBatch.Flush();
-                    entry->second = child;
-                }
+                auto [entry, inserted] = directories.try_emplace(std::wstring(relative) + L"/", nullptr);
+                if (inserted) entry->second = addDirectory(parent, finder.GetFileName());
                 entry->second->UpwardUpdateLastChange(finder.GetLastWriteTime());
             }
             continue;
@@ -1282,7 +1273,7 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
             finder.GetFileSizeLogical(), finder.GetLastWriteTime())) continue;
         if (batchParent != parent)
         {
-            batch = std::make_unique<ScanBatch>(parent, queue);
+            batch.emplace(parent, queue);
             batchParent = parent;
         }
         parent->AddFile(finder, *batch);
@@ -1290,10 +1281,11 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
     }
     batch.reset();
 
-    // A flat page failure leaves the listed subtree incomplete; successful pages remain visible.
+    // On partial failure, retain listed children and attach the error message only to the root.
+    const auto& result = finder.GetResult();
     for (auto* directory : directories | std::views::values)
     {
-        directory->SetScanResult({ finder.GetResult().outcome, directory == this ? finder.GetResult().error : L"" });
+        directory->SetScanResult({ result.outcome, directory == this ? result.error : L"" });
         if (directory != this) directory->SetDone();
     }
 }
