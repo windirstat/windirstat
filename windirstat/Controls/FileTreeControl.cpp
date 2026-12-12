@@ -7,7 +7,9 @@
 #include "pch.h"
 #include "FileTreeControl.h"
 
-CFileTreeControl::CFileTreeControl() : MessageTarget(COptions::FileTreeColumnOrder.Ptr(), COptions::FileTreeColumnWidths.Ptr(), COptions::FileTreeColumnVisibility.Ptr(), LF_FILETREE, true)
+CFileTreeControl::CFileTreeControl() :
+    MessageTarget(COptions::FileTreeColumnOrder.Ptr(), COptions::FileTreeColumnWidths.Ptr(),
+        COptions::FileTreeColumnVisibility.Ptr(), LF_FILETREE, true)
 {
     m_singleton = this;
     s_regroupedRows = COptions::GroupFiles;
@@ -20,7 +22,7 @@ bool CFileTreeControl::CreateExtended(const DWORD dwExStyle, const DWORD dwStyle
     if (created && m_toolTip.Create(this))
     {
         m_toolTip.AddTool(this, PortionToolTipId, CRect(), LPSTR_TEXTCALLBACKW);
-        m_toolTip.SetMaxTipWidth(ScaleForDpi(400));
+        m_toolTip.SetMaxTipWidth(ScaleForDpi(PortionToolTipWidth));
         m_toolTip.Activate();
     }
     return created;
@@ -75,20 +77,21 @@ std::vector<CWdsListItem*> CFileTreeControl::GetTreeChildren(CTreeListItem* item
     if (!s_regroupedRows || folder->IsLeaf() || folder->IsTypeOrFlag(IT_FILES_NODE))
         return CTreeListControl::GetTreeChildren(item);
 
-    // List the files under the folder's <Files> node
+    // Display the file group after the folder's other children.
     std::vector<CWdsListItem*> children;
-    std::ranges::copy_if(folder->GetChildren(), std::back_inserter(children),
-        [](const CItem* child) { return !child->IsTypeOrFlag(IT_FILE); });
-    if (CItem* node = GatherFiles(folder); node != nullptr) children.push_back(node);
+    if (auto* node = GatherFiles(folder, &children)) children.push_back(node);
     return children;
 }
 
-// Lists the folder's files under its <Files> node, created when first needed
-CItem* CFileTreeControl::GatherFiles(CItem* folder)
+// Collect files for the synthetic node and optionally return the remaining rows to the caller.
+CItem* CFileTreeControl::GatherFiles(CItem* folder, std::vector<CWdsListItem*>* others)
 {
     std::vector<CItem*> files;
-    std::ranges::copy_if(folder->GetChildren(), std::back_inserter(files),
-        [](const CItem* child) { return child->IsTypeOrFlag(IT_FILE); });
+    for (auto* child : folder->GetChildren())
+    {
+        if (child->IsTypeOrFlag(IT_FILE)) files.push_back(child);
+        else if (others) others->push_back(child);
+    }
     if (files.empty()) return nullptr;
 
     auto& node = m_filesNodes[folder];
@@ -100,7 +103,7 @@ CItem* CFileTreeControl::GatherFiles(CItem* folder)
     return node.get();
 }
 
-// Totals the shown <Files> nodes and releases the file lists of the others
+// Recompute visible totals and release the backing storage of hidden groups.
 void CFileTreeControl::RefreshFilesNodes()
 {
     for (const auto& node : m_filesNodes | std::views::values)
@@ -126,8 +129,11 @@ void CFileTreeControl::OnChildrenAdded(const CTreeListItem* parent, const std::s
     auto* folder = static_cast<CItem*>(const_cast<CTreeListItem*>(parent));
     if (CItem* node = GetFilesNode(folder); node != nullptr && node->IsVisible())
     {
-        const size_t counted = node->GetNodeFiles().size();
-        for (CTreeListItem* file : files) node->GetNodeFiles().push_back(static_cast<CItem*>(file));
+        auto& members = node->GetNodeFiles();
+        const size_t counted = members.size();
+        members.append_range(files | std::views::transform([](CTreeListItem* file) {
+            return static_cast<CItem*>(file);
+        }));
         node->UpdateNodeTotals(counted);
         CTreeListControl::OnChildrenAdded(node, files);
     }
@@ -149,7 +155,7 @@ void CFileTreeControl::OnItemsRemoved(const std::unordered_set<const CTreeListIt
     if (emptied.empty()) return CTreeListControl::OnItemsRemoved(items);
 
     auto rows = items;
-    rows.insert(emptied.begin(), emptied.end());
+    rows.insert_range(emptied);
     CTreeListControl::OnItemsRemoved(rows);
 }
 
@@ -182,32 +188,31 @@ bool CFileTreeControl::GetPortionToolTip(const CPoint point, CRect& rect, std::w
 void CFileTreeControl::ClearPortionToolTip()
 {
     m_toolTip.Pop();
-    m_portionToolTipRect = CRect();
+    m_portionToolTipRect.Clear();
     m_portionToolTipText.clear();
-    m_toolTip.SetToolRect(this, PortionToolTipId, CRect());
+    m_toolTip.SetToolRect(this, PortionToolTipId, m_portionToolTipRect);
 }
 
-// Select the first item of the same parent as the first selected item that matches any of the specified ITEMTYPE
+// Ctrl+Left and Ctrl+Right choose the first matching row under the selected row's parent.
 void CFileTreeControl::SelectFirstItemByType(const ITEMTYPE itemType)
 {
-    const CItem* const itemSelected = GetFirstSelectedItem<CItem>();
-    if (!itemSelected) return;
+    const auto* selected = GetFirstSelectedItem<CItem>();
+    if (!selected) return;
 
-    const ScopedRedrawPause lock(this); // Suppress redraw until the end of the function
-    const CItem* const itemTarget = itemSelected->GetParent();
-
-    const auto it = std::ranges::find_if(m_items, [&](const CWdsListItem* item) {
-        auto* const itemCurrent = static_cast<const CItem*>(item);
-        return itemCurrent->GetParent() == itemTarget && itemCurrent->IsTypeOrFlag(itemType);
+    const auto* parent = selected->GetParent();
+    const auto it = std::ranges::find_if(m_items, [parent, itemType](const CWdsListItem* row)
+    {
+        const auto* item = static_cast<const CItem*>(row);
+        return item->GetParent() == parent && item->IsTypeOrFlag(itemType);
     });
 
-    if (it != m_items.end())
-    {
-        DeselectAll();
-        const int i = static_cast<int>(std::ranges::distance(m_items.begin(), it));
-        SetItemState(i, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-        EnsureVisible(i, false);
-    }
+    if (it == m_items.end()) return;
+
+    const ScopedRedrawPause lock(this);
+    const int index = static_cast<int>(it - m_items.begin());
+    DeselectAll();
+    SetItemState(index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    EnsureVisible(index, false);
 }
 
 void CFileTreeControl::OnFontSizeChanged(const int oldPercent, const int newPercent)
@@ -216,10 +221,10 @@ void CFileTreeControl::OnFontSizeChanged(const int oldPercent, const int newPerc
     if (!IsWindow(m_toolTip.Handle())) return;
 
     ClearPortionToolTip();
-    m_toolTip.SetMaxTipWidth(ScaleForDpi(400));
+    m_toolTip.SetMaxTipWidth(ScaleForDpi(PortionToolTipWidth));
 }
 
-void CFileTreeControl::OnHScroll(UINT /*nSBCode*/, UINT /*nPos*/, WindowRef /*pScrollBar*/)
+void CFileTreeControl::OnScroll(UINT /*nSBCode*/, UINT /*nPos*/, WindowRef /*pScrollBar*/)
 {
     ClearPortionToolTip();
     CallDefaultHandler();
@@ -230,19 +235,9 @@ void CFileTreeControl::OnKeyDown(const UINT nChar, const UINT nRepCnt, const UIN
     ClearPortionToolTip();
     if (IsKeyDown(VK_CONTROL))
     {
-        if (nChar == VK_LEFT)
-        {
-            SelectFirstItemByType(IT_DIRECTORY);
-            return;
-        }
-
-        if (nChar == VK_RIGHT)
-        {
-            SelectFirstItemByType(IT_FILE | IT_FILES_NODE);
-            return;
-        }
+        if (nChar == VK_LEFT) return SelectFirstItemByType(IT_DIRECTORY);
+        if (nChar == VK_RIGHT) return SelectFirstItemByType(IT_FILE | IT_FILES_NODE);
     }
-
     CTreeListControl::OnKeyDown(nChar, nRepCnt, nFlags);
 }
 
@@ -265,23 +260,13 @@ void CFileTreeControl::OnLButtonDown(const UINT nFlags, const CPoint point)
     CItem* item = HitTestHardlink(point);
     if (!item) return;
 
-    if (item->IsTypeOrFlag(ITF_HARDLINK))
-    {
-        // Navigate to the hardlink index item
-        CItem* indexItem = item->FindHardlinksIndexItem();
-        if (indexItem == nullptr) return;
+    // A file leads to its expanded hardlink index. An index entry leads back to the file.
+    const bool toIndex = item->IsTypeOrFlag(ITF_HARDLINK);
+    auto* target = toIndex ? item->FindHardlinksIndexItem() : item->GetLinkedItem();
+    if (!target || (!toIndex && target == item)) return;
 
-        CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_SELECTION_ACTION, indexItem);
-        ExpandItem(indexItem);
-    }
-    else
-    {
-        // Navigate to the actual file in the tree
-        CItem* linkedItem = item->GetLinkedItem();
-        if (linkedItem == nullptr || linkedItem == item) return;
-
-        CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_SELECTION_ACTION, linkedItem);
-    }
+    CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_SELECTION_ACTION, target);
+    if (toIndex) ExpandItem(target);
 }
 
 void CFileTreeControl::OnMouseMove(UINT /*nFlags*/, const CPoint point)
@@ -316,12 +301,6 @@ void CFileTreeControl::OnTtnGetDispInfo(NMHDR* pNMHDR, LRESULT* pResult)
     auto* info = reinterpret_cast<NMTTDISPINFOW*>(pNMHDR);
     info->lpszText = m_portionToolTipText.empty() ? nullptr : m_portionToolTipText.data();
     *pResult = 0;
-}
-
-void CFileTreeControl::OnVScroll(UINT /*nSBCode*/, UINT /*nPos*/, WindowRef /*pScrollBar*/)
-{
-    ClearPortionToolTip();
-    CallDefaultHandler();
 }
 
 bool CFileTreeControl::OnSetCursor(WindowRef /*pWnd*/, const UINT nHitTest, UINT /*message*/)
