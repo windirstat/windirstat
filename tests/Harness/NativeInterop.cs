@@ -123,8 +123,9 @@ public static class WdsNativeFs
     // Normalize paths at the Win32 boundary, including long paths and UNC spellings.
     private static string NativePath(string path)
     {
-        if (path.StartsWith(@"\\?\")) return path;
-        return path.StartsWith(@"\\") ? @"\\?\UNC\" + path.Substring(2) : @"\\?\" + System.IO.Path.GetFullPath(path);
+        if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) return path;
+        return path.StartsWith(@"\\", StringComparison.Ordinal)
+            ? @"\\?\UNC\" + path[2..] : @"\\?\" + System.IO.Path.GetFullPath(path);
     }
     [StructLayout(LayoutKind.Sequential)]
     public struct BY_HANDLE_FILE_INFORMATION
@@ -167,24 +168,26 @@ public static class WdsNativeFs
     const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
     const uint WOF_PROVIDER_FILE = 2;
 
+    private static IntPtr OpenMetadata(string path) =>
+        CreateFileW(NativePath(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+
     // Read identity, link count, and modification time through the handle, including shared hardlink metadata.
     public static string GetFileIdentity(string path, out uint links, out DateTime lastWrite)
     {
         links = 0;
         lastWrite = default;
-        IntPtr h = CreateFileW(NativePath(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        IntPtr h = OpenMetadata(path);
         if (h == new IntPtr(-1)) return null;
         try
         {
-            BY_HANDLE_FILE_INFORMATION info;
-            if (!GetFileInformationByHandle(h, out info)) return null;
+            if (!GetFileInformationByHandle(h, out var info)) return null;
             links = info.NumberOfLinks;
             long time = ((long)(uint)info.LastWriteTime.dwHighDateTime << 32) |
                 (uint)info.LastWriteTime.dwLowDateTime;
             lastWrite = DateTime.FromFileTimeUtc(time);
             ulong index = ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow;
-            return info.VolumeSerialNumber.ToString("X8") + ":" + index.ToString("X16");
+            return $"{info.VolumeSerialNumber:X8}:{index:X16}";
         }
         finally { CloseHandle(h); }
     }
@@ -193,29 +196,20 @@ public static class WdsNativeFs
     static extern bool GetVolumeInformationW(string rootPath, IntPtr volName, int volNameSize,
         out uint serial, out uint maxComponentLen, out uint fileSystemFlags, IntPtr fsName, int fsNameSize);
 
-    // FileSystemFlags from GetVolumeInformation (0 on failure). Bit 0x10 =
-    // FILE_FILE_COMPRESSION, which is exactly what WinDirStat checks to enable
-    // standard (LZNT1) compression in CompressFileAllowed().
-    public static uint GetVolumeFlags(string rootPath)
-    {
-        uint serial, maxComp, flags;
-        if (!GetVolumeInformationW(rootPath, IntPtr.Zero, 0, out serial,
-            out maxComp, out flags, IntPtr.Zero, 0)) return 0;
-        return flags;
-    }
+    // The compression scenarios check FILE_FILE_COMPRESSION (0x10). A failed volume query reports no flags.
+    public static uint GetVolumeFlags(string rootPath) =>
+        GetVolumeInformationW(rootPath, IntPtr.Zero, 0, out _, out _, out uint flags, IntPtr.Zero, 0) ? flags : 0;
 
     // Returns -1 if not WOF, otherwise the WOF algorithm id (XPRESS4K=0, LZX=1, XPRESS8K=2, XPRESS16K=3).
     public static int GetWofAlgorithm(string path)
     {
-        uint len = (uint)Marshal.SizeOf(typeof(WOF_FILE_COMPRESSION_INFO_V1));
+        uint len = (uint)Marshal.SizeOf<WOF_FILE_COMPRESSION_INFO_V1>();
         IntPtr buf = Marshal.AllocHGlobal((int)len);
         try
         {
-            int isExternal; uint provider;
-            int hr = WofIsExternalFile(NativePath(path), out isExternal, out provider, buf, ref len);
+            int hr = WofIsExternalFile(NativePath(path), out int isExternal, out uint provider, buf, ref len);
             if (hr != 0 || isExternal == 0 || provider != WOF_PROVIDER_FILE) return -1;
-            var fci = (WOF_FILE_COMPRESSION_INFO_V1)Marshal.PtrToStructure(buf, typeof(WOF_FILE_COMPRESSION_INFO_V1));
-            return (int)fci.Algorithm;
+            return (int)Marshal.PtrToStructure<WOF_FILE_COMPRESSION_INFO_V1>(buf).Algorithm;
         }
         catch { return -1; }
         finally { Marshal.FreeHGlobal(buf); }
@@ -228,20 +222,15 @@ public static class WdsNativeFs
     static extern bool GetFileInformationByHandleEx(IntPtr hFile, int infoClass,
         out FILE_STANDARD_INFO info, uint size);
 
-    // True on-disk AllocationSize (cluster-rounded; the resident size for tiny
-    // files) — exactly what WinDirStat reports as Physical Size.  Unlike
-    // GetCompressedFileSize, which returns the LOGICAL size for ordinary files.
+    // FileStandardInfo reports allocated bytes independently of the file's logical length.
     public static long GetAllocationSize(string path)
     {
-        IntPtr h = CreateFileW(NativePath(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, IntPtr.Zero);
+        IntPtr h = OpenMetadata(path);
         if (h == new IntPtr(-1)) return -1;
         try
         {
-            FILE_STANDARD_INFO info;
-            if (!GetFileInformationByHandleEx(h, 1 /* FileStandardInfo */,
-                out info, (uint)Marshal.SizeOf(typeof(FILE_STANDARD_INFO)))) return -1;
-            return info.AllocationSize;
+            return GetFileInformationByHandleEx(h, 1 /* FileStandardInfo */, out var info,
+                (uint)Marshal.SizeOf<FILE_STANDARD_INFO>()) ? info.AllocationSize : -1;
         }
         finally { CloseHandle(h); }
     }
@@ -417,29 +406,21 @@ public static class NativeListViewHelper
 
     public static IntPtr[] GetVisibleListViews(IntPtr root)
     {
-        var result = new List<IntPtr>(GetVisibleListViewsIncludingEmpty(root));
-        // Keep bounded message calls on the managed side of the callback so a
-        // timeout becomes a normal exception instead of crossing a native frame.
-        result.RemoveAll(delegate (IntPtr hwnd) { return GetItemCount(hwnd) <= 0; });
-        return result.ToArray();
+        // Query counts after enumeration so timeouts cannot escape a native callback.
+        return Array.FindAll(GetVisibleListViewsIncludingEmpty(root), hwnd => GetItemCount(hwnd) > 0);
     }
 
-    public static int GetItemCount(IntPtr listView)
-    {
-        return SendBounded(listView, LVM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32();
-    }
+    public static int GetItemCount(IntPtr listView) =>
+        SendBounded(listView, LVM_GETITEMCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32();
 
-    public static int GetSelectedCount(IntPtr listView)
-    {
-        return SendBounded(listView, LVM_GETSELECTEDCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32();
-    }
+    public static int GetSelectedCount(IntPtr listView) =>
+        SendBounded(listView, LVM_GETSELECTEDCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32();
 
     public static bool SetHeaderWidth(IntPtr listView, int column, int width)
     {
         const uint HDM_SETITEMW = 0x120C;
         IntPtr header = SendBounded(listView, LVM_GETHEADER, IntPtr.Zero, IntPtr.Zero);
-        uint processId;
-        GetWindowThreadProcessId(listView, out processId);
+        GetWindowThreadProcessId(listView, out uint processId);
         IntPtr process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION,
                                      false, processId);
         if (process == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -449,7 +430,7 @@ public static class NativeListViewHelper
         try
         {
             EnsureSameBitness(process);
-            int size = Marshal.SizeOf(typeof(HDITEM));
+            int size = Marshal.SizeOf<HDITEM>();
             remote = AllocateRemote(process, size);
             local = Marshal.AllocHGlobal(size);
             Marshal.StructureToPtr(new HDITEM { mask = 1, cxy = width }, local, false);
@@ -507,8 +488,7 @@ public static class NativeListViewHelper
             throw new InvalidOperationException("Invalid control item count: " + count);
         count = Math.Min(count, maximum);
 
-        uint processId;
-        GetWindowThreadProcessId(listView, out processId);
+        GetWindowThreadProcessId(listView, out uint processId);
         IntPtr process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ |
             PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION, false, processId);
         if (process == IntPtr.Zero)
@@ -528,6 +508,7 @@ public static class NativeListViewHelper
             remoteText = AllocateRemote(process, textBytes);
             localItem = Marshal.AllocHGlobal(structSize);
             var result = new string[count];
+            var returnedBytes = new byte[structSize];
 
             for (int index = 0; index < count; ++index)
             {
@@ -546,10 +527,7 @@ public static class NativeListViewHelper
                     remoteItem) == IntPtr.Zero)
                     throw new InvalidOperationException("Could not read control item " + index + ".");
 
-                // An owner-data provider may replace pszText while servicing
-                // the text request. Read the returned item and follow its pointer
-                // rather than assuming our exchange buffer was retained.
-                var returnedBytes = new byte[structSize];
+                // Both controls can substitute their own text pointer. Follow the pointer in the returned item.
                 UIntPtr bytesRead;
                 if (!ReadProcessMemory(process, remoteItem, returnedBytes, (UIntPtr)structSize, out bytesRead) ||
                     bytesRead.ToUInt64() != (ulong)structSize)
@@ -563,9 +541,7 @@ public static class NativeListViewHelper
         }
         catch (TimeoutException)
         {
-            // A timed-out receiver may still own the LVITEM pointers. Leave the
-            // tiny allocations in the target process; Windows reclaims them
-            // when the harness terminates that hung process.
+            // The control may still use the item and text buffers until the test process exits.
             releaseRemote = false;
             throw;
         }
@@ -580,10 +556,7 @@ public static class NativeListViewHelper
         }
     }
 
-    public static bool SelectSingleItem(IntPtr listView, int index)
-    {
-        return SelectItems(listView, new int[] { index });
-    }
+    public static bool SelectSingleItem(IntPtr listView, int index) => SelectItems(listView, [index]);
 
     public static bool SelectItems(IntPtr listView, int[] indices)
     {
@@ -594,8 +567,7 @@ public static class NativeListViewHelper
         foreach (int index in indices)
             if (index < 0 || index >= count) return false;
 
-        uint processId;
-        GetWindowThreadProcessId(listView, out processId);
+        GetWindowThreadProcessId(listView, out uint processId);
         IntPtr process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_QUERY_INFORMATION,
                                      false, processId);
         if (process == IntPtr.Zero)
@@ -607,11 +579,12 @@ public static class NativeListViewHelper
         try
         {
             EnsureSameBitness(process);
-            int structSize = Marshal.SizeOf(typeof(LVITEM));
+            int structSize = Marshal.SizeOf<LVITEM>();
             remoteItem = AllocateRemote(process, structSize);
             localItem = Marshal.AllocHGlobal(structSize);
 
-            var clear = new LVITEM { state = 0, stateMask = LVIS_SELECTED | LVIS_FOCUSED };
+            const uint selectionMask = LVIS_SELECTED | LVIS_FOCUSED;
+            var clear = new LVITEM { stateMask = selectionMask };
             Marshal.StructureToPtr(clear, localItem, false);
             WriteRemote(process, remoteItem, localItem, structSize);
             if (SendBounded(listView, LVM_SETITEMSTATE, new IntPtr(-1), remoteItem) == IntPtr.Zero)
@@ -625,7 +598,7 @@ public static class NativeListViewHelper
                 {
                     iItem = index,
                     state = desiredState,
-                    stateMask = LVIS_SELECTED | LVIS_FOCUSED
+                    stateMask = selectionMask
                 };
                 Marshal.StructureToPtr(select, localItem, false);
                 WriteRemote(process, remoteItem, localItem, structSize);
@@ -635,13 +608,12 @@ public static class NativeListViewHelper
             if (indices.Length != 0)
                 SendBounded(listView, LVM_ENSUREVISIBLE, (IntPtr)indices[0], IntPtr.Zero);
 
-            int selectedCount = SendBounded(listView, LVM_GETSELECTEDCOUNT, IntPtr.Zero, IntPtr.Zero).ToInt32();
-            if (selectedCount != indices.Length) return false;
+            if (GetSelectedCount(listView) != indices.Length) return false;
             for (int position = 0; position < indices.Length; ++position)
             {
                 uint requiredState = LVIS_SELECTED | (position == 0 ? LVIS_FOCUSED : 0);
-                uint state = unchecked((uint)SendBounded(listView, LVM_GETITEMSTATE, (IntPtr)indices[position],
-                                                          (IntPtr)(LVIS_SELECTED | LVIS_FOCUSED)).ToInt64());
+                uint state = unchecked((uint)SendBounded(listView, LVM_GETITEMSTATE,
+                    (IntPtr)indices[position], (IntPtr)selectionMask).ToInt64());
                 if ((state & requiredState) != requiredState) return false;
             }
             return true;
@@ -662,8 +634,7 @@ public static class NativeListViewHelper
 
     public static IntPtr FocusWindow(IntPtr window)
     {
-        uint processId;
-        uint targetThread = GetWindowThreadProcessId(window, out processId);
+        uint targetThread = GetWindowThreadProcessId(window, out _);
         uint currentThread = GetCurrentThreadId();
         bool attached = false;
         try
@@ -682,18 +653,11 @@ public static class NativeListViewHelper
         }
     }
 
-    public static bool FocusListView(IntPtr listView)
-    {
-        return FocusWindow(listView) == listView;
-    }
+    public static bool FocusListView(IntPtr listView) => FocusWindow(listView) == listView;
 
-    private static bool PostKey(IntPtr window, uint virtualKey)
-    {
-        return PostMessage(window, WM_KEYDOWN, (IntPtr)virtualKey, IntPtr.Zero) &&
-               PostMessage(window, WM_KEYUP, (IntPtr)virtualKey, IntPtr.Zero);
-    }
-
-    public static bool PostRight(IntPtr window) { return PostKey(window, VK_RIGHT); }
+    public static bool PostRight(IntPtr window) =>
+        PostMessage(window, WM_KEYDOWN, (IntPtr)VK_RIGHT, IntPtr.Zero) &&
+        PostMessage(window, WM_KEYUP, (IntPtr)VK_RIGHT, IntPtr.Zero);
     public static bool PostContextMenu(IntPtr window) =>
         PostMessage(window, WM_CONTEXTMENU, window, new IntPtr(-1));
 

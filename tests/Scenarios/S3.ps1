@@ -1,47 +1,4 @@
-﻿function New-S3Runner {
-    param([hashtable] $Settings = @{}, [switch] $NoCredentials)
-    $runner = New-TestRunner $Settings
-    $empty = Join-Path $runner.Directory 'empty-credentials'
-    [IO.File]::WriteAllText($empty, '')
-    $runner | Add-Member Environment @{
-        AWS_ACCESS_KEY_ID = 'ignored-access'; AWS_SECRET_ACCESS_KEY = 'ignored-secret'
-        AWS_SESSION_TOKEN = 'ignored-token'; AWS_PROFILE = 'ignored-profile'; AWS_REGION = 'ignored-region'
-        AWS_CONFIG_FILE = $empty; AWS_SHARED_CREDENTIALS_FILE = $empty
-        AWS_ENDPOINT_URL = ''; AWS_ENDPOINT_URL_S3 = ''
-    }
-    if (-not $NoCredentials) {
-        foreach ($bucket in 'test', 'other', 'denied', 'malformed', 'missing-metadata', 'loop',
-            'partial', 'retry', 'slow', 'token', 'wide', 'branch', 'entities', 'duplicate-metadata', 'missing-token') {
-            Set-StorageTestCredential (Get-S3Target -Bucket "windirstat-$bucket") 'windirstat-test' `
-                'windirstat-test-secret' 'temporary-test-token'
-        }
-    }
-    return $runner
-}
-
-function Get-S3Target {
-    param([string] $Bucket = 'windirstat-test', [string] $Prefix = '')
-    return "s3://$Bucket/" + [Uri]::EscapeDataString($Prefix).Replace('%2F', '/') +
-        '?region=us-east-1&endpoint=' + [Uri]::EscapeDataString($env:WDS_S3_TEST_ENDPOINT)
-}
-
-function Assert-S3Objects {
-    param([object[]] $Rows, [string] $Prefix = '', [string] $Bucket = 'windirstat-test')
-    $manifest = (Invoke-WebRequest "$env:WDS_S3_TEST_ENDPOINT/__manifest").Content | ConvertFrom-Json -AsHashtable
-    $names = @($manifest.Keys | Where-Object { $_.StartsWith($Prefix, [StringComparison]::Ordinal) })
-    $objects = @(Get-ReportFiles $Rows | Where-Object Name -Like 's3://*')
-    Assert-StorageObjectSizes $objects "s3://$Bucket/" $manifest $names
-    if ($Rows[0].Name -like 's3://*') {
-        $total = [long]($names | ForEach-Object { $manifest[$_] } | Measure-Object -Sum).Sum
-        Assert-Equal ([long]$Rows[0].'Logical Size') $total 'Prefix aggregation preserves the total object size'
-        Assert-Equal ([long]$Rows[0].Files) ([long]$names.Count) 'Prefix aggregation preserves the object count'
-    }
-    $stats = Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats"
-    Assert-True ($stats.signed -gt 0) 'The fixture independently validates AWS Signature Version 4'
-    Assert-Equal $stats.downloads 0 'Scanning and automatic duplicate detection issue no object downloads'
-}
-
-function Test-S3Enumeration {
+﻿function Test-S3Enumeration {
     param($Context, $Case)
     $runner = New-S3Runner @{ DupeView = @{ ScanForDuplicates = 1 } }
     $rows = Invoke-ScanReport $runner @((Get-S3Target)) 'objects'
@@ -54,6 +11,15 @@ function Test-S3Enumeration {
     Assert-S3Objects $rows
     Assert-Equal @((Get-ReportFiles $rows) | Where-Object Name -NotLike 's3://*').Count 10 `
         'Mixed scans preserve local files and remove overlapping remote prefixes'
+}
+
+function Set-S3TestEnvironment {
+    param($Runner)
+    $Runner.Environment.AWS_ACCESS_KEY_ID = 'windirstat-test'
+    $Runner.Environment.AWS_SECRET_ACCESS_KEY = 'windirstat-test-secret'
+    $Runner.Environment.AWS_SESSION_TOKEN = 'temporary-test-token'
+    $Runner.Environment.AWS_REGION = 'us-east-1'
+    $Runner.Environment.AWS_ENDPOINT_URL_S3 = $env:WDS_S3_TEST_ENDPOINT
 }
 
 function Test-S3Credentials {
@@ -69,8 +35,11 @@ function Test-S3Credentials {
     Assert-Equal $result.ExitCode 1 'Temporary credentials require the supplied session token'
     Set-StorageTestCredential (Get-S3Target) 'windirstat-test' 'wrong-secret'
     $out = Join-Path $Context.Root 'bad-signature.csv'
+    $rejected = (Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats").rejected
     $result = Invoke-TestProcess $runner @('/saveto', $out, $uri)
     Assert-Equal $result.ExitCode 1 'A rejected signature exits unsuccessfully instead of reporting an empty success'
+    Assert-True ((Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats").rejected -gt $rejected) `
+        'The request reached the server and failed signature verification'
     $rows = Read-ScanReport $out
     Assert-True (Test-ReportIncomplete $rows[0]) `
         'The saved root records an incomplete scan after authentication failure'
@@ -83,13 +52,9 @@ function Test-S3Credentials {
     $runner.Environment.AWS_SHARED_CREDENTIALS_FILE = $profile
     $runner.Environment.AWS_CONFIG_FILE = $profile
     $runner.Environment.AWS_PROFILE = 'default'
-    $runner.Environment.AWS_ACCESS_KEY_ID = 'windirstat-test'
-    $runner.Environment.AWS_SECRET_ACCESS_KEY = 'windirstat-test-secret'
-    $runner.Environment.AWS_SESSION_TOKEN = 'temporary-test-token'
-    $runner.Environment.AWS_REGION = 'us-east-1'
+    Set-S3TestEnvironment $runner
     $runner.Environment.AWS_DEFAULT_REGION = 'us-east-1'
     $runner.Environment.AWS_ENDPOINT_URL = $env:WDS_S3_TEST_ENDPOINT
-    $runner.Environment.AWS_ENDPOINT_URL_S3 = $env:WDS_S3_TEST_ENDPOINT
     $out = Join-Path $Context.Root 'environment.csv'
     $result = Invoke-TestProcess $runner @('/saveto', $out, $uri)
     Assert-Equal $result.ExitCode 1 'Environment and profile credentials cannot supply missing S3 credentials'
@@ -224,15 +189,10 @@ function Test-S3SearchRefreshAncestors {
 function Test-S3ConnectionDialog {
     param($Context, $Case)
     $settings = @{ Options = @{ FontSizePercent = $Case.Font } }
-    if ($Case.Resume) {
-        $settings.DriveSelect = @{ SelectDrivesCloud = Get-S3Target -Bucket 'windirstat-token' -Prefix 'unicode/' }
-    }
+    $target = Get-S3Target -Bucket 'windirstat-token' -Prefix 'unicode/'
+    if ($Case.Resume) { $settings.DriveSelect = @{ SelectDrivesCloud = $target } }
     $runner = New-S3Runner $settings -NoCredentials
-    $runner.Environment.AWS_ACCESS_KEY_ID = 'windirstat-test'
-    $runner.Environment.AWS_SECRET_ACCESS_KEY = 'windirstat-test-secret'
-    $runner.Environment.AWS_SESSION_TOKEN = 'temporary-test-token'
-    $runner.Environment.AWS_REGION = 'us-east-1'
-    $runner.Environment.AWS_ENDPOINT_URL_S3 = $env:WDS_S3_TEST_ENDPOINT
+    Set-S3TestEnvironment $runner
     $app = Start-TestApp -Runner $runner -Roots @((New-TestTree))
     $picker = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
     $dialog = Open-CloudConnection $app $picker $(if ($Case.Resume) { 'IDOK' } else { 'IDC_REMOTE_NEW' })
@@ -260,21 +220,14 @@ function Test-S3ConnectionDialog {
         Close-AppDialog $picker 1
     }
     Wait-AppIdle $app
-    $target = Get-S3Target -Bucket 'windirstat-token' -Prefix 'unicode/'
     $app.Roots = @($target)
     Assert-S3Objects (Save-AppReport $app 'connected') 'unicode/' 'windirstat-token'
     if (-not $Case.Resume) {
         Assert-S3Objects (Invoke-ScanReport $runner @($target) 'remembered') 'unicode/' 'windirstat-token'
     }
-    $select = Open-AppDialog $app 'ID_FILE_SELECT_CLOUD' 'IDC_REMOTE_RECENT'
-    $recent = Get-DialogControl $select 'IDC_REMOTE_RECENT'
-    Assert-True ([NativeListViewHelper]::GetItemTexts($recent)[0].Contains('unicode/')) `
-        'Reopening the picker selects the most recent connection'
-    Assert-True ([TestDesktop]::IsWindowEnabled([TestDesktop]::GetDlgItem($select, 1))) `
-        'The recent connection restores its settings and credentials'
-    Close-AppDialog $select
-    Assert-True (-not [IO.File]::ReadAllText($runner.Ini).Contains('windirstat-test-secret') -and
-        -not [IO.File]::ReadAllText($runner.Ini).Contains('temporary-test-token')) `
+    Assert-RecentCloudConnection $app
+    $ini = [IO.File]::ReadAllText($runner.Ini)
+    Assert-True (-not $ini.Contains('windirstat-test-secret') -and -not $ini.Contains('temporary-test-token')) `
         'S3 secrets and session tokens are absent from settings and history'
 }
 
@@ -296,10 +249,9 @@ function Test-S3Failures {
             Assert-Equal @(Get-ReportFiles $rows).Count 0 'An invalid first page publishes no objects'
         }
     }
-    $rows = Invoke-ScanReport $runner @((Get-S3Target -Bucket 'windirstat-retry' -Prefix 'unicode/')) 'retry'
+    $target = Get-S3Target -Bucket 'windirstat-retry' -Prefix 'unicode/'
+    $rows = Invoke-StorageRetry $runner $env:WDS_S3_TEST_ENDPOINT $target
     Assert-S3Objects $rows 'unicode/' 'windirstat-retry'
-    Assert-True ((Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats").retries -gt 0) `
-        'A throttled listing is retried without duplicating objects'
 }
 
 function Test-S3Cancellation {
@@ -320,16 +272,12 @@ function Test-S3Cancellation {
 
 function Test-S3DeletionFailure {
     param($Context, $Case)
-    Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?seed=delete&delete=" | Out-Null
-    $target = Get-StorageDeletionTarget s3
-    $runner = New-S3Runner
-    Set-StorageTestCredential $target 'windirstat-test' 'windirstat-test-secret' 'temporary-test-token'
+    $runner, $target = New-StorageDeletionRunner s3
     $app = Start-TestApp -Runner $runner -Roots @($target)
     $list = Get-AppList $app -AllFiles
     Select-AppRows $app $list @('keep.txt')
     $before = (Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats").deleted
     Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?delete=denied" | Out-Null
-    Add-Cleanup 'Reset S3 deletion fault' { Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?delete=" | Out-Null }
     Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
     $dialog = Wait-Until { Get-StorageDeletionError $app } 'The deletion failure is displayed'
     Assert-True ($dialog.Message.Contains('403')) `
@@ -343,16 +291,12 @@ function Test-S3DeletionFailure {
 
 function Test-S3DeletionCancellation {
     param($Context, $Case)
-    Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?seed=delete&delete=" | Out-Null
-    $target = Get-StorageDeletionTarget s3
-    $runner = New-S3Runner
-    Set-StorageTestCredential $target 'windirstat-test' 'windirstat-test-secret' 'temporary-test-token'
+    $runner, $target = New-StorageDeletionRunner s3
     $app = Start-TestApp -Runner $runner -Roots @($target)
     $list = Get-AppList $app -AllFiles
     Select-AppRows $app $list @('keep.txt', 'folderSibling.txt')
     $before = Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats"
     Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?delete=slow" | Out-Null
-    Add-Cleanup 'Reset delayed S3 deletion' { Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?delete=" | Out-Null }
     Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
     Wait-Until { (Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats").deleteSlow -gt $before.deleteSlow } `
         'A destructive response is delayed' | Out-Null
@@ -409,10 +353,7 @@ Register-Scenario s3.recents S3 'Recent targets, credential isolation, removal, 
 function Test-S3ScopedRefresh {
     param($Context, $Case)
     $endpoint = $env:WDS_S3_TEST_ENDPOINT
-    Invoke-RestMethod "$endpoint/__control?seed=delete&delete=" | Out-Null
-    $target = Get-StorageDeletionTarget 's3'
-    $runner = New-S3Runner -NoCredentials
-    Set-StorageTestCredential $target 'windirstat-test' 'windirstat-test-secret' 'temporary-test-token'
+    $runner, $target = New-StorageDeletionRunner s3
     $before = (Invoke-RestMethod "$endpoint/__stats").storageConnections
     $app = Start-TestApp -Runner $runner -Roots @($target) -Hidden
     $list = Get-AppListWithRow $app 'folder' 'The remote tree is listed'
@@ -456,6 +397,7 @@ function Test-S3FlatPlan {
     $after = Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats"
     Assert-Equal @(Get-ReportFiles $rows).Count 1000 'A wide tree retains every object'
     Assert-Equal ($after.listings - $before.listings) 1 'A broad scan reads one flat page instead of 1001 prefixes'
+    Assert-Equal ($after.flatListings - $before.flatListings) 1 'The listing omits the directory delimiter'
     Assert-Equal ($after.storageConnections - $before.storageConnections) 1 'The scan shares a persistent connection'
     Assert-True ([string]::IsNullOrEmpty($rows[0].'Physical Size')) 'Remote physical allocation remains unknown'
     Write-TestNote ('Wide scan: {0:N3}s, {1} listing' -f $elapsed, ($after.listings - $before.listings))
@@ -502,11 +444,7 @@ foreach ($format in 'csv', 'json') {
 
 function Test-S3BatchOutcome {
     param($Context, $Case)
-    Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?seed=delete&delete=" | Out-Null
-    Add-Cleanup 'Reset S3 batch fault' { Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?delete=" | Out-Null }
-    $runner = New-S3Runner
-    $target = Get-StorageDeletionTarget s3
-    Set-StorageTestCredential $target 'windirstat-test' 'windirstat-test-secret' 'temporary-test-token'
+    $runner, $target = New-StorageDeletionRunner s3
     $app = Start-TestApp -Runner $runner -Roots @($target)
     $list = Get-AppList $app -AllFiles
     Select-AppRows $app $list @('bulk')
@@ -535,18 +473,20 @@ function Test-S3BatchOutcome {
 
 function Test-S3DeleteXmlKeys {
     param($Context, $Case)
-    Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?seed=delete&delete=" | Out-Null
-    $runner = New-S3Runner
-    $target = Get-StorageDeletionTarget s3
-    Set-StorageTestCredential $target 'windirstat-test' 'windirstat-test-secret' 'temporary-test-token'
+    $runner, $target = New-StorageDeletionRunner s3
     $app = Start-TestApp -Runner $runner -Roots @($target)
     $list = Get-AppList $app -AllFiles
+    $manifest = "$env:WDS_S3_TEST_ENDPOINT/__deletions"
+    $keys = ((Invoke-WebRequest $manifest).Content | ConvertFrom-Json -AsHashtable).Keys
     foreach ($folder in 'invalid', 'xml') {
         $before = Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats"
+        $expected = @($keys | Where-Object { -not $_.StartsWith("$folder/", [StringComparison]::Ordinal) })
         Select-AppRows $app $list @($folder)
         Invoke-AppCommand $app 'ID_CLEANUP_DELETE' -Wait
         $after = Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__stats"
-        Assert-Equal ($after.deleted - $before.deleted) 2 'XML control and escaped keys retain exact delete identities'
+        $keys = ((Invoke-WebRequest $manifest).Content | ConvertFrom-Json -AsHashtable).Keys
+        Assert-Equal ($after.deleted - $before.deleted) 2 'Both keys are deleted exactly once'
+        Assert-Sequence @($keys) $expected 'Only the keys under the selected prefix disappear from storage'
         Assert-Equal ($after.batches - $before.batches) $(if ($folder -eq 'invalid') { 0 } else { 1 }) `
             'Invalid XML keys use single deletes while XML-safe keys batch'
     }

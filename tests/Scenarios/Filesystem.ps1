@@ -387,7 +387,7 @@ function Test-DeniedDirectory {
 }
 
 Register-Scenario fs.paths.basic Filesystem 'Long paths, Unicode, aliases, and exact enumeration' `
-    Test-EnumerationContract -Tags Filesystem
+    Test-EnumerationContract -Tags Filesystem,Smoke
 Register-Scenario fs.roots.basic Filesystem 'Overlapping and similarly named multi-root targets' `
     Test-OverlappingRoots -Tags Filesystem
 Register-Scenario fs.junctions.basic Filesystem 'Reparse boundaries and externally replaced targets' `
@@ -405,10 +405,10 @@ Register-Scenario fs.access-denied Filesystem 'Access-denied enumeration preserv
 Register-Scenario fs.access-denied.json Filesystem 'Incomplete folders survive JSON reload and recover on refresh' `
     Test-DeniedDirectory -Tags Filesystem -Requires Windows,Ntfs,NativeLists -Data @{ Format = 'json' }
 Register-Scenario fs.empty Filesystem 'Empty roots, empty ancestry, and zero-byte files retain known sizes' `
-    Test-EmptyScan -Tags Filesystem
+    Test-EmptyScan -Tags Filesystem,Smoke
 Register-Scenario fs.large-sizes Filesystem 'Sparse files and recursive totals cross 32-bit size boundaries' `
     Test-LargeFileSizes -Tags Filesystem -Requires Windows,Ntfs
 Register-Scenario fs.filter-boundaries Filesystem 'Size equality, byte units, age direction, and filename precedence' `
-    Test-FilterBoundaries -Tags Filesystem
+    Test-FilterBoundaries -Tags Filesystem,Smoke
 Register-Scenario fs.attribute-exclusions Filesystem 'Hidden, protected, and ignored files and directories filter independently' `
     Test-AttributeExclusions -Tags Filesystem -Requires Windows,Ntfs

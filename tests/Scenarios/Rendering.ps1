@@ -7,6 +7,39 @@
     @{ Id = 'sunburst.light'; Command = 'ID_VIEW_SUNBURST'; Dark = 0 }
 )
 
+function Test-VisualizationCommands {
+    param($Context, $Case)
+    $root = New-TestTree
+    $app = Start-TestApp @($root) -Hidden
+    foreach ($logical in $true, $false, $false, $true) {
+        $command = if ($logical) { 'ID_TREEMAP_LOGICAL_SIZE' } else { 'ID_TREEMAP_PHYSICAL_SIZE' }
+        Invoke-AppCommand $app $command
+        Wait-Until { (Get-AppCommandState $app $command).Checked } 'The selected size basis becomes active' | Out-Null
+        Assert-Equal (Get-AppCommandState $app 'ID_TREEMAP_LOGICAL_SIZE').Checked $logical `
+            'Logical size selection follows the requested mode'
+        Assert-Equal (Get-AppCommandState $app 'ID_TREEMAP_PHYSICAL_SIZE').Checked (-not $logical) `
+            'Physical size selection follows the requested mode'
+    }
+    foreach ($command in 'ID_VIEW_FLAMEGRAPH', 'ID_VIEW_TREEMAP_SQUARIFIED', 'ID_VIEW_SUNBURST') {
+        Invoke-AppCommand $app $command
+        Assert-Equal (Get-AppCommandState $app 'ID_TREEMAP_SHOW_FOLDER_FRAMES').Enabled `
+            ($command -eq 'ID_VIEW_TREEMAP_SQUARIFIED') 'Only the treemap offers folder frames'
+        foreach ($shown in $false, $true) {
+            if ((Get-AppCommandState $app 'ID_VIEW_SHOWVISUALIZATION').Checked -ne $shown) {
+                Invoke-AppCommand $app 'ID_VIEW_SHOWVISUALIZATION'
+            }
+            Assert-Equal (Get-AppCommandState $app 'ID_VIEW_SHOWVISUALIZATION').Checked $shown `
+                'Each graph can be hidden and restored'
+        }
+    }
+    $runner = $app.Runner
+    Stop-TestApp $app
+    $app = Start-TestApp @($root) -Runner $runner -Hidden
+    Assert-True (Get-AppCommandState $app 'ID_TREEMAP_LOGICAL_SIZE').Checked 'Size mode survives a restart'
+    Assert-True (Get-AppCommandState $app 'ID_VIEW_SUNBURST').Checked 'Graph selection survives a restart'
+    Assert-True (-not [TestDesktop]::IsWindowVisible($app.Window)) 'Graph command checks leave the window hidden'
+}
+
 function Test-RepaintContract {
     param($Context, $Case)
     $root = New-TestTree
@@ -330,11 +363,14 @@ function Test-FontCacheRoundTrip {
     param($Context, $Case)
     $root = New-TestTree
     $app = Start-TestApp @($root)
+    Invoke-AppCommand $app 'ID_VIEW_FLAMEGRAPH'
     [TestDesktop]::ParkCursor($app.Window)
     $graph = Get-GraphWindow $app
     $baseline = Assert-GraphRendered $app
     Invoke-AppCommand $app 'ID_VIEW_FONT_SIZE_200'
-    Assert-GraphRendered $app | Out-Null
+    $enlarged = Assert-GraphRendered $app
+    Assert-True ([TestDesktop]::Difference($baseline, $enlarged) -gt 0.0001) `
+        'Increasing the text scale changes the rendered flame graph'
     Invoke-AppCommand $app 'ID_VIEW_FONT_SIZE_100'
     Assert-FrameEqual $baseline (Get-StableFrame $graph) `
         'Changing text scale and restoring it invalidates caches and restores equivalent painting' 'font'
@@ -398,33 +434,36 @@ function Test-EmptyGraphTransitions {
     Assert-ScanSnapshot (Save-AppReport $app 'emptied') @() $root -Physical
 }
 
+Register-Scenario interaction.visualization-commands Interaction `
+    'Graph selection, visibility, and logical/physical size modes remain synchronized without desktop input' `
+    Test-VisualizationCommands -Tags Persistence,External
 foreach ($graph in $script:GraphCases) {
     Register-Scenario "render.$($graph.Id)" Rendering 'Selection overlays, repaint, occlusion, restore, and resize' `
-        Test-RepaintContract -Tags Desktop,Rendering -Requires Windows,Desktop -Data $graph
+        Test-RepaintContract -Tags Rendering -Requires Windows,Desktop -Data $graph
 }
 foreach ($layout in @(@{ Id = 'vertical'; Layout = 0; Position = 0.999; Visible = 1 },
     @{ Id = 'horizontal'; Layout = 10; Position = 0.001; Visible = 0 })) {
     Register-Scenario "render.pane.$($layout.Id)" Rendering 'Collapsed pane recovery and hidden-column resizing' `
-        Test-PaneRecovery -Tags Desktop,Rendering,Persistence -Requires Windows,Desktop -Data $layout
+        Test-PaneRecovery -Tags Rendering,Persistence -Requires Windows,Desktop -Data $layout
     Register-Scenario "render.splitter.$($layout.Id)" Rendering `
         'Splitter grab offsets, capture loss, cancellation, and accepted drags' `
-        Test-SplitterCapture -Tags Desktop,Rendering,External -Requires Windows,Desktop -Data $layout
+        Test-SplitterCapture -Tags Rendering,External -Requires Windows,Desktop -Data $layout
 }
 foreach ($dark in 0, 1) {
     Register-Scenario "render.toolbar.$dark" Rendering 'Icons and disabled buttons survive all supported toolbar scales' `
-        Test-ToolbarScaling -Tags Desktop,Rendering -Requires Windows,Desktop -Data @{ Dark = $dark }
+        Test-ToolbarScaling -Tags Rendering -Requires Windows,Desktop -Data @{ Dark = $dark }
 }
 Register-Scenario render.layouts Rendering 'Layout changes preserve selection and rendering' `
-    Test-LayoutRoundTrip -Tags Desktop,Rendering -Requires Windows,Desktop
+    Test-LayoutRoundTrip -Tags Rendering -Requires Windows,Desktop
 Register-Scenario render.localization.200 Rendering 'Localized labels and controls remain usable at large text scale' `
-    Test-ScaledLocalization -Tags Desktop,Rendering,Localization -Requires Windows,Desktop
+    Test-ScaledLocalization -Tags Rendering,Localization -Requires Windows,Desktop
 Register-Scenario render.font-cache Rendering `
     'Runtime font changes invalidate and rebuild rendering caches consistently' `
-    Test-FontCacheRoundTrip -Tags Desktop,Rendering -Requires Windows,Desktop
+    Test-FontCacheRoundTrip -Tags Rendering -Requires Windows,Desktop
 Register-Scenario render.list-paint Rendering `
     'List painting preserves column order, visibility, widths, and scrolling' `
-    Test-ListPainting -Tags Desktop,Rendering -Requires Windows,Desktop
+    Test-ListPainting -Tags Rendering -Requires Windows,Desktop
 Register-Scenario render.resources Rendering 'Repeated renderer changes release obsolete GDI resources' `
-    Test-GraphResourceCycles -Tags Desktop,Rendering,Extended -Requires Windows,Desktop
+    Test-GraphResourceCycles -Tags Rendering,Extended -Requires Windows,Desktop
 Register-Scenario render.empty-transitions Rendering 'Empty and zero-byte models render, populate, and clear without stale pixels' `
-    Test-EmptyGraphTransitions -Tags Desktop,Rendering,External -Requires Windows,Desktop
+    Test-EmptyGraphTransitions -Tags Rendering,External -Requires Windows,Desktop

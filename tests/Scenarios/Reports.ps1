@@ -149,13 +149,6 @@ function Test-ReportRoundTrip {
     Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $refreshed = Save-AppReport $app 'refreshed'
     Assert-ScanSnapshot $refreshed (Get-DiskSnapshot $root) $root -Physical
-
-    $path = Join-Path $Context.Root "saved.$($Case.Format)"
-    $invalid = if ($Case.Format -eq 'json') { [IO.File]::ReadAllText($path).TrimEnd().TrimEnd(']') }
-    else { $source[0].Name = ''; ($source[0] | ConvertTo-Csv) -join "`r`n" }
-    [IO.File]::WriteAllText($path, $invalid)
-    $invalidApp = Start-TestApp -Runner $runner -Report $path -Hidden
-    Assert-True (-not (Get-AppCommandState $invalidApp 'ID_SAVE_RESULTS').Enabled) "Reject the malformed $($Case.Format)"
 }
 
 function Test-QuietFailure {
@@ -214,7 +207,7 @@ function Test-ReorderedReportColumns {
         [pscustomobject]$fields
     })
     $path = Join-Path $Context.Root 'reordered.csv'
-    $rows | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding utf8
+    $rows | Export-Csv -LiteralPath $path -Encoding utf8
     $app = Start-TestApp -Runner $runner -Report $path -Hidden
     $list = Get-AppListWithRow $app 'alpha' 'The reordered CSV restores the saved directory tree'
     $row = Find-AppRow $list 'alpha'
@@ -246,62 +239,74 @@ function Test-ForcedPortableSettings {
     Assert-True ([IO.File]::Exists($portableIni)) 'A forced portable executable creates its missing INI'
 }
 
+function Assert-ReportImport {
+    param($Runner, [string] $Name, [string] $Content, [string] $Root, [switch] $Reject)
+    $path = Join-Path $script:Context.Root $Name
+    [IO.File]::WriteAllText($path, $Content)
+    $app = Start-TestApp -Runner $Runner -Report $path -Hidden
+    if ($Reject) {
+        Assert-True ($app.Process.WaitForInputIdle(5000) -and
+            -not (Get-AppCommandState $app 'ID_SAVE_RESULTS').Enabled -and
+            -not [TestDesktop]::Text($app.Window).Contains($Root)) "The importer rejects $Name"
+    } else {
+        Wait-Until { (Get-AppCommandState $app 'ID_SAVE_RESULTS').Enabled } "Load the control report $Name" | Out-Null
+        Assert-True ([TestDesktop]::Text($app.Window).Contains($Root)) "The control $Name restores $Root"
+    }
+    Stop-TestApp $app
+}
+
+function ConvertTo-TestReport {
+    param([object[]] $Rows, [string] $Format)
+    if ($Format -eq 'json') { return ConvertTo-Json -InputObject $Rows }
+    # Exercise the optional trailing physical-size field, including an empty final column.
+    $columns = @($Rows[0].PSObject.Properties.Name -ne 'Physical Size') + 'Physical Size'
+    $csv = ($Rows | Select-Object -Property $columns | ConvertTo-Csv) -replace ',""$', ','
+    return $csv -join "`r`n"
+}
+
 function Test-MalformedReportType {
     param($Context, $Case)
-    $root = New-TestTree
+    $format = $Case.Format
     $runner = New-TestRunner
-    $source = Invoke-ScanReport $runner @($root) 'valid' -Format $Case.Format
-    foreach ($type in '0x30000200', '0x30000204', '0x30000008', '0x30000010', '0x30000020',
-        '0x30008002', '0xB0008004', '0x30008001') {
-        $row = $source[0].PSObject.Copy()
-        $row.'WinDirStat Attributes' = $type
-        if ([Convert]::ToUInt32($type, 16) -band 0x8000) {
-            $row.Name = 's3://fixture/?region=us-east-1&endpoint=http%3A%2F%2F127.0.0.1%3A9'
-        }
-        $row.Index = '0x0000000000000001'
-        $drive = $source[0].PSObject.Copy()
-        $drive.Name = 'V:\'
-        $drive.'WinDirStat Attributes' = '0x20000002'
-        $rows = if ([Convert]::ToUInt32($type, 16) -band 0x8000) { @($row) } else { @($row, $drive) }
-        $path = Join-Path $Context.Root "malformed-$type.$($Case.Format)"
-        if ($Case.Format -eq 'json') {
-            [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject $rows))
-        } else { $rows | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding utf8 }
-        $app = Start-TestApp -Runner $runner -Report $path -Hidden
-        Assert-True (-not (Get-AppCommandState $app 'ID_SAVE_RESULTS').Enabled) `
-            'A report rejects pointer-backed nodes, incompatible storage types, and children attached to leaf roots'
-        Stop-TestApp $app
-    }
-    $remoteRoot = $source[0].PSObject.Copy()
-    $remoteRoot.Name = 's3://fixture/?region=us-east-1&endpoint=http%3A%2F%2F127.0.0.1%3A9'
-    $remoteRoot.'WinDirStat Attributes' = '0x30008004'
-    $remoteRoot.Files = '1'
-    $remoteRoot.Folders = '0'
-    $remoteFile = (Get-ReportFiles $source)[0].PSObject.Copy()
-    $remoteFile.Name = $remoteRoot.Name.Replace('/?', '/file.txt?')
-    $remoteFile.'WinDirStat Attributes' = '0x20008008'
-    $remoteRoot.'Logical Size' = $remoteFile.'Logical Size'
-    $remoteRoot.'Physical Size' = $remoteFile.'Physical Size' = ''
-    $path = Join-Path $Context.Root "valid-remote.$($Case.Format)"
-    if ($Case.Format -eq 'json') {
-        [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject @($remoteRoot, $remoteFile)))
-    } else {
-        $columns = @($remoteRoot.PSObject.Properties.Name -ne 'Physical Size') + 'Physical Size'
-        $csv = (@($remoteRoot, $remoteFile) | Select-Object -Property $columns | ConvertTo-Csv) -replace ',""$', ','
-        [IO.File]::WriteAllLines($path, $csv)
+    New-TestFile (Join-Path $Context.Fixture 'file.txt') 123 | Out-Null
+    $local = Invoke-ScanReport $runner @($Context.Fixture) 'source' -Format $format
+    $root = $local[0].PSObject.Copy()
+    $uri = 's3://fixture/'
+    $root.Name = $uri + '?region=us-east-1&endpoint=http%3A%2F%2F127.0.0.1%3A9'
+    $root.'WinDirStat Attributes' = '0x30008004'
+    $file = $local[1].PSObject.Copy()
+    $file.Name = $root.Name.Replace('/?', '/file.txt?')
+    $file.'WinDirStat Attributes' = '0x20008008'
+    $root.'Physical Size' = $file.'Physical Size' = ''
+    $remote = @($root, $file)
 
-        $invalidPath = Join-Path $Context.Root 'missing-comma.csv'
-        $csv[-1] = $csv[-1] -replace ',$', ' '
-        [IO.File]::WriteAllLines($invalidPath, $csv)
-        $invalidApp = Start-TestApp -Runner $runner -Report $invalidPath -Hidden
-        Assert-True (-not (Get-AppCommandState $invalidApp 'ID_SAVE_RESULTS').Enabled) `
-            'A trailing space after a quoted field cannot supply the last CSV column'
-        Stop-TestApp $invalidApp
+    # Both readers share item validation. Cover each invalid type once with a matching loadable tree.
+    $valid = ConvertTo-TestReport $local $format
+    $validRemote = ConvertTo-TestReport $remote $format
+    Assert-ReportImport $runner "valid.$format" $valid $Context.Fixture
+    Assert-ReportImport $runner "valid-remote.$format" $validRemote $uri
+    foreach ($tree in @(
+        @{ Root = $Context.Fixture; Rows = $local; Types = $Case.Local }
+        @{ Root = $uri; Rows = $remote; Types = $Case.Remote }
+    )) {
+        foreach ($type in $tree.Types) {
+            $badRoot = $tree.Rows[0].PSObject.Copy()
+            $badRoot.'WinDirStat Attributes' = $type
+            $content = ConvertTo-TestReport @($badRoot, $tree.Rows[1]) $format
+            Assert-ReportImport $runner "invalid-type-$type.$format" $content $tree.Root -Reject
+        }
     }
-    $app = Start-TestApp -Runner $runner -Report $path -Hidden
-    Wait-Until { (Get-AppCommandState $app 'ID_SAVE_RESULTS').Enabled } `
-        'Valid remote directories and files remain loadable' | Out-Null
-    Assert-True ([TestDesktop]::Text($app.Window).Contains('s3://fixture/')) 'The remote root retains its source URI'
+
+    # Reader-specific failures use the same control reports.
+    if ($format -eq 'json') {
+        Assert-ReportImport $runner 'interrupted.json' $valid.TrimEnd().TrimEnd(']') $Context.Fixture -Reject
+    } else {
+        $badRoot = $local[0].PSObject.Copy()
+        $badRoot.Name = ''
+        $unnamed = ConvertTo-TestReport @($badRoot, $local[1]) $format
+        Assert-ReportImport $runner 'empty-name.csv' $unnamed $Context.Fixture -Reject
+        Assert-ReportImport $runner 'missing-comma.csv' ($validRemote -replace ',$', ' ') $uri -Reject
+    }
 }
 
 function Test-MalformedLayoutSettings {
@@ -393,23 +398,28 @@ Register-Scenario reports.serialization Reports 'Large Unicode reports preserve 
 foreach ($format in 'csv', 'json') {
     Register-Scenario "reports.roundtrip.$format" Reports `
         'Saved models survive external changes and refresh to current disk state' `
-        Test-ReportRoundTrip -Tags Desktop,Persistence,External -Requires Windows,Desktop -Data @{ Format = $format }
-    Register-Scenario "reports.malformed-type.$format" Reports 'Reject pointer-backed nodes in external reports' `
-        Test-MalformedReportType -Tags External -Data @{ Format = $format }
+        Test-ReportRoundTrip -Tags Persistence,External -Requires Windows,Desktop -Data @{ Format = $format }
+}
+foreach ($report in @(
+    @{ Format = 'csv'; Local = '0x30000200', '0x30000008', '0x30000010'; Remote = '0x30008002' }
+    @{ Format = 'json'; Local = '0x30000204', '0x30000020'; Remote = '0xB0008004', '0x30008001' }
+)) {
+    Register-Scenario "reports.malformed-type.$($report.Format)" Reports 'Reject invalid types and malformed reports' `
+        Test-MalformedReportType -Tags External -Data $report
 }
 Register-Scenario reports.quiet-failure Reports `
     'Invalid external CLI requests terminate and leave the next scan usable' `
     Test-QuietFailure -Tags External
 Register-Scenario reports.overwrite Reports 'Locked reports survive a failed save and a retry replaces stale rows' `
-    Test-ReportOverwrite -Tags Filesystem,External
+    Test-ReportOverwrite -Tags Filesystem,External,Smoke
 Register-Scenario reports.stdout-csv Reports `
     'A dash save path writes the csv report to standard output' `
-    Test-StdoutCsv -Tags External
+    Test-StdoutCsv -Tags External,Smoke
 Register-Scenario reports.forced-portable Reports 'Forced portable settings remain local on read-only media' `
     Test-ForcedPortableSettings -Tags Filesystem,Persistence
 Register-Scenario reports.reordered-columns Reports 'CSV imports resolve reordered fields beyond 255 extra columns' `
-    Test-ReorderedReportColumns -Tags Persistence,External -Requires Windows,NativeLists
+    Test-ReorderedReportColumns -Tags Persistence,External,Smoke -Requires Windows,NativeLists
 Register-Scenario reports.malformed-layout Reports 'Malformed persisted integer lists recover to usable defaults' `
-    Test-MalformedLayoutSettings -Tags Desktop,Persistence,External -Requires Windows,Desktop
+    Test-MalformedLayoutSettings -Tags Persistence,External -Requires Windows,Desktop
 Register-Scenario reports.permissions Reports 'Real ACL inheritance agrees across CSV and JSON exports' `
     Test-PermissionExport -Tags Filesystem -Requires Windows,Ntfs
