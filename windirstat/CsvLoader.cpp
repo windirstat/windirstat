@@ -742,7 +742,7 @@ static bool SavePermissionsCsv(std::ofstream& outf, const std::vector<std::wstri
             WideToUtf8(item->GetPath()),
             WideToUtf8(item->GetAccount()),
             WideToUtf8(CItemPerm::GetAccessTypeName(item->IsDeny())),
-            WideToUtf8(CItemPerm::GetRightsLevelName(CItemPerm::ComputeRightsLevel(item->GetAccessMask()))),
+            WideToUtf8(CItemPerm::GetRightsLevelName(item->GetRightsLevel())),
             WideToUtf8(item->GetAppliesText()),
             item->GetAccessMask(),
             WideToUtf8(CItemPerm::GetInheritedName(item->IsInheritanceDisabled())));
@@ -761,7 +761,7 @@ static bool SavePermissionsJson(std::ofstream& outf, const std::vector<std::wstr
             keys[0], JsonQuoteW(item->GetPath()),
             keys[1], JsonQuoteW(item->GetAccount()),
             keys[2], JsonQuoteW(CItemPerm::GetAccessTypeName(item->IsDeny())),
-            keys[3], JsonQuoteW(CItemPerm::GetRightsLevelName(CItemPerm::ComputeRightsLevel(item->GetAccessMask()))),
+            keys[3], JsonQuoteW(CItemPerm::GetRightsLevelName(item->GetRightsLevel())),
             keys[4], JsonQuoteW(item->GetAppliesText()),
             keys[5], item->GetAccessMask(),
             keys[6], JsonQuoteW(CItemPerm::GetInheritedName(item->IsInheritanceDisabled())));
