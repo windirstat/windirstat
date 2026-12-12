@@ -54,106 +54,87 @@ void CDirStatApp::RestartApplication(const bool resetPreferences)
     // Clear preferences if requested
     if (resetPreferences)
     {
-        // Only clean up registry preferences if not in portable mode
-        if (!InPortableMode())
+        // Reset only the active preference store.
+        if (InPortableMode())
+        {
+            DeleteFile(GetAppFileName(L"ini").c_str());
+            SetPortableMode(true);
+        }
+        else
         {
             RegDeleteTree(HKEY_CURRENT_USER, L"Software\\WinDirStat");
         }
-
-        // Enable portable mode by creating the file
-        if (InPortableMode())
-        {
-            const std::wstring ini = GetAppFileName(L"ini");
-            DeleteFile(ini.c_str());
-            SetPortableMode(true);
-        }
     }
 
-    // First, try to create the suspended process
-    STARTUPINFO si = { .cb = sizeof(si) };
-    PROCESS_INFORMATION pi = {};
-    if (const bool success = CreateProcess(GetAppFileName().c_str(), nullptr, nullptr, nullptr, false,
-        resetPreferences ? 0 : CREATE_SUSPENDED, nullptr, nullptr, &si, &pi); !success)
+    // Suspend a normal restart until the current window has saved its settings.
+    const auto executable = GetAppFileName();
+    STARTUPINFO si{ .cb = sizeof(si) };
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcess(executable.c_str(), nullptr, nullptr, nullptr, false,
+        resetPreferences ? 0 : CREATE_SUSPENDED, nullptr, nullptr, &si, &pi))
     {
-        DisplayError(Localization::Format(IDS_PROCESS_FAILEDss, GetAppFileName(), TranslateError()));
+        DisplayError(Localization::Format(IDS_PROCESS_FAILEDss, executable, TranslateError()));
         return;
     }
 
     AllowSetForegroundWindow(pi.dwProcessId);
 
-    // If resetting preference, hard exit to prevent saving settings
-    if (resetPreferences)
-    {
-        ExitProcess(0);
-    }
+    // Avoid saving over freshly reset preferences.
+    if (resetPreferences) ExitProcess(0);
 
-    // We _send_ the WM_CLOSE here to ensure that all COptions settings
-    // like column widths and so on are saved before the new instance is resumed.
-    // This will post a WM_QUIT message.
+    // Close synchronously so column widths and other settings are saved before the new instance resumes.
     (void)CMainFrame::Get()->SendMessage(WM_CLOSE);
 
-    if (const DWORD dw = ResumeThread(pi.hThread); dw != 1)
-    {
-        VTRACE(L"ResumeThread() didn't return 1");
-    }
+    if (ResumeThread(pi.hThread) != 1) VTRACE(L"ResumeThread() didn't return 1");
 
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
 }
 
-std::tuple<ULONGLONG, ULONGLONG> CDirStatApp::GetFreeDiskSpace(const std::wstring & pszRootPath)
+std::tuple<ULONGLONG, ULONGLONG> CDirStatApp::GetFreeDiskSpace(const std::wstring& rootPath)
 {
-    ULARGE_INTEGER u64total = {.QuadPart = 0};
-    ULARGE_INTEGER u64free = {.QuadPart = 0};
+    ULARGE_INTEGER total{};
+    ULARGE_INTEGER freeBytes{};
 
-    if (GetDiskFreeSpaceEx(pszRootPath.c_str(), nullptr, &u64total, &u64free) == 0)
+    if (GetDiskFreeSpaceEx(rootPath.c_str(), nullptr, &total, &freeBytes) == 0)
     {
-        VTRACE(L"GetDiskFreeSpaceEx({}) failed.", pszRootPath.c_str());
+        VTRACE(L"GetDiskFreeSpaceEx({}) failed.", rootPath.c_str());
     }
 
-    assert(u64free.QuadPart <= u64total.QuadPart);
-    return { u64total.QuadPart, u64free.QuadPart };
+    assert(freeBytes.QuadPart <= total.QuadPart);
+    return { total.QuadPart, freeBytes.QuadPart };
 }
 
 bool CDirStatApp::IsFollowingAllowed(const DWORD reparseTag) const
 {
-    if (reparseTag == 0) return true;
-    return reparseTag == IO_REPARSE_TAG_MOUNT_POINT && !COptions::ExcludeVolumeMountPoints ||
-        reparseTag == IO_REPARSE_TAG_SYMLINK && !COptions::ExcludeSymbolicLinksDirectory ||
-        reparseTag == IO_REPARSE_TAG_JUNCTION_POINT && !COptions::ExcludeJunctions ||
-        (reparseTag != IO_REPARSE_TAG_MOUNT_POINT && reparseTag != IO_REPARSE_TAG_SYMLINK && reparseTag != IO_REPARSE_TAG_JUNCTION_POINT);
+    switch (reparseTag)
+    {
+        case IO_REPARSE_TAG_MOUNT_POINT:    return !COptions::ExcludeVolumeMountPoints;
+        case IO_REPARSE_TAG_SYMLINK:        return !COptions::ExcludeSymbolicLinksDirectory;
+        case IO_REPARSE_TAG_JUNCTION_POINT: return !COptions::ExcludeJunctions;
+        default:                            return true;
+    }
 }
 
-// Get the alternative colors for compressed and encrypted files/folders.
-// This function uses either the value defined in the Explorer configuration
-// or the default color values.
-COLORREF CDirStatApp::GetAlternativeColor(const COLORREF clrDefault, const std::wstring & which) const
+// Explorer stores optional colors for compressed and encrypted items.
+COLORREF CDirStatApp::GetAlternativeColor(const COLORREF fallback, const wchar_t* valueName) const
 {
     // Open the explorer key
     CRegKey key;
-    key.Open(HKEY_CURRENT_USER, wds::strExplorerKey, KEY_READ);
+    if (key.Open(HKEY_CURRENT_USER, wds::strExplorerKey, KEY_READ) != ERROR_SUCCESS) return fallback;
 
-    // Try to read the REG_BINARY value
-    COLORREF x;
-    DWORD cbValue = sizeof(x);
-    if (ERROR_SUCCESS == key.QueryBinaryValue(which.c_str(), &x, &cbValue))
-    {
-        // Return the read value upon success
-        return x;
-    }
-
-    // Return the default upon failure
-    return clrDefault;
+    // Only accept a complete binary color value.
+    COLORREF color{};
+    DWORD bytes = sizeof(color);
+    return key.QueryBinaryValue(valueName, &color, &bytes) == ERROR_SUCCESS && bytes == sizeof(color) ?
+        color : fallback;
 }
 
 std::wstring CDirStatApp::GetCurrentProcessMemoryInfo()
 {
     // Fetch current working set
     PROCESS_MEMORY_COUNTERS pmc = { .cb = sizeof(pmc) };
-    if (!::GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
-    {
-        return wds::strEmpty;
-    }
+    if (!::GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return {};
 
     return Localization::Format(IDS_RAMUSAGEs, FormatBytes(pmc.WorkingSetSize));
 }
@@ -161,7 +142,7 @@ std::wstring CDirStatApp::GetCurrentProcessMemoryInfo()
 bool CDirStatApp::IsForcedPortableMode()
 {
     static const bool isForced = [] {
-        const std::wstring name = std::filesystem::path(GetAppFileName()).filename().wstring();
+        const auto name = GetAppFileName();
         constexpr std::wstring_view suffix = L"-portable.exe";
         return std::ranges::ends_with(name, suffix, [](wchar_t a, wchar_t b)
             { return std::towlower(a) == std::towlower(b); });
@@ -178,10 +159,10 @@ DWORD CDirStatApp::SetPortableMode(const bool enable, const bool onlyOpen)
     const std::wstring ini = GetAppFileName(L"ini");
     if (enable)
     {
-        // Enable portable mode by creating the file
+        // Startup can require an existing INI. Explicitly enabling portable mode may create one.
         const SmartPointer iniHandle(CloseHandle, CreateFile(ini.c_str(), GENERIC_WRITE | GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            nullptr, onlyOpen ? OPEN_EXISTING : OPEN_ALWAYS , 0, nullptr));
+            nullptr, onlyOpen ? OPEN_EXISTING : OPEN_ALWAYS, 0, nullptr));
         if (iniHandle != INVALID_HANDLE_VALUE)
         {
             // Open successful, set up settings to store to file
@@ -197,8 +178,8 @@ DWORD CDirStatApp::SetPortableMode(const bool enable, const bool onlyOpen)
         return error;
     }
 
-    // Attempt to remove file succeeded
-    if (DeleteFile(ini.c_str()) != 0 || GetLastError() == ERROR_FILE_NOT_FOUND)
+    // A missing file also leaves registry storage active.
+    if (DeleteFile(ini.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND)
     {
         PersistedSetting::UseRegistryStorage();
         return ERROR_SUCCESS;
@@ -308,15 +289,15 @@ public:
             std::format(L"_ {}", CDirStatApp::Get()->m_lpCmdLine).c_str(), &argc), LocalFree);
         if (argv == nullptr) return;
 
-        const std::span args(argv.get(), argc);
-        for (const auto [i, rawParam] : std::views::enumerate(args.subspan(1)))
+        const auto args = std::span(argv.get(), argc).subspan(1);
+        for (const auto [i, rawParam] : std::views::enumerate(args))
         {
             const wchar_t* param = rawParam;
-            const bool saveDash = (m_pendingFlag == saveToFlag || m_pendingFlag == saveDupesToFlag ||
-                m_pendingFlag == savePermsToFlag) && param[0] == L'-' && param[1] == L'\0';
+            const bool saveDash = param[0] == L'-' && param[1] == L'\0' &&
+                (m_pendingFlag == saveToFlag || m_pendingFlag == saveDupesToFlag || m_pendingFlag == savePermsToFlag);
             const bool flag = !saveDash && (param[0] == L'-' || param[0] == L'/');
             if (flag) ++param;
-            ParseParam(param, flag, std::cmp_equal(i + 1, args.size() - 1));
+            ParseParam(param, flag, std::cmp_equal(i + 1, args.size()));
         }
     }
 
@@ -332,10 +313,9 @@ public:
 private:
     void ParseParam(const WCHAR* pszParam, const bool bFlag, const bool bLast)
     {
-        const bool hadPriorParam = m_hasParsedParam;
-        m_hasParsedParam = true;
+        const bool hadPriorParam = std::exchange(m_hasParsedParam, true);
 
-        // Normalize string for parsing
+        // Strip surrounding quotes and trailing path separators before dispatch.
         std::wstring param{ pszParam };
         TrimString(param, wds::chrDoubleQuote);
         TrimString(param, wds::chrBackslash, true);
@@ -343,26 +323,12 @@ private:
         // If we have a pending flag, this non-flag param is its value
         if (!m_pendingFlag.empty() && !bFlag)
         {
-            if (param.empty())
-            {
-                m_malformedFlag = true;
-            }
-            else if (m_pendingFlag == saveToFlag)
-            {
-                CDirStatApp::Get()->m_saveToPath = param;
-            }
-            else if (m_pendingFlag == saveDupesToFlag)
-            {
-                CDirStatApp::Get()->m_saveDupesToPath = param;
-            }
-            else if (m_pendingFlag == savePermsToFlag)
-            {
-                CDirStatApp::Get()->m_savePermsToPath = param;
-            }
-            else if (m_pendingFlag == loadFromFlag)
-            {
-                CDirStatApp::Get()->m_loadFromPath = param;
-            }
+            auto* app = CDirStatApp::Get();
+            if (param.empty()) m_malformedFlag = true;
+            else if (m_pendingFlag == saveToFlag) app->m_saveToPath = std::move(param);
+            else if (m_pendingFlag == saveDupesToFlag) app->m_saveDupesToPath = std::move(param);
+            else if (m_pendingFlag == savePermsToFlag) app->m_savePermsToPath = std::move(param);
+            else if (m_pendingFlag == loadFromFlag) app->m_loadFromPath = std::move(param);
 
             m_pendingFlag.clear();
             return;
@@ -378,42 +344,31 @@ private:
                 m_malformedFlag = true;
                 return;
             }
-            for (const auto& paramSpilt : SplitString(param))
+            for (auto& path : SplitString(param))
             {
-                if (paramSpilt.empty())
+                if (path.empty())
                 {
                     m_invalidPath = true;
                     continue;
                 }
 
-                // Remote targets are validated locally; network access belongs to scan workers.
-                if (StorageSource::IsPath(paramSpilt))
+                // Validate remote syntax locally and preserve the shell identity of MTP targets.
+                if (StorageSource::IsPath(path))
                 {
-                    const auto target = StorageSource::Parse(paramSpilt);
+                    const auto target = StorageSource::Parse(path);
                     if (!target) { m_invalidPath = true; continue; }
-                    if (!m_path.empty()) m_path += wds::chrPipe;
-                    m_path += target->ToString();
-                    continue;
+                    path = target->ToString();
+                }
+                else if (!FinderMtp::IsPath(path) || !FinderMtp::DoesFileExist(path))
+                {
+                    std::error_code ec;
+                    path += L'\\';
+                    path = std::filesystem::absolute(path, ec).wstring();
+                    if (ec || !FolderExists(path)) { m_invalidPath = true; continue; }
                 }
 
-                // Preserve valid MTP shell paths without filesystem normalization.
-                if (FinderMtp::IsPath(paramSpilt) && FinderMtp::DoesFileExist(paramSpilt))
-                {
-                    if (!m_path.empty()) m_path += wds::chrPipe;
-                    m_path += paramSpilt;
-                    continue;
-                }
-                std::error_code ec;
-                const std::wstring fullPath = std::filesystem::absolute(paramSpilt + L"\\", ec).wstring();
-                if (!ec && FolderExists(fullPath))
-                {
-                    if (!m_path.empty()) m_path += wds::chrPipe;
-                    m_path += fullPath;
-                }
-                else
-                {
-                    m_invalidPath = true;
-                }
+                if (m_path.empty()) m_path = std::move(path);
+                else m_path.append(1, wds::chrPipe).append(path);
             }
             return;
         }
@@ -425,23 +380,20 @@ private:
             m_malformedFlag = true;
             return;
         }
-        param = MakeLower(param);
+        param = MakeLower(std::move(param));
         static constexpr std::array operationFlags{ saveToFlag, saveDupesToFlag, savePermsToFlag, loadFromFlag };
         if (std::ranges::contains(operationFlags, param))
         {
             if (!m_operationFlag.empty()) m_malformedFlag = true;
             else m_operationFlag = param;
-            m_pendingFlag = param;
+            m_pendingFlag = std::move(param);
             if (bLast) m_malformedFlag = true;
         }
         else if (param == legacyUninstallFlag)
         {
             // Defer this destructive standalone action until parsing is validated.
             if (hadPriorParam || !bLast || !m_operationFlag.empty()) m_malformedFlag = true;
-            else
-            {
-                m_operationFlag = param;
-            }
+            else m_operationFlag = std::move(param);
         }
     }
 };
@@ -506,12 +458,13 @@ bool CDirStatApp::InitInstance()
         ExitProcess(0);
     }
 
-    // Check if we should hide the app window
-    if (hideApp && (cmdInfo.GetPath().empty() || cmdInfo.HasInvalidPath())) ExitProcess(1);
-    if (hideApp) m_nCmdShow = SW_HIDE;
-
-    if (!m_saveToPath.empty()) COptions::ScanForDuplicates = false;
-    else if (!m_saveDupesToPath.empty()) COptions::ScanForDuplicates = true;
+    // A quiet export requires valid targets. Only a duplicate report needs duplicate detection.
+    if (hideApp)
+    {
+        if (cmdInfo.GetPath().empty() || cmdInfo.HasInvalidPath()) ExitProcess(1);
+        m_nCmdShow = SW_HIDE;
+        COptions::ScanForDuplicates = !m_saveDupesToPath.empty();
+    }
 
     m_model = std::make_unique<CWinDirStatModel>();
 
@@ -524,7 +477,7 @@ bool CDirStatApp::InitInstance()
         return false;
     }
 
-    CWinDirStatModel::Get()->ResetScan();
+    m_model->ResetScan();
 
     // Keep the main window hidden while a zero-size foreground owner hosts UAC.
     SmartPointer elevationOwner(DestroyWindow, HWND{});
@@ -541,13 +494,12 @@ bool CDirStatApp::InitInstance()
         }
     }
 
-    CMainFrame::Get()->InitialShowWindow();
+    m_mainFrame->InitialShowWindow();
     m_pMainWnd->ShowWindow(m_nCmdShow);
     m_pMainWnd->Invalidate();
     m_pMainWnd->UpdateWindow();
 
-    // When called by setup.exe, WinDirStat remained in the
-    // background, so force it to the foreground
+    // Bring interactive launches to the foreground, including launches from setup.
     if (!hideApp)
     {
         m_pMainWnd->BringWindowToTop();
@@ -574,7 +526,7 @@ bool CDirStatApp::InitInstance()
     }
 
     // Allow user to elevate if desired
-    if (IsElevationAvailable() && COptions::ShowElevationPrompt && !hideApp)
+    if (!hideApp && COptions::ShowElevationPrompt && IsElevationAvailable())
     {
         const auto [nID, isChecked] = CMessageBoxDlg::Show(Localization::Lookup(IDS_ELEVATION_QUESTION),
             Localization::Lookup(IDS_DONT_SHOW_AGAIN),false, MB_YESNO | MB_ICONQUESTION, m_pMainWnd);
@@ -591,19 +543,12 @@ bool CDirStatApp::InitInstance()
     // Load results if specified via command line
     if (!m_loadFromPath.empty())
     {
-        if (CItem* newroot = LoadResults(m_loadFromPath); newroot != nullptr)
-        {
-            CWinDirStatModel::Get()->OpenLoadedScan(newroot);
-        }
+        if (auto* root = LoadResults(m_loadFromPath)) m_model->OpenLoadedScan(root);
         return true;
     }
 
-    // Reject unsupported quiet roots instead of leaving a hidden process idle.
-    if (cmdInfo.GetPath().empty())
-    {
-        OnSelectScanRoots();
-    }
-    else if (!CWinDirStatModel::Get()->StartScan(cmdInfo.GetPath()))
+    // Fall back to the picker only for interactive scans.
+    if (cmdInfo.GetPath().empty() || !m_model->StartScan(cmdInfo.GetPath()))
     {
         if (hideApp) ExitProcess(1);
         OnSelectScanRoots();
@@ -614,8 +559,7 @@ bool CDirStatApp::InitInstance()
 
 bool CDirStatApp::IsIdleMessage(const MSG* pMsg) const noexcept
 {
-    // Treat WM_TIMER as an idle message to prevent excessive OnIdle calls
-    // The timer is used for UI updates and should not trigger idle processing
+    // Timer-driven UI updates do not start another idle-processing cycle.
     return pMsg->message != WM_TIMER && CWinApp::IsIdleMessage(pMsg);
 }
 
@@ -630,8 +574,7 @@ void CDirStatApp::OnSelectScanRoots()
 
     if (CSelectDrivesDlg dlg; IDOK == dlg.ShowModal())
     {
-        const std::wstring path = JoinString(dlg.GetSelectedItems());
-        CWinDirStatModel::Get()->StartScan(path);
+        m_model->StartScan(JoinString(dlg.GetSelectedItems()));
     }
 }
 
@@ -656,8 +599,7 @@ void CDirStatApp::OnRunElevated()
 
 void CDirStatApp::OnFilter()
 {
-    const bool restart = CSettingsSheet::ShowSettings(1); // 1 = Filtering tab
-    if (restart) RestartApplication();
+    if (CSettingsSheet::ShowSettings(1)) RestartApplication(); // Filtering tab
 }
 
 void CDirStatApp::LaunchHelp()
