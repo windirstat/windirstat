@@ -352,7 +352,7 @@ void CWinDirStatModel::OnRemoveShadowCopies() const
         RemoveWmiInstances(L"Win32_ShadowCopy", pdlg);
     }).ShowModal();
 
-    GetRootItem()->UpdateFreeSpaceItem();
+    GetRootItem()->UpdateSpaceItems();
 }
 
 void CWinDirStatModel::OnUpdateViewSpaceItem(CCmdUI* pCmdUI)
@@ -625,7 +625,7 @@ void CWinDirStatModel::RemoveLocalProfiles(const std::wstring_view whereClause) 
         RemoveWmiInstances(L"Win32_UserProfile", pdlg, whereClause.data());
     }).ShowModal();
 
-    GetRootItem()->UpdateFreeSpaceItem();
+    GetRootItem()->UpdateSpaceItems();
     CComHeapPtr<wchar_t> profilePath;
     if (SHGetKnownFolderPath(FOLDERID_UserProfiles, 0, nullptr, &profilePath) == S_OK && profilePath)
     {

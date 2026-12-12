@@ -232,21 +232,22 @@ std::optional<RecoveryShared::RecycleInfo> RecoveryShared::ParseRecycleInfo(cons
 void RecoveryShared::ResolveRecyclePaths(Progress& progress, ScanResult& result,
     const std::function<void(const Record&, std::span<BYTE>)>& read)
 {
-    const auto less = [](const std::wstring& left, const std::wstring& right)
-    {
-        // Group companion paths without regard to letter case.
-        return _wcsicmp(left.c_str(), right.c_str()) < 0;
-    };
+    // Group companion paths without regard to letter case.
+    const auto less = [](const auto& left, const auto& right) { return _wcsicmp(left.c_str(), right.c_str()) < 0; };
     std::map<std::wstring, RecycleInfo, decltype(less)> recycled(less);
+
+    const auto inRecycleBin = [](std::wstring_view path)
+    {
+        if (path.starts_with(L'\\')) path.remove_prefix(1);
+        constexpr std::wstring_view root = L"$Recycle.Bin\\";
+        return path.size() >= root.size() && _wcsnicmp(path.data(), root.data(), root.size()) == 0;
+    };
 
     // Capture small, readable $I companions before changing any filesystem names or paths.
     for (const auto& record : result.records)
     {
         progress.Check();
-        std::wstring_view path = record.path;
-        if (path.starts_with(L"\\")) path.remove_prefix(1);
-        constexpr std::wstring_view root = L"$Recycle.Bin\\";
-        if (path.size() < root.size() || _wcsnicmp(path.data(), root.data(), root.size()) != 0 ||
+        if (!inRecycleBin(record.path) ||
             record.name.size() < RecycleNameStemLength || _wcsnicmp(record.name.c_str(), L"$I", 2) != 0 ||
             (record.name.size() > RecycleNameStemLength && record.name[RecycleNameStemLength] != L'.') ||
             record.data.size < sizeof(RecycleHeaderV2) ||
@@ -266,7 +267,7 @@ void RecoveryShared::ResolveRecyclePaths(Progress& progress, ScanResult& result,
             if (!info) continue;
             auto key = record.path;
             key[key.size() - record.name.size() + 1] = L'R';
-            const auto [entry, inserted] = recycled.try_emplace(std::move(key), *info);
+            const auto [entry, inserted] = recycled.try_emplace(std::move(key), std::move(*info));
             if (!inserted && (entry->second.size != info->size || entry->second.path != info->path))
                 entry->second.path.clear();
         }
@@ -281,13 +282,14 @@ void RecoveryShared::ResolveRecyclePaths(Progress& progress, ScanResult& result,
     for (auto& record : result.records)
     {
         progress.Check();
+        if (!inRecycleBin(record.path)) continue;
         for (size_t end = record.path.size(); end != std::wstring::npos && end != 0;
             end = record.path.rfind(L'\\', end - 1))
         {
             const auto entry = recycled.find(record.path.substr(0, end));
             if (entry == recycled.end() || entry->second.path.empty() ||
                 (end == record.path.size() && entry->second.size != record.data.size)) continue;
-            record.path = entry->second.path + record.path.substr(end);
+            record.path.replace(0, end, entry->second.path);
             record.name = std::filesystem::path(record.path).filename().wstring();
             break;
         }
@@ -318,7 +320,8 @@ std::wstring RecoveryShared::SafeName(const std::wstring_view name)
             std::wstring_view(L"<>:\"/\\|?*").contains(c)) c = L'_';
     }
     while (!result.empty() && (result.back() == L'.' || result.back() == L' ')) result.pop_back();
-    return result.empty() ? L"_" : result;
+    if (result.empty()) result = L'_';
+    return result;
 }
 
 RecoveryShared::OutputFile::OutputFile(const std::wstring& folder, const Record& record)

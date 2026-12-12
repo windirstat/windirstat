@@ -262,31 +262,31 @@ CItem* CItem::GetParentDrive() const noexcept
 CItem* CItem::GetVolumeRoot() const noexcept
 {
     // Prefer a nearer mounted volume before falling back to the enumeration root.
-    CItem* enumRoot = GetEnumRoot();
-    for (auto* item = const_cast<CItem*>(this); item != enumRoot; item = item->GetParent())
-    {
-        if (item->IsTypeOrFlag(IT_DRIVE, ITRP_MOUNT)) return item;
-    }
-    return enumRoot;
+    auto* item = const_cast<CItem*>(this);
+    while (!item->IsTypeOrFlag(IT_DRIVE, ITRP_MOUNT) && !item->IsScanRoot() && !item->IsWslRoot())
+        item = item->GetParent();
+    return item;
 }
 
 void CItem::PruneNested(std::vector<CItem*>& items)
 {
     // Keep one copy of each outermost item, whose own operation reaches every listed item beneath it
-    const std::unordered_set<const CItem*> listed(items.begin(), items.end());
-    std::unordered_set<const CItem*> kept;
+    std::unordered_set<const CItem*> listed;
+    std::erase_if(items, [&](const CItem* item) { return !listed.insert(item).second; });
     std::erase_if(items, [&](const CItem* item)
     {
         for (const CItem* parent = item->GetParent(); parent != nullptr; parent = parent->GetParent())
             if (listed.contains(parent)) return true;
-        return !kept.insert(item).second;
+        return false;
     });
 }
 
 bool CItem::IsScanRoot() const noexcept
 {
     // True for the tree root and for every selection placed directly under a multi-root container
-    return IsTypeOrFlag(ITF_ROOTITEM) || GetParent() == nullptr || GetParent()->IsTypeOrFlag(IT_MYCOMPUTER);
+    if (IsRootItem()) return true;
+    const auto* parent = GetParent();
+    return !parent || parent->IsTypeOrFlag(IT_MYCOMPUTER);
 }
 
 bool CItem::IsMtpRoot() const noexcept
@@ -329,7 +329,7 @@ void CItem::AddChild(CItem* child, const bool addOnly)
     const auto append = [this, child] { GetFolderInfo()->m_children.push_back(child); };
     if (!MutateHiddenChildren(append)) CMainFrame::Get()->InvokeInMessageThread([&]
     {
-        // Add child in UI thread since UI thread immediately uses it
+        // Publish visible children on the UI thread before notifying the expanded tree.
         append();
         if (IsExpanded()) CFileTreeControl::Get()->OnChildAdded(this, child);
     });
@@ -494,8 +494,9 @@ ULONGLONG CItem::GetSizePhysical() const noexcept
 bool CItem::HasSizePhysical() const noexcept
 {
     // Remote storage reports no allocation size, which also leaves a mixed root's total unknown.
-    return !IsTypeOrFlag(ITF_REMOTE) && !(IsTypeOrFlag(IT_MYCOMPUTER) && std::ranges::any_of(GetChildren(),
-        [](const CItem* child) { return child->IsTypeOrFlag(ITF_REMOTE); }));
+    if (IsTypeOrFlag(ITF_REMOTE)) return false;
+    if (!IsTypeOrFlag(IT_MYCOMPUTER)) return true;
+    return std::ranges::none_of(GetChildren(), [](const CItem* child) { return child->IsTypeOrFlag(ITF_REMOTE); });
 }
 
 void CItem::UpwardAddSizePhysical(const ULONGLONG bytes) noexcept
@@ -780,19 +781,17 @@ std::wstring CItem::GetName(const bool stripDrivePrefix) const noexcept
 std::wstring_view CItem::GetNameView(const bool stripDrivePrefix) const noexcept
 {
     if (IsTypeOrFlag(IT_HLINKS_FILE)) return GetLinkedItem()->GetNameView(stripDrivePrefix);
-    if (stripDrivePrefix && IsTypeOrFlag(IT_DRIVE))
-    {
-        return std::wstring_view(GetNameBuffer(), m_nameLen).substr(std::size(L"?:"));
-    }
-    return { GetNameBuffer(), m_nameLen };
+    const std::wstring_view name(GetNameBuffer(), m_nameLen);
+    // Drive names store the two-character drive identifier and a pipe before the display label.
+    return stripDrivePrefix && IsTypeOrFlag(IT_DRIVE) ? name.substr(std::wstring_view(L"?:|").size()) : name;
 }
 
 bool CItem::HasExtension(const std::wstring_view extension) const noexcept
 {
-    if (!IsTypeOrFlag(IT_FILE)) return false;
+    if (extension.empty() || !IsTypeOrFlag(IT_FILE)) return false;
 
     const auto name = GetNameView();
-    if (extension.empty() || extension.size() > name.size()) return false;
+    if (extension.size() > name.size()) return false;
 
     const auto suffix = name.substr(name.size() - extension.size());
     return _wcsnicmp(suffix.data(), extension.data(), extension.size()) == 0;
@@ -801,12 +800,12 @@ bool CItem::HasExtension(const std::wstring_view extension) const noexcept
 std::wstring CItem::GetExtension() const
 {
     if (!IsTypeOrFlag(IT_FILE)) return GetName();
-    const auto extName = GetNameView();
-    const auto pos = extName.rfind('.');
-    if (pos == std::wstring_view::npos) return {};
-    std::wstring extLower(extName.substr(pos));
-    _wcslwr_s(extLower.data(), extLower.size() + 1);
-    return extLower;
+    const auto name = GetNameView();
+    const auto dot = name.rfind(L'.');
+    if (dot == name.npos) return {};
+    std::wstring extension(name.substr(dot));
+    _wcslwr_s(extension.data(), extension.size() + 1);
+    return extension;
 }
 
 std::wstring CItem::GetPath() const
@@ -814,10 +813,7 @@ std::wstring CItem::GetPath() const
     if (IsTypeOrFlag(ITF_REMOTE)) return StorageSource::ItemPath(this);
     if (IsTypeOrFlag(IT_HLINKS_FILE)) return GetLinkedItem()->GetPath();
 
-    if (IsTypeOrFlag(IT_HLINKS_SET, IT_HLINKS_IDX))
-    {
-        return {};
-    }
+    if (IsTypeOrFlag(IT_HLINKS_SET, IT_HLINKS_IDX)) return {};
 
     // Reconstruct MTP paths from the registered root and item ancestry
     if (IsTypeOrFlag(ITF_MTP))
@@ -843,10 +839,7 @@ std::wstring CItem::GetPath() const
     }
 
     std::wstring path = GetPathWithoutSlash();
-    if (IsTypeOrFlag(IT_DRIVE))
-    {
-        path += L"\\";
-    }
+    if (IsTypeOrFlag(IT_DRIVE)) path += L'\\';
     return path;
 }
 
@@ -854,65 +847,59 @@ int CItem::ComparePath(const CItem* other) const
 {
     if (!other) return 1;
 
-    auto getValid = [](const CItem* item) -> const CItem*
+    // Synthetic grouping nodes are absent from filesystem paths.
+    const auto getValid = [](const CItem* item)
     {
         while (item && item->IsTypeOrFlag(IT_MYCOMPUTER, IT_HLINKS_SET, IT_HLINKS_IDX))
-        {
             item = item->GetParent();
-        }
-
         return item;
     };
 
-    const CItem* leftRoot = getValid(this);
-    const CItem* rightRoot = getValid(other);
+    const CItem* left = getValid(this);
+    const CItem* right = getValid(other);
+    if (left == right) return 0;
+    if (!left || !right) return left ? 1 : -1;
 
-    if (!leftRoot || !rightRoot) return (leftRoot > rightRoot) - (leftRoot < rightRoot);
-
-    thread_local std::vector<const CItem*> leftPath;
-    thread_local std::vector<const CItem*> rightPath;
-
-    leftPath.clear();
-    rightPath.clear();
-
-    for (const CItem* p = leftRoot; p; p = getValid(p->GetParent())) leftPath.push_back(p);
-    for (const CItem* p = rightRoot; p; p = getValid(p->GetParent())) rightPath.push_back(p);
-
-    size_t leftIdx = leftPath.size();
-    size_t rightIdx = rightPath.size();
-
-    // Walk from root toward leaves by indexing backwards.
-    while (leftIdx > 0 && rightIdx > 0 && leftPath[leftIdx - 1] == rightPath[rightIdx - 1])
+    // Align paths by depth, then compare the two children where the paths first diverge.
+    if (left->GetParent() != right->GetParent())
     {
-        --leftIdx;
-        --rightIdx;
+        const auto depth = [&](const CItem* item)
+        {
+            size_t count = 0;
+            for (; item; item = getValid(item->GetParent())) ++count;
+            return count;
+        };
+        const size_t leftDepth = depth(left), rightDepth = depth(right);
+        for (auto i = leftDepth; i > rightDepth; --i) left = getValid(left->GetParent());
+        for (auto i = rightDepth; i > leftDepth; --i) right = getValid(right->GetParent());
+        if (left == right) return leftDepth < rightDepth ? -1 : 1;
+
+        for (;;)
+        {
+            const auto* leftParent = getValid(left->GetParent());
+            const auto* rightParent = getValid(right->GetParent());
+            if (leftParent == rightParent) break;
+            left = leftParent;
+            right = rightParent;
+        }
     }
 
-    // One path is an ancestor of the other.
-    if (leftIdx == 0 || rightIdx == 0)
-    {
-        if (leftIdx == 0 && rightIdx == 0) return 0;
-        return leftIdx == 0 ? -1 : 1;
-    }
-
-    const CItem* left = leftPath[leftIdx - 1];
-    const CItem* right = rightPath[rightIdx - 1];
-    auto getSlice = [](const CItem* item)
+    // A drive sorts by its letter and colon, independently of the volume label.
+    const auto getSlice = [](const CItem* item)
     {
         const auto view = item->GetNameView();
-        if (item->IsTypeOrFlag(IT_DRIVE)) return view.substr(0, 2);
-        return view;
+        return item->IsTypeOrFlag(IT_DRIVE) ? view.substr(0, 2) : view;
     };
 
     const auto leftView = getSlice(left);
     const auto rightView = getSlice(right);
 
-    const size_t minLen = (std::min)(leftView.size(), rightView.size());
-    if (const int cmp = left->IsTypeOrFlag(ITF_REMOTE) && right->IsTypeOrFlag(ITF_REMOTE) ?
-        leftView.compare(rightView) : _wcsnicmp(leftView.data(), rightView.data(), minLen))
-    {
-        return (cmp > 0) - (cmp < 0);
-    }
+    // Remote keys are case-sensitive. Windows paths use a case-insensitive prefix comparison.
+    if (left->IsTypeOrFlag(ITF_REMOTE) && right->IsTypeOrFlag(ITF_REMOTE))
+        return signum(leftView.compare(rightView));
+
+    const size_t length = std::min(leftView.size(), rightView.size());
+    if (const int cmp = _wcsnicmp(leftView.data(), rightView.data(), length)) return signum(cmp);
 
     return (leftView.size() > rightView.size()) - (leftView.size() < rightView.size());
 }
@@ -933,7 +920,7 @@ std::wstring CItem::GetFolderPath() const
     {
         const auto i = path.find_last_of(wds::chrBackslash);
         assert(i != std::wstring::npos);
-        path = path.substr(0, i + 1);
+        path.resize(i + 1);
     }
 
     return path;
@@ -948,8 +935,7 @@ std::wstring CItem::GetIconPath() const
 
 bool CItem::HasUncPath() const
 {
-    if (!SupportsFilesystemApis()) return false;
-    return GetPath().starts_with(L"\\\\");
+    return SupportsFilesystemApis() && GetPath().starts_with(L"\\\\");
 }
 
 CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
@@ -974,12 +960,13 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
         auto [folder, inserted] = childNames->try_emplace(parent);
         if (inserted)
         {
-            folder->second.reserve(parent->GetChildren().size());
-            for (auto* child : parent->GetChildren()) folder->second.emplace(child->GetNameView(), child);
+            const auto& children = parent->GetChildren();
+            folder->second.reserve(children.size());
+            for (auto* child : children) folder->second.emplace(child->GetNameView(), child);
         }
         const auto [first, last] = folder->second.equal_range(name);
         for (auto it = first; it != last; ++it)
-            if (matches(it->second)) return it->second;
+            if (!leaf || it->second->IsLeaf() == *leaf) return it->second;
         return nullptr;
     };
 
@@ -1003,7 +990,7 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
             if (item->IsWslRoot()) entry->second.emplace(item->GetNameView(), item);
             else if (!item->IsLeaf() && item->SupportsFilesystemApis()) stack.append_range(item->GetChildren());
         }
-        for (CItem* item : entry->second | std::views::values) wslRoots.push_back(item);
+        wslRoots.assign_range(entry->second | std::views::values);
         roots = wslRoots;
     }
     if (StorageSource::IsPath(path))
@@ -1012,9 +999,9 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
         const auto [address, options] = StorageSource::SplitOptions(path);
         for (CItem* item : roots)
         {
+            if (!item->IsTypeOrFlag(ITF_REMOTE)) continue;
             const auto [rootAddress, rootOptions] = StorageSource::SplitOptions(item->GetNameView());
-            if (!item->IsTypeOrFlag(ITF_REMOTE) || rootOptions != options || !address.starts_with(rootAddress))
-                continue;
+            if (rootOptions != options || !address.starts_with(rootAddress)) continue;
             auto names = address.substr(rootAddress.size());
             for (auto slash = names.find(L'/'); slash != names.npos; slash = names.find(L'/'))
             {
@@ -1037,7 +1024,7 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
     {
         std::wstring rootPath = candidate->GetPath();
         if (!wslPath.empty()) rootPath = FinderWsl::GetPathKey(rootPath);
-        while (!rootPath.empty() && rootPath.back() == L'\\') rootPath.pop_back();
+        while (rootPath.ends_with(L'\\')) rootPath.pop_back();
         if (rootPath.size() <= rootLength || lookupPath.size() < rootPath.size() ||
             (wslPath.empty() ? _wcsnicmp(lookupPath.c_str(), rootPath.c_str(), rootPath.size()) != 0 :
                 !lookupPath.starts_with(rootPath)) ||
@@ -1050,10 +1037,8 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
     // Split the path into components, filtering out empty strings
     for (const auto part : std::views::split(std::wstring_view(lookupPath).substr(rootLength), wds::chrBackslash))
     {
-        const std::wstring_view component(part.begin(), part.end());
+        const std::wstring_view component(part);
         if (component.empty()) continue;
-        if (current->IsLeaf()) return findAncestor ? current : nullptr;
-
         CItem* child = findChild(current, component);
         if (child == nullptr) return findAncestor ? current : nullptr;
         current = child;
@@ -1064,15 +1049,12 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
 
 std::wstring CItem::GetPathWithoutSlash() const
 {
-    // create vector of the path structure in thread scope so we can reverse it
+    // Reuse per-thread scratch storage for path construction.
     thread_local std::vector<const CItem*> pathParts;
     thread_local std::wstring path;
-
-    // make sure the vector is cleared before use
     pathParts.clear();
     path.clear();
 
-    // walk backwards to get a list of pointers to each part of the path
     // A WSL root names its full \\wsl.localhost path, even inside a drive scan
     for (auto p = this; p != nullptr; p = p->GetParent())
     {
@@ -1080,16 +1062,16 @@ std::wstring CItem::GetPathWithoutSlash() const
         if (p->IsWslRoot()) break;
     }
 
-    // append the strings in reverse order
-    for (auto it = pathParts.rbegin(); it != pathParts.rend(); ++it) [[msvc::forceinline_calls]]
+    // Append components from the root toward the selected item.
+    for (const auto* pathPart : pathParts | std::views::reverse) [[msvc::forceinline_calls]]
     {
-        if (const auto & pathPart = *it; pathPart->IsTypeOrFlag(IT_DIRECTORY))
+        if (pathPart->IsTypeOrFlag(IT_DIRECTORY))
         {
-            path.append(pathPart->GetNameBuffer(), pathPart->m_nameLen).append(L"\\");
+            path.append(pathPart->GetNameBuffer(), pathPart->m_nameLen).push_back(wds::chrBackslash);
         }
         else if (pathPart->IsTypeOrFlag(IT_DRIVE))
         {
-            path.append(pathPart->GetNameBuffer(), 2).append(L"\\");
+            path.append(pathPart->GetNameBuffer(), 2).push_back(wds::chrBackslash);
         }
         else if (!pathPart->IsTypeOrFlag(IT_MYCOMPUTER))
         {
@@ -1116,8 +1098,7 @@ void CItem::SetDone()
 
     if (SupportsSpaceItems())
     {
-        UpdateFreeSpaceItem();
-        UpdateUnknownItem();
+        UpdateSpaceItems(true);
     }
 
     // Sort and set finish time
@@ -1127,7 +1108,7 @@ void CItem::SetDone()
         GetFolderInfo()->m_tfinish = GetScanTickCount();
     }
 
-    // Mark as done just so other functions do not sort at the same time
+    // Publish completion after sorting children and recording the finish time.
     SetFlag(ITF_DONE);
 }
 
@@ -1151,7 +1132,8 @@ void CItem::UpwardSetUndone() noexcept
 void CItem::UpwardAddReadJobs(const ULONG count) const noexcept
 {
     if (IsLeaf() || count == 0) return;
-    if (GetFolderInfo()->m_jobs == 0) GetFolderInfo()->m_tstart = GetScanTickCount();
+    auto* info = GetFolderInfo();
+    if (info->m_jobs == 0) info->m_tstart = GetScanTickCount();
     for (auto p = this; p != nullptr; p = p->GetParent())
     {
         if (p->IsTypeOrFlag(IT_FILE)) continue;
@@ -1180,9 +1162,10 @@ ULONGLONG CItem::GetTicksWorked() const noexcept
 
 void CItem::ResetScanStartTime() const noexcept
 {
-    if (IsLeaf()) return;
-    GetFolderInfo()->m_tfinish = 0;
-    GetFolderInfo()->m_tstart = GetScanTickCount();
+    auto* info = GetFolderInfo();
+    if (!info) return;
+    info->m_tfinish = 0;
+    info->m_tstart = GetScanTickCount();
 }
 
 ULONG CItem::GetScanTickCount() noexcept
@@ -1239,7 +1222,7 @@ void CItem::UpdateStatsFromDisk()
     {
         FinderBasic finder(true);
         // A scan root stores its full path as its name, so it must be looked up without a name filter
-        if (finder.FindFile(GetFolderPath(), IsScanRoot() ? std::wstring() : GetName(), GetAttributes()))
+        if (finder.FindFile(GetFolderPath(), IsScanRoot() ? std::wstring_view{} : GetNameView(), GetAttributes()))
         {
             SetLastChange(finder.GetLastWriteTime());
             SetAttributes(finder.GetAttributes());

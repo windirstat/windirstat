@@ -273,9 +273,8 @@ public:
     CItem* FindRecyclerItem() const;
     void CreateSpaceItem(ITEMTYPE type);
     CItem* FindChildByType(ITEMTYPE type) const;
-    void UpdateFreeSpaceItem();
+    void UpdateSpaceItems(bool updateUnknown = false);
     void RemoveSpaceItem(CItem* child);
-    void UpdateUnknownItem() const;
     void UpwardDrivePacman() const;
 
     // WSL trees and the virtual disks shown as the distribution's files
@@ -373,7 +372,7 @@ private:
     void ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue);
 
     // Child information for container items, stored between the item and its name buffer
-    using CHILDINFO = struct CHILDINFO
+    struct CHILDINFO
     {
         std::vector<CItem*> m_children;
         std::unique_ptr<wchar_t[]> m_driveName;
@@ -391,7 +390,7 @@ private:
     }
 
     std::atomic<ULONGLONG> m_sizePhysical = 0; // Total physical size of self or subtree
-    std::atomic<ULONGLONG> m_sizeLogical = 0;  // Total local size of self or subtree
+    std::atomic<ULONGLONG> m_sizeLogical = 0;  // Logical size of the item or subtree, including remote data
     ULONGLONG m_index = 0;                     // Index of item for special scan types
     std::atomic<ULONGLONG> m_lastChange = 0;      // Last modification time of self or subtree
     ITEMTYPE m_type;                           // Indicates our type.
