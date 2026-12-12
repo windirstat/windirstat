@@ -26,41 +26,25 @@ int CControlView::InsertCol(const std::wstring_view& colName, const int nFormat,
 
 void CControlView::OnUpdate(CWnd* sender, const MODEL_CHANGE change, CItem* item)
 {
-
     auto& control = GetControl();
-
     switch (change)
     {
-    case MODEL_CHANGE_NEW_ROOT:
-    {
-        control.SetRootItem(item);
-        control.Invalidate();
+        case MODEL_CHANGE_NEW_ROOT:
+            control.SetRootItem(item);
+            break;
+        case MODEL_CHANGE_LIST_STYLE:
+            control.ApplyListOptions();
+            return;
+        case MODEL_CHANGE_SIZE_MODE:
+            control.SortItems();
+            break;
+        case MODEL_CHANGE_NONE:
+            CWinDirStatPane::OnUpdate(sender, change, item);
+            break;
+        default:
+            return;
     }
-    break;
-
-    case MODEL_CHANGE_LIST_STYLE:
-    {
-        control.ApplyListOptions();
-    }
-    break;
-
-    case MODEL_CHANGE_SIZE_MODE:
-    {
-        control.SortItems();
-        control.Invalidate();
-    }
-    break;
-
-    case MODEL_CHANGE_NONE:
-    {
-        CWinDirStatPane::OnUpdate(sender, change, item);
-        control.Invalidate();
-    }
-    break;
-
-    default:
-        break;
-    }
+    control.Invalidate();
 }
 
 void CControlView::SysColorChanged()
@@ -70,11 +54,8 @@ void CControlView::SysColorChanged()
 
 void CControlView::OnSize(UINT /*nType*/, const int cx, const int cy)
 {
-    if (IsWindow(GetControl().m_hWnd))
-    {
-        CRect rc(0, 0, cx, cy);
-        GetControl().MoveWindow(rc);
-    }
+    auto& control = GetControl();
+    if (IsWindow(control.Handle())) control.MoveWindow(0, 0, cx, cy);
 }
 
 void CControlView::OnSetFocus(WindowRef /*pOldWnd*/)

@@ -33,21 +33,19 @@ void CFileWatcherControl::StartMonitoring()
 {
     StopMonitoring();
 
-    const auto* model = CWinDirStatModel::Get();
-    if (!model->HasRootItem()) return;
+    CItem* root = CWinDirStatModel::Get()->GetRootItem();
+    if (root == nullptr) return;
 
-    if (CItem* root = model->GetRootItem(); root != nullptr)
+    // Monitor each filesystem root independently.
+    const auto roots = root->IsTypeOrFlag(IT_MYCOMPUTER) ?
+        std::span(root->GetChildren()) : std::span<CItem* const>(&root, 1);
+    for (const auto* target : roots)
     {
-        const auto children = root->IsTypeOrFlag(IT_MYCOMPUTER) ?
-            std::span(root->GetChildren()) : std::span<CItem* const>(&root, 1);
-        for (const auto& child : children)
+        if (!target->SupportsFilesystemApis()) continue;
+        m_watchThreads.emplace_back([this, path = target->GetPath()](const std::stop_token& stopToken) mutable
         {
-            if (!child->SupportsFilesystemApis()) continue;
-            m_watchThreads.emplace_back([this, path = child->GetPath()](const std::stop_token& stopToken)
-            {
-                WatchDirectory(path, stopToken);
-            });
-        }
+            WatchDirectory(std::move(path), stopToken);
+        });
     }
 }
 
@@ -57,15 +55,14 @@ void CFileWatcherControl::StopMonitoring()
     m_watchThreads.clear();
 }
 
-void CFileWatcherControl::WatchDirectory(const std::wstring& path, const std::stop_token& stopToken)
+void CFileWatcherControl::WatchDirectory(std::wstring path, const std::stop_token& stopToken)
 {
     const SmartPointer hDir(CloseHandle, CreateFileW(FinderBasic::MakeLongPathCompatible(path).c_str(),
         FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
         OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr));
     if (hDir == INVALID_HANDLE_VALUE) return;
 
-    std::wstring pathWithSlash = path;
-    if (pathWithSlash.back() != L'\\') pathWithSlash += L'\\';
+    if (path.back() != L'\\') path += L'\\';
 
     const SmartPointer hEvent(CloseHandle, CreateEvent(nullptr, true, false, nullptr));
     const SmartPointer hStopEvent(CloseHandle, CreateEvent(nullptr, true, false, nullptr));
@@ -80,15 +77,13 @@ void CFileWatcherControl::WatchDirectory(const std::wstring& path, const std::st
 
     const std::array<HANDLE, 2> waitHandles = { hEvent, hStopEvent };
 
+    constexpr DWORD changes = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+        FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
     bool watching = false;
     for (; !stopToken.stop_requested(); ResetEvent(overlapped.hEvent))
     {
         if (!ReadDirectoryChangesW(hDir, buffer.data(), static_cast<DWORD>(buffer.size()), true,
-            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE,
-            nullptr, &overlapped, nullptr))
-        {
-            if (GetLastError() != ERROR_IO_PENDING) break;
-        }
+            changes, nullptr, &overlapped, nullptr) && GetLastError() != ERROR_IO_PENDING) break;
 
         // Report monitoring only after the directory accepts its first notification request.
         if (!watching)
@@ -120,14 +115,18 @@ void CFileWatcherControl::WatchDirectory(const std::wstring& path, const std::st
             pNotify; pNotify = pNotify->NextEntryOffset ?
             ByteOffset<FILE_NOTIFY_INFORMATION>(pNotify, pNotify->NextEntryOffset) : nullptr)
         {
-            AddChange(pathWithSlash + std::wstring(pNotify->FileName, pNotify->FileNameLength / sizeof(WCHAR)), pNotify->Action);
+            const std::wstring_view name(pNotify->FileName, pNotify->FileNameLength / sizeof(WCHAR));
+            std::wstring changedPath;
+            changedPath.reserve(path.size() + name.size());
+            changedPath.append(path).append(name);
+            AddChange(std::move(changedPath), pNotify->Action);
         }
     }
 
     if (watching && --m_activeWatches == 0) PostWatcherChange();
 }
 
-void CFileWatcherControl::AddChange(const std::wstring& path, const DWORD action)
+void CFileWatcherControl::AddChange(std::wstring path, const DWORD action)
 {
     if (Handle() == nullptr) return;
 
@@ -139,10 +138,10 @@ void CFileWatcherControl::AddChange(const std::wstring& path, const DWORD action
 
     const FILETIME fileTime = CurrentSystemFileTime();
 
-    static auto verbs = SplitString(Localization::Lookup(IDS_WATCHER_VERBS), L',');
+    static const auto verbs = SplitString(Localization::Lookup(IDS_WATCHER_VERBS), L',');
     if (action == 0 || action > verbs.size()) return;
 
-    const auto item = new CWatcherItem(path, verbs[action - 1], fileTime,
+    const auto item = new CWatcherItem(std::move(path), verbs[action - 1], fileTime,
         ULARGE_INTEGER{ .u = { fileAttr.nFileSizeLow, fileAttr.nFileSizeHigh } }.QuadPart, fileAttr.dwFileAttributes);
     m_pendingItems.push(item);
     PostWatcherChange();
@@ -166,10 +165,10 @@ bool CFileWatcherControl::SetQuickFilter(const std::wstring& pattern)
 {
     std::optional<std::wregex> filter;
     std::vector<CWdsListItem*> items;
-    items.reserve(m_history.size());
     try
     {
         if (!pattern.empty()) filter.emplace(pattern, std::regex::icase | std::regex::optimize);
+        items.reserve(m_history.size());
         for (const auto& item : m_history)
         {
             if (!filter || std::regex_search(item->GetPath(), *filter)) items.push_back(item.get());
@@ -184,7 +183,6 @@ bool CFileWatcherControl::SetQuickFilter(const std::wstring& pattern)
     const auto* selected = GetFirstSelectedItem();
     m_quickFilter = std::move(filter);
     DeleteAllItems();
-    for (const auto& item : m_history) if (item->IsVisible()) item->SetVisible(this, false);
     for (auto* item : items) static_cast<CWatcherItem*>(item)->SetVisible(this, true);
     InsertSortedListItems(items);
 
@@ -212,6 +210,7 @@ void CFileWatcherControl::ClearPendingItems()
 
 LRESULT CFileWatcherControl::OnWatcherChange(WPARAM, LPARAM)
 {
+    // Limit work per UI message even when the quick filter hides every notification.
     constexpr std::size_t maxBatchSize = 1024;
     std::vector<CWdsListItem*> items;
     items.reserve(maxBatchSize);
@@ -242,6 +241,7 @@ LRESULT CFileWatcherControl::OnWatcherChange(WPARAM, LPARAM)
             EnsureItemVisible(static_cast<CTreeListItem*>(items.back()));
         }
     }
+    // A producer may have queued a change while the flag suppressed its notification.
     m_changePending = false;
     if (!m_pendingItems.empty()) PostWatcherChange();
     return 0;
@@ -259,13 +259,11 @@ HICON CWatcherItem::GetIcon()
 {
     auto* viewState = GetViewState();
 
-    // No icon to return if not visible yet
-    if (viewState == nullptr) return nullptr;
+    // Only visible rows have a slot for the asynchronous shell icon.
+    if (!viewState) return nullptr;
+    if (viewState->icon) return viewState->icon;
 
-    if (viewState->icon != nullptr) return viewState->icon;
-
-    // Fetch all icons
-    CDirStatApp::Get()->GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
+    GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
         viewState->control, m_path, m_attributes, &viewState->icon, nullptr));
     return nullptr;
 }

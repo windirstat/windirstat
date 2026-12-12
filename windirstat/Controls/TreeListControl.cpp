@@ -73,7 +73,7 @@ void CTreeListItem::DrivePacman() const
 
 int CTreeListItem::Compare(const CWdsListItem* baseOther, const int subitem) const
 {
-    const auto other = reinterpret_cast<const CTreeListItem*>(baseOther);
+    const auto* other = static_cast<const CTreeListItem*>(baseOther);
 
     if (other == this)
     {
@@ -87,37 +87,24 @@ int CTreeListItem::Compare(const CWdsListItem* baseOther, const int subitem) con
         return CompareSibling(other, subitem);
     }
 
-    if (parent == nullptr)
-    {
-        return -2;
-    }
+    // A root always precedes its descendants regardless of the column's sort direction.
+    if (!parent) return -2;
+    if (!otherParent) return 2;
 
-    if (otherParent == nullptr)
-    {
-        return 2;
-    }
-
-    if (GetIndent() < other->GetIndent())
-    {
-        return Compare(otherParent, subitem);
-    }
-
-    if (GetIndent() > other->GetIndent())
-    {
-        return parent->Compare(other, subitem);
-    }
+    // Bring both rows to the same depth before comparing their parents.
+    const int depth = GetIndent();
+    const int otherDepth = other->GetIndent();
+    if (depth < otherDepth) return Compare(otherParent, subitem);
+    if (depth > otherDepth) return parent->Compare(other, subitem);
 
     return parent->Compare(otherParent, subitem);
 }
 
 bool CTreeListItem::IsAncestorOf(const CTreeListItem* item) const
 {
-    for (auto parent = item; parent != nullptr; parent = parent->GetParent())
+    for (auto* current = item; current; current = current->GetParent())
     {
-        if (parent == this)
-        {
-            return true;
-        }
+        if (current == this) return true;
     }
     return false;
 }
@@ -255,8 +242,11 @@ void CTreeListControl::SelectItem(const CTreeListItem* item, const bool deselect
 
     if (deselect) DeselectAll();
     SetItemState(itempos, LVIS_SELECTED, LVIS_SELECTED);
-    if (focus) SetItemState(itempos, LVIS_FOCUSED, LVIS_FOCUSED);
-    if (focus) SetSelectionMark(itempos);
+    if (focus)
+    {
+        SetItemState(itempos, LVIS_FOCUSED, LVIS_FOCUSED);
+        SetSelectionMark(itempos);
+    }
     if (scroll) EnsureItemVisible(GetItem(itempos));
 }
 
@@ -396,7 +386,8 @@ void CTreeListControl::DrawNode(CDC* pDC, CRect& rcRest, CRect& rcPlusMinus, con
     const int indentStep = rowHeight * 7 / 8;
     const int indentationLevel = item->GetIndent();
     CRect remainingRect = rcRest;
-    remainingRect.left += GetGeneralLeftIndent() + 3; // 3 magic number from original code
+    constexpr int expanderPadding = 3;
+    remainingRect.left += GetGeneralLeftIndent() + expanderPadding;
 
     // Handle root item (depth 0) - no connectors
     if (indentationLevel == 0)
@@ -408,18 +399,16 @@ void CTreeListControl::DrawNode(CDC* pDC, CRect& rcRest, CRect& rcPlusMinus, con
 
     remainingRect.left += (indentationLevel - 1) * indentStep;
 
-    // Width-only calculation (early exit)
+    rcRest.right = remainingRect.left + rowHeight;
     if (width != nullptr)
     {
-        rcRest.right = remainingRect.left + rowHeight;
         *width = rcRest.Width();
         return;
     }
 
     if (item->HasChildren())
     {
-        const CRect nodeRect(remainingRect.left, remainingRect.top,
-            remainingRect.left + rowHeight, remainingRect.bottom);
+        const CRect nodeRect(remainingRect.left, remainingRect.top, rcRest.right, remainingRect.bottom);
         pDC->DrawTreeExpander(nodeRect, item->IsExpanded());
     }
 
@@ -429,9 +418,6 @@ void CTreeListControl::DrawNode(CDC* pDC, CRect& rcRest, CRect& rcPlusMinus, con
     const int centerY = remainingRect.top + rowHeight / 2;
     rcPlusMinus = CRect(lineCenterX - boxHalf, centerY - boxHalf,
         lineCenterX + boxHalf + 1, centerY + boxHalf + 1);
-
-    // Update final position
-    rcRest.right = remainingRect.left + rowHeight;
 }
 
 void CTreeListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
@@ -518,55 +504,48 @@ void CTreeListControl::ToggleExpansion(const int i)
     const auto* item = GetItem(i);
     if (item == nullptr) return;
 
-    if (item->IsExpanded())
-    {
-        CollapseItem(i);
-    }
-    else
-    {
-        ExpandItem(i);
-    }
+    if (item->IsExpanded()) CollapseItem(i);
+    else ExpandItem(i);
 }
 
 void CTreeListControl::CollapseItem(const int i)
 {
     const CTreeListItem* item = GetItem(i);
-    if (item == nullptr) return;
-
-    if (!item->IsExpanded())
-    {
-        return;
-    }
+    if (item == nullptr || !item->IsExpanded()) return;
 
     CWaitCursor wc;
-    int todelete = 0;
-    for (const auto totalCount = GetItemCount();
-        const int k : std::views::iota(i + 1, totalCount))
+    const int parentIndent = item->GetIndent();
+    int descendants = 0;
+    for (int k = i + 1, count = GetItemCount(); k < count; ++k)
     {
         CTreeListItem* child = GetItem(k);
-        if (child->GetIndent() <= item->GetIndent()) break;
+        if (child->GetIndent() <= parentIndent) break;
         child->SetVisible(this, false);
-        todelete++;
+        descendants++;
     }
 
-    // Correct focus to point to parent if it was in the tree
-    if (const int hasFocus = GetNextItem(-1, LVNI_FOCUSED);
-        hasFocus > -1 && todelete > 0 && std::clamp(hasFocus, i + 1, i + todelete) == hasFocus)
+    // Move focus to the parent before removing a focused descendant.
+    if (descendants > 0)
     {
-        SetItemState(i, LVIS_FOCUSED, LVIS_FOCUSED);
+        const int focused = GetNextItem(-1, LVNI_FOCUSED);
+        if (focused > i && focused <= i + descendants) SetItemState(i, LVIS_FOCUSED, LVIS_FOCUSED);
+        RemoveListItem(i + 1, descendants);
     }
-
-    if (todelete > 0) RemoveListItem(i + 1, todelete);
     item->SetExpanded(false);
     RedrawItems(i, i);
 }
 
 bool CTreeListControl::SelectedItemCanToggle()
 {
-    const auto& items = GetAllSelected(true);
-    return !items.empty() && std::ranges::all_of(items, [](const auto& item) {
-        return item->HasChildren();
-    });
+    bool found = false;
+    for (int i = GetFirstSelectedIndex(); i >= 0; i = GetNextSelectedIndex(i))
+    {
+        const auto* item = GetItem(i);
+        if (!item) continue;
+        if (!item->HasChildren()) return false;
+        found = true;
+    }
+    return found;
 }
 
 void CTreeListControl::ToggleSelectedItem()
@@ -580,44 +559,36 @@ void CTreeListControl::ToggleSelectedItem()
 void CTreeListControl::ExpandItem(const int i, const bool scroll)
 {
     CTreeListItem* item = GetItem(i);
-    if (item == nullptr) return;
-
-    if (item->IsExpanded())
-    {
-        return;
-    }
+    if (item == nullptr || item->IsExpanded()) return;
 
     CWaitCursor wc;
 
     CClientDC dc(this);
     GdiObjectSelection sofont(&dc, GetFont());
 
-    int maxwidth = GetSubItemWidth(item, 0, &dc);
+    // Bound the cost of measuring wide directories by sampling the first few children.
+    constexpr int sampleLimit = 50;
+    const bool resize = scroll && COptions::AutomaticallyResizeColumns;
+    int maxwidth = resize ? GetSubItemWidth(item, 0, &dc) : 0;
     std::vector<CWdsListItem*> children = GetTreeChildren(item);
     for (const auto [c, child] : std::views::enumerate(children))
     {
         static_cast<CTreeListItem*>(child)->SetVisible(this, true);
 
-        // The calculation of item width is very expensive for
-        // very large lists so limit calculation based on the
-        // first few visible items
-        if (COptions::AutomaticallyResizeColumns && scroll && c < 50)
+        if (resize && c < sampleLimit)
         {
             maxwidth = std::max(maxwidth, GetSubItemWidth(child, 0, &dc));
         }
     }
 
-    if (COptions::AutomaticallyResizeColumns && scroll && GetColumnWidth(0) < maxwidth)
+    if (resize && GetColumnWidth(0) < maxwidth)
     {
         constexpr int padding = 3;
         SetColumnWidth(0, maxwidth + padding);
     }
 
     const bool sortChildrenOnly = m_logicalFocus == LF_FILETREE && CWinDirStatModel::Get()->IsScanSettled();
-    if (sortChildrenOnly) std::ranges::stable_sort(children, [this](const CWdsListItem* first, const CWdsListItem* second)
-    {
-        return first->CompareSort(second, m_sorting) < 0;
-    });
+    if (sortChildrenOnly) std::ranges::stable_sort(children, std::cref(m_sorting));
     InsertListItem(i + 1, children);
     item->SetExpanded(true);
 
@@ -628,18 +599,17 @@ void CTreeListControl::ExpandItem(const int i, const bool scroll)
 
 std::vector<CWdsListItem*> CTreeListControl::GetTreeChildren(CTreeListItem* item)
 {
+    const int count = item->GetTreeListChildCount();
     std::vector<CWdsListItem*> children;
-    for (const int c : std::views::iota(0, item->GetTreeListChildCount()))
-    {
-        children.push_back(item->GetTreeListChild(c));
-    }
+    children.reserve(count);
+    for (int i = 0; i < count; ++i) children.push_back(item->GetTreeListChild(i));
     return children;
 }
 
 void CTreeListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFlags*/)
 {
     // Handle common key navigation if logical focus is set
-    if (m_logicalFocus != static_cast<LOGICAL_FOCUS>(0))
+    if (m_logicalFocus != LF_NONE)
     {
         if (nChar == VK_TAB)
         {
@@ -653,23 +623,28 @@ void CTreeListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFla
         }
     }
 
-    if (const auto& items = GetAllSelected(true); items.size() == 1)
+    if (nChar != VK_RIGHT && nChar != VK_LEFT && nChar != VK_SPACE)
+    {
+        CallDefaultHandler();
+        return;
+    }
+    if (const auto* selected = GetFirstSelectedItem())
     {
         if (nChar == VK_RIGHT)
         {
-            const int selectedIndex = FindTreeItem(items[0]);
+            const int selectedIndex = FindTreeItem(selected);
             if (selectedIndex == -1) return;
 
-            if (items[0]->IsExpanded() && items[0]->HasChildren())
+            if (selected->IsExpanded() && selected->HasChildren())
             {
                 const CTreeListItem* child = GetItem(selectedIndex + 1);
                 SelectItem(child, true, true);
                 EnsureItemVisible(child);
             }
-            else if (items[0]->HasChildren())
+            else if (selected->HasChildren())
             {
                 ExpandItem(selectedIndex);
-                if (const int expandedIndex = FindTreeItem(items[0]); expandedIndex != -1)
+                if (const int expandedIndex = FindTreeItem(selected); expandedIndex != -1)
                 {
                     EnsureItemVisible(GetItem(expandedIndex + 1));
                 }
@@ -678,12 +653,12 @@ void CTreeListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFla
         }
         if (nChar == VK_LEFT)
         {
-            if (items[0]->IsExpanded())
+            if (selected->IsExpanded())
             {
-                CollapseItem(FindTreeItem(items[0]));
-                EnsureItemVisible(items[0]);
+                CollapseItem(FindTreeItem(selected));
+                EnsureItemVisible(selected);
             }
-            else if (const CTreeListItem* parent = items[0]->GetTreeListParent(); parent != nullptr)
+            else if (const CTreeListItem* parent = selected->GetTreeListParent(); parent != nullptr)
             {
                 SelectItem(parent, true, true);
                 EnsureItemVisible(parent);
@@ -692,9 +667,9 @@ void CTreeListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFla
         }
         if (nChar == VK_SPACE)
         {
-            if (items[0]->HasChildren())
+            if (selected->HasChildren())
             {
-                ToggleExpansion(FindTreeItem(items[0]));
+                ToggleExpansion(FindTreeItem(selected));
                 return;
             }
         }
@@ -710,6 +685,7 @@ LRESULT CTreeListControl::OnSelectionChanged(const WPARAM wParam, const LPARAM l
     {
         const ScopedRedrawPause lock(this);
         std::unordered_set<CTreeListItem*> selectedSet;
+        selectedSet.reserve(selectedItems.size());
         for (auto* item : selectedItems)
         {
             if (auto* checkItem = item->GetAncestorCheckItem())
@@ -742,10 +718,7 @@ void CTreeListControl::OnChildAdded(const CTreeListItem* parent, CTreeListItem* 
 
 void CTreeListControl::OnChildrenAdded(const CTreeListItem* parent, std::span<CTreeListItem* const> children)
 {
-    if (children.empty() || !parent->IsVisible() || !parent->IsExpanded())
-    {
-        return;
-    }
+    if (children.empty() || !parent->IsExpanded()) return;
 
     const int parentPos = FindTreeItem(parent);
     if (parentPos == -1) return;
@@ -851,15 +824,9 @@ void CTreeListControl::OnRemovingAllChildren(const CTreeListItem* parent)
 
 void CTreeListControl::EnsureItemVisible(const CTreeListItem* item)
 {
-    if (item == nullptr)
-    {
-        return;
-    }
+    if (!item) return;
     const int i = FindTreeItem(item);
-    if (i == -1)
-    {
-        return;
-    }
+    if (i == -1) return;
     EnsureVisible(i, false);
 
     // Scroll to show the beginning of the Name column.
@@ -872,7 +839,8 @@ void CTreeListControl::EnsureItemVisible(const CTreeListItem* item)
 void CTreeListControl::OnItemContextMenu(const CPoint pt)
 {
     CPoint point = pt;
-    int i = point == CPoint(-1, -1) ? GetNextItem(-1, LVNI_FOCUSED) : GetSelectionMark();
+    const bool fromKeyboard = point == CPoint(-1, -1);
+    int i = fromKeyboard ? GetNextItem(-1, LVNI_FOCUSED) : -1;
     if (i == -1) i = GetSelectionMark();
     if (i == -1) return;
 
@@ -881,10 +849,7 @@ void CTreeListControl::OnItemContextMenu(const CPoint pt)
     const CRect rc = GetWholeSubitemRect(i, 0);
     const CRect rcTitle = item->GetTitleRect() + rc.TopLeft();
 
-    if (point == CPoint(-1, -1))
-    {
-        point = ToScreen(CPoint(rcTitle.left, rcTitle.bottom));
-    }
+    if (fromKeyboard) point = ToScreen(CPoint(rcTitle.left, rcTitle.bottom));
 
     m_contextMenu = CMenu::LoadResource(IDR_POPUP_TREE);
     Localization::UpdateMenu(m_contextMenu);
@@ -892,7 +857,7 @@ void CTreeListControl::OnItemContextMenu(const CPoint pt)
     if (sub == nullptr) return;
 
     // Populate default menu items
-    if (item != nullptr && item->GetTreeListChildCount() == 0)
+    if (item->GetTreeListChildCount() == 0)
     {
         sub.Remove(0); // Remove "Expand/Collapse" item
         sub.Remove(0); // Remove separator
@@ -900,7 +865,8 @@ void CTreeListControl::OnItemContextMenu(const CPoint pt)
     }
     else
     {
-        const std::wstring command = item->IsExpanded() && item->HasChildren() ? Localization::Lookup(IDS_COLLAPSE) : Localization::Lookup(IDS_EXPAND);
+        const auto& command = Localization::Lookup(item->IsExpanded() && item->HasChildren() ?
+            IDS_COLLAPSE : IDS_EXPAND);
         sub.Modify(ID_POPUP_TOGGLE, MF_BYCOMMAND | MF_STRING, ID_POPUP_TOGGLE, command);
         sub.SetDefaultItem(ID_POPUP_TOGGLE);
     }
@@ -941,7 +907,7 @@ void CTreeListControl::OnItemContextMenu(const CPoint pt)
 void CTreeListControl::OnSetFocus(WindowRef /*pOldWnd*/)
 {
     CallDefaultHandler();
-    if (m_logicalFocus != static_cast<LOGICAL_FOCUS>(0) && CMainFrame::Get() != nullptr)
+    if (m_logicalFocus != LF_NONE && CMainFrame::Get() != nullptr)
     {
         CMainFrame::Get()->SetLogicalFocus(m_logicalFocus);
     }

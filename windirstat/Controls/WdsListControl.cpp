@@ -90,25 +90,21 @@ namespace
 }
 
 /////////////////////////////////////////////////////////////////////////////
-// CWdsListItem
+// SSorting
 
-int CWdsListItem::CompareSort(const CWdsListItem* other, const SSorting& sorting) const
+bool SSorting::operator()(const CWdsListItem* left, const CWdsListItem* right) const
 {
-    int r = Compare(other, sorting.subitem1);
-    if (std::abs(r) < 2 && !sorting.ascending1)
+    int result = left->Compare(right, subitem1);
+    bool ascending = ascending1;
+    if (result == 0 && subitem1 != subitem2)
     {
-        r = -r;
+        result = left->Compare(right, subitem2);
+        ascending = ascending2;
     }
 
-    if (r == 0 && sorting.subitem1 != sorting.subitem2)
-    {
-        r = Compare(other, sorting.subitem2);
-        if (std::abs(r) < 2 && !sorting.ascending2)
-        {
-            r = -r;
-        }
-    }
-    return r;
+    // Larger magnitudes fix the order of tree rows regardless of sort direction.
+    if (!ascending && (result == -1 || result == 1)) result = -result;
+    return result < 0;
 }
 
 // Draws an item label (icon, text) in all parts of the WinDirStat view;
@@ -117,17 +113,13 @@ void CWdsListItem::DrawLabel(const CWdsListControl* list, CDC* pdc, CRect& rc, c
 {
     CRect rcRest = rc;
 
-    // Increase indentation according to tree-level
-    if (indent)
-    {
-        rcRest.left += GENERAL_INDENT;
-    }
+    if (indent) rcRest.left += GENERAL_INDENT;
+    const int iconSize = list->GetIconSize();
+    const CSize sizeImage(iconSize, iconSize);
 
-    const CSize sizeImage(list->GetIconSize(), list->GetIconSize());
-
+    // Reserve the icon space when measuring without starting a shell lookup.
     if (width == nullptr)
     {
-        // Draw the color with transparent background
         if (const auto icon = GetIcon(); icon != nullptr)
         {
             const CPoint pt(rcRest.left, rcRest.top + rcRest.Height() / 2 - sizeImage.cy / 2);
@@ -142,19 +134,18 @@ void CWdsListItem::DrawLabel(const CWdsListControl* list, CDC* pdc, CRect& rc, c
 
     rcRest.Deflate(TEXT_X_MARGIN, 0);
 
+    const auto text = GetText(0);
     CRect rcLabel = rcRest;
-    DrawTextCache::Get().DrawTextCached(pdc, GetText(0), rcLabel, true, true);
+    DrawTextCache::Get().DrawTextCached(pdc, text, rcLabel, true, true);
 
     rcLabel.Inflate(LABEL_INFLATE_CX, 0);
     rcLabel.top = rcRest.top + LABEL_Y_MARGIN;
     rcLabel.bottom = rcRest.bottom - LABEL_Y_MARGIN;
 
-    COLORREF textColor = GetItemTextColor();
-    if (width == nullptr && (state & ODS_SELECTED) != 0)
+    const bool selected = width == nullptr && (state & ODS_SELECTED) != 0;
+    const COLORREF textColor = selected ? list->GetHighlightTextColor() : GetItemTextColor();
+    if (selected)
     {
-        // Color for the text in a highlighted item (usually white)
-        textColor = list->GetHighlightTextColor();
-
         CRect selection = rcLabel;
         if (list->IsFullRowSelection())
         {
@@ -170,17 +161,15 @@ void CWdsListItem::DrawLabel(const CWdsListControl* list, CDC* pdc, CRect& rc, c
     if (width == nullptr)
     {
         // Draw the actual text
-        DrawTextCache::Get().DrawTextCached(pdc, GetText(0), rcRest, true, false, (state & ODS_SELECTED) == 0);
+        DrawTextCache::Get().DrawTextCached(pdc, text, rcRest, true, false, (state & ODS_SELECTED) == 0);
     }
 
     rcLabel.Inflate(1, 1);
 
     *focusLeft = rcLabel.left;
 
-    if ((state & ODS_FOCUS) != 0 && list->HasFocus() && width == nullptr && !list->IsFullRowSelection())
-    {
+    if (width == nullptr && (state & ODS_FOCUS) && !list->IsFullRowSelection() && list->HasFocus())
         DarkMode::DrawFocusRect(pdc, rcLabel);
-    }
 
     if (width == nullptr)
     {
@@ -192,20 +181,14 @@ void CWdsListItem::DrawLabel(const CWdsListControl* list, CDC* pdc, CRect& rc, c
 
     if (width != nullptr)
     {
-        *width = rcLabel.Width() + 5; // Don't know why +5
+        constexpr int trailingPadding = 5;
+        *width = rcLabel.Width() + trailingPadding;
     }
 }
 
 void CWdsListItem::DrawSelection(const CWdsListControl* list, CDC* pdc, CRect rc, const UINT state) const
 {
-    if (!list->IsFullRowSelection())
-    {
-        return;
-    }
-    if ((state & ODS_SELECTED) == 0)
-    {
-        return;
-    }
+    if (!(state & ODS_SELECTED) || !list->IsFullRowSelection()) return;
 
     rc.Deflate(0, LABEL_Y_MARGIN);
     pdc->FillSolidRect(rc, list->GetHighlightColor());
@@ -213,41 +196,22 @@ void CWdsListItem::DrawSelection(const CWdsListControl* list, CDC* pdc, CRect rc
 
 void CWdsListItem::DrawPercentage(CDC* pdc, const CRect rc, const double fraction, const COLORREF color) const
 {
-    COLORREF dark = RGB(118, 118, 118); // Dark edge
-    COLORREF light = RGB(198, 198, 198); // Light edge
-    COLORREF bg = RGB(225, 225, 225); // Background
-    if (DarkMode::IsDarkModeActive())
-    {
-        dark = RGB(60, 60, 60); // Dark edge
-        light = RGB(50, 50, 50); // Light edge
-        bg = RGB(40, 40, 40); // Background
-    }
+    const bool darkMode = DarkMode::IsDarkModeActive();
+    const COLORREF dark = darkMode ? RGB(60, 60, 60) : RGB(118, 118, 118);
+    const COLORREF light = darkMode ? RGB(50, 50, 50) : RGB(198, 198, 198);
+    const COLORREF bg = darkMode ? RGB(40, 40, 40) : RGB(225, 225, 225);
 
-    CRect rcLeft = rc;
-    rcLeft.right = static_cast<int>(rcLeft.left + rc.Width() * fraction);
+    const auto drawSegment = [&](CRect segment, const COLORREF edge, const COLORREF fill)
+    {
+        if (segment.left >= segment.right) return;
+        pdc->Draw3dRect(segment, light, edge);
+        segment.Deflate(1, 1);
+        if (segment.left < segment.right) pdc->FillSolidRect(segment, fill);
+    };
 
-    CRect rcRight = rc;
-    rcRight.left = rcLeft.right;
-
-    if (rcLeft.right > rcLeft.left)
-    {
-        pdc->Draw3dRect(rcLeft, light, dark);
-    }
-    rcLeft.Deflate(1, 1);
-    if (rcLeft.right > rcLeft.left)
-    {
-        pdc->FillSolidRect(rcLeft, color);
-    }
-
-    if (rcRight.right > rcRight.left)
-    {
-        pdc->Draw3dRect(rcRight, light, light);
-    }
-    rcRight.Deflate(1, 1);
-    if (rcRight.right > rcRight.left)
-    {
-        pdc->FillSolidRect(rcRight, bg);
-    }
+    const int split = static_cast<int>(rc.left + rc.Width() * fraction);
+    drawSegment(CRect(rc.left, rc.top, split, rc.bottom), dark, color);
+    drawSegment(CRect(split, rc.top, rc.right, rc.bottom), light, bg);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -391,28 +355,6 @@ COLORREF CWdsListControl::GetHighlightTextColor() const
     return DarkMode::IsDarkModeActive() ? RGB(255, 255, 255) : RGB(0, 0, 0);
 }
 
-COLORREF CWdsListControl::GetItemSelectionBackgroundColor(const int i) const
-{
-    const bool selected = (GetItemState(i, LVIS_SELECTED) & LVIS_SELECTED) != 0;
-    if (selected && IsFullRowSelection())
-    {
-        return GetHighlightColor();
-    }
-
-    return GetItemBackgroundColor(i);
-}
-
-COLORREF CWdsListControl::GetItemSelectionTextColor(const int i) const
-{
-    const bool selected = (GetItemState(i, LVIS_SELECTED) & LVIS_SELECTED) != 0;
-    if (selected && IsFullRowSelection())
-    {
-        return GetHighlightTextColor();
-    }
-
-    return DarkMode::SystemColor(COLOR_WINDOWTEXT);
-}
-
 int CWdsListControl::GetGeneralLeftIndent() const
 {
     return GENERAL_INDENT;
@@ -420,48 +362,27 @@ int CWdsListControl::GetGeneralLeftIndent() const
 
 CWdsListItem* CWdsListControl::GetItem(const int i) const
 {
-    if (i < 0 || i >= static_cast<int>(m_items.size()))
-    {
-        return nullptr;
-    }
-
-    return m_items[i];
+    return i >= 0 && i < GetItemCount() ? m_items[i] : nullptr;
 }
 
 int CWdsListControl::FindListItem(const CWdsListItem* item) const
 {
-    if (const auto it = m_itemMap.find(const_cast<CWdsListItem*>(item)); it != m_itemMap.end())
-    {
-        return it->second;
-    }
-    return -1;
+    const auto it = m_itemMap.find(item);
+    return it == m_itemMap.end() ? -1 : it->second;
 }
 
 void CWdsListControl::InitializeColors()
 {
-    // I try to find a good contrast to COLOR_WINDOW (usually white or light grey).
-    // This is a result of experiments.
-
-    constexpr double diff = 0.07; // Try to alter the brightness by diff.
-    constexpr double threshold = 1.04; // If result would be brighter, make color darker.
-
+    // Lighten alternating rows unless the background is already near white.
+    constexpr double step = 0.07;
+    constexpr double threshold = 1.04;
     m_windowColor = DarkMode::SystemColor(COLOR_WINDOW);
-
-    double b = CColorSpace::GetColorBrightness(m_windowColor);
-
-    if (b + diff > threshold)
-    {
-        b -= diff;
-    }
-    else
-    {
-        b += diff;
-        b = std::min<double>(b, 1.0);
-    }
+    const double brightness = CColorSpace::GetColorBrightness(m_windowColor);
+    const double stripe = brightness + step > threshold ? brightness - step : std::min(brightness + step, 1.0);
 
     m_stripeColor = DarkMode::IsHighContrastActive() ? m_windowColor :
         DarkMode::IsDarkModeActive() ? DarkMode::SystemColor(COLOR_WINDOWFRAME) :
-        CColorSpace::MakeBrightColor(m_windowColor, b);
+        CColorSpace::MakeBrightColor(m_windowColor, stripe);
 }
 
 LRESULT CWdsListControl::OnPaint(WPARAM, LPARAM)
@@ -531,24 +452,24 @@ void CWdsListControl::DrawItem(const LPDRAWITEMSTRUCT pdis)
             rcText.Deflate(TEXT_X_MARGIN, 0);
             const std::wstring s = item->GetText(subitem);
 
-            // Get the correct color in case of compressed or encrypted items
-            COLORREF textColor = item->GetItemTextColor();
-
-            // Except if the item is selected - in this case just use standard colors
+            // Selection colors take precedence over file and permission colors.
+            const bool highlight = (pdis->itemState & ODS_SELECTED) && IsFullRowSelection();
             COLORREF backColorSub = backColor;
-            if (pdis->itemState & ODS_SELECTED && IsFullRowSelection())
+            COLORREF textColor;
+            if (highlight)
             {
-                backColorSub = GetItemSelectionBackgroundColor(pdis->itemID);
-                textColor = GetItemSelectionTextColor(pdis->itemID);
+                const bool selected = (GetItemState(pdis->itemID, LVIS_SELECTED) & LVIS_SELECTED) != 0;
+                if (selected) backColorSub = GetHighlightColor();
+                textColor = selected ? GetHighlightTextColor() : DarkMode::SystemColor(COLOR_WINDOWTEXT);
             }
+            else textColor = item->GetItemTextColor();
 
             // Set the text color
             ScopedTextColor tc(&dcMem, textColor);
             ScopedBkColor backColorObj(&dcMem, backColorSub);
 
             // Draw the (sub)item text
-            DrawTextCache::Get().DrawTextCached(&dcMem, s, rcText, leftAlign, false,
-                !(pdis->itemState & ODS_SELECTED && IsFullRowSelection()));
+            DrawTextCache::Get().DrawTextCached(&dcMem, s, rcText, leftAlign, false, !highlight);
         }
 
         if (m_showGrid)
@@ -588,10 +509,7 @@ CRect CWdsListControl::GetWholeSubitemRect(const int item, const int subitem) co
     CRect rc;
     if (subitem == 0)
     {
-        // Special case column 0:
-        // If we did GetSubItemRect(item, 0, rc)
-        // and we have an icon list, then we would get the rectangle
-        // excluding the icon.
+        // The label bounds omit the icon. Recover the whole first column from its header width.
         HDITEM hditem = { .mask = HDI_WIDTH };
         GetHeader().GetItem(0, &hditem);
 
@@ -649,36 +567,22 @@ int CWdsListControl::GetSubItemWidth(CWdsListItem* item, const int subitem, CDC*
 
     int width;
     int dummy = rc.left;
-    if (item->DrawSubItem(subitem, pDC, rc, 0, &width, &dummy))
-    {
-        return width;
-    }
+    if (item->DrawSubItem(subitem, pDC, rc, 0, &width, &dummy)) return width;
 
-    const std::wstring s = item->GetText(subitem);
-    if (s.empty())
-    {
-        return 0;
-    }
-
-    return TEXT_X_MARGIN + pDC->GetTextExtent(s).cx;
+    const auto text = item->GetText(subitem);
+    return text.empty() ? 0 : TEXT_X_MARGIN + pDC->GetTextExtent(text).cx;
 }
-
-/////////////////////////////////////////////////////////////////////////////
-// Sorting functionality (merged from CSortingListControl)
 
 void CWdsListControl::LoadPersistentAttributes()
 {
-    // Fetch cast column count to avoid signed comparison warnings
+    // Fall back to the current control layout when the saved lists have a different column count.
     const auto columnCount = static_cast<size_t>(m_columnCount);
-
-    // Load default column order values from resource
     if (m_columnOrder->size() != columnCount)
     {
         m_columnOrder->resize(columnCount);
         GetColumnOrder(*m_columnOrder);
     }
 
-    // Load default column width values from resource
     if (m_columnWidths->size() != columnCount)
     {
         m_columnWidths->resize(columnCount, 0);
@@ -688,7 +592,7 @@ void CWdsListControl::LoadPersistentAttributes()
         }
     }
 
-    // Set based on persisted values
+    // Apply the resolved column order and widths.
     SetColumnOrder(*m_columnOrder);
     for (const auto [i, width] : std::views::enumerate(*m_columnWidths))
     {
@@ -812,6 +716,11 @@ void CWdsListControl::SetSorting(const int sortColumn, const bool ascending)
     m_sorting.subitem1 = ColumnToSubItem(sortColumn);
 }
 
+void CWdsListControl::ReindexItems(const int first)
+{
+    for (int i = first; i < GetItemCount(); ++i) m_itemMap[m_items[i]] = i;
+}
+
 void CWdsListControl::InsertListItem(const int i, std::span<CWdsListItem* const> items)
 {
     if (items.empty()) return;
@@ -820,13 +729,10 @@ void CWdsListControl::InsertListItem(const int i, std::span<CWdsListItem* const>
 
     SelectionPreserver preserve(this);
 
-    m_items.insert(m_items.begin() + i, items.begin(), items.end());
-    const int itemCount = static_cast<int>(m_items.size());
+    m_items.insert_range(m_items.begin() + i, items);
+    const int itemCount = GetItemCount();
 
-    for (const auto [offset, item] : std::views::enumerate(std::span(m_items).subspan(i)))
-    {
-        m_itemMap[item] = static_cast<int>(i + offset);
-    }
+    ReindexItems(i);
 
     SetItemCountEx(itemCount, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
     RedrawItems(i, itemCount - 1);
@@ -836,42 +742,26 @@ void CWdsListControl::InsertSortedListItems(std::span<CWdsListItem* const> items
 {
     if (items.empty()) return;
 
-    auto sorted = items | std::ranges::to<std::vector>();
-    const auto compare = [this](const CWdsListItem* first, const CWdsListItem* second)
-    {
-        return first->CompareSort(second, m_sorting) < 0;
-    };
-    std::ranges::stable_sort(sorted, compare);
-
+    // Sort only the new rows and retain the original event order for autoscroll.
     SelectionPreserver preserve(this);
     const auto oldSize = m_items.size();
-    m_items.insert(m_items.end(), sorted.begin(), sorted.end());
-    std::inplace_merge(m_items.begin(), m_items.begin() + oldSize, m_items.end(), compare);
-    for (const auto [i, item] : std::views::enumerate(m_items)) m_itemMap[item] = static_cast<int>(i);
+    m_items.append_range(items);
+    std::ranges::stable_sort(std::span(m_items).subspan(oldSize), std::cref(m_sorting));
+    std::inplace_merge(m_items.begin(), m_items.begin() + oldSize, m_items.end(), std::cref(m_sorting));
+    ReindexItems();
     SetItemCountEx(GetItemCount(), LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
     Invalidate();
     UpdateSortIndicator();
 }
 
-/*
- * Sorts the list control's items and updates the header to display the correct sorting indicator.
- * This method reorders the list control's items based on the current sorting column and direction.
- * It then updates the header control by using native Windows header flags (HDF_SORTUP and HDF_SORTDOWN)
- * to display a platform-consistent sorting arrow.
- */
+// Restore selection by item identity after the sorted rows have their new indices.
 void CWdsListControl::SortItems()
 {
     SelectionPreserver preserve(this);
 
-    std::ranges::stable_sort(m_items, [this](const CWdsListItem* item1, const CWdsListItem* item2)
-    {
-        return item1->CompareSort(item2, m_sorting) < 0;
-    });
+    std::ranges::stable_sort(m_items, std::cref(m_sorting));
 
-    for (const auto [i, item] : std::views::enumerate(m_items))
-    {
-        m_itemMap[item] = static_cast<int>(i);
-    }
+    ReindexItems();
 
     Invalidate();
     UpdateSortIndicator();
@@ -1035,14 +925,12 @@ void CWdsListControl::OnHdnDividerdblclick(NMHDR* pNMHDR, LRESULT* pResult)
     const int column = reinterpret_cast<LPNMHEADER>(pNMHDR)->iItem;
     const int subitem = ColumnToSubItem(column);
 
-    // fetch size of rendered column header text
-    // temporarily insert a false column so the final column does
-    // not autosize to fit the whole control width
+    // Give the final column a neighbor so header autosizing measures text instead of filling the viewport.
     const ScopedRedrawPause lock(this);
-    const int falseColumn = InsertColumn(m_columnCount + 1, L"");
+    const int temporaryColumn = InsertColumn(m_columnCount + 1, L"");
     SetColumnWidth(column, LVSCW_AUTOSIZE_USEHEADER);
     int width = GetColumnWidth(column);
-    DeleteColumn(falseColumn);
+    DeleteColumn(temporaryColumn);
 
     CClientDC dc(this);
     GdiObjectSelection sofont(&dc, GetFont());
@@ -1122,11 +1010,8 @@ void CWdsListControl::OnDestroy()
     CallDefaultHandler();
 }
 
-LRESULT CWdsListControl::OnSelectionChanged(const WPARAM wParam, const LPARAM lParam)
+LRESULT CWdsListControl::OnSelectionChanged(WPARAM, LPARAM)
 {
-    UNREFERENCED_PARAMETER(wParam);
-    UNREFERENCED_PARAMETER(lParam);
-
     m_selectionChangePending = false;
     CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_SELECTION_REFRESH);
 
@@ -1137,15 +1022,12 @@ void CWdsListControl::RemoveListItem(const int i, const int c)
 {
     if (c <= 0) return;
 
-    int itemCount = GetItemCount();
-    assert(i >= 0 && i < itemCount);
-    assert(i + c <= itemCount);
+    assert(i >= 0 && i < GetItemCount());
+    assert(i + c <= GetItemCount());
 
+    // Keep owned rows alive until the selection guard finishes remapping the remaining rows.
     std::vector<std::unique_ptr<CWdsListItem>> removedItems;
-    if (m_ownsItems)
-    {
-        removedItems.reserve(c);
-    }
+    if (m_ownsItems) removedItems.reserve(c);
 
     SelectionPreserver preserve(this);
 
@@ -1153,29 +1035,17 @@ void CWdsListControl::RemoveListItem(const int i, const int c)
     {
         GetIconHandler()->ForgetAsyncShellInfoLookup(item);
         m_itemMap.erase(item);
-        if (m_ownsItems)
-        {
-            removedItems.emplace_back(item);
-        }
+        if (m_ownsItems) removedItems.emplace_back(item);
     }
 
     m_items.erase(m_items.begin() + i, m_items.begin() + i + c);
 
-    itemCount -= c;
-    for (const auto [offset, item] : std::views::enumerate(std::span(m_items).subspan(i)))
-    {
-        m_itemMap[item] = static_cast<int>(i + offset);
-    }
+    const int itemCount = GetItemCount();
+    ReindexItems(i);
 
     SetItemCountEx(itemCount, LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
-    if (i < itemCount)
-    {
-        RedrawItems(i, itemCount - 1);
-    }
-    else
-    {
-        Invalidate();
-    }
+    if (i < itemCount) RedrawItems(i, itemCount - 1);
+    else Invalidate();
 }
 
 void CWdsListControl::RemoveListItems(const std::function<bool(CWdsListItem*)>& shouldRemove)
@@ -1184,7 +1054,7 @@ void CWdsListControl::RemoveListItems(const std::function<bool(CWdsListItem*)>& 
     SelectionPreserver preserve(this);
 
     // Compact rows once, keeping removed objects alive until selection has been restored.
-    std::erase_if(m_items, [&](CWdsListItem* item)
+    const auto removed = std::erase_if(m_items, [&](CWdsListItem* item)
     {
         if (!shouldRemove(item)) return false;
         GetIconHandler()->ForgetAsyncShellInfoLookup(item);
@@ -1192,7 +1062,7 @@ void CWdsListControl::RemoveListItems(const std::function<bool(CWdsListItem*)>& 
         if (m_ownsItems) removedItems.emplace_back(item);
         return true;
     });
-    for (const auto [i, item] : std::views::enumerate(m_items)) m_itemMap[item] = static_cast<int>(i);
+    if (removed) ReindexItems();
     SetItemCountEx(GetItemCount(), LVSICF_NOINVALIDATEALL | LVSICF_NOSCROLL);
     Invalidate();
 }
