@@ -20,7 +20,7 @@ struct RemoteInterrupted {};
 
 static bool RemoteIsInterrupted(BlockingQueue<CItem*>* queue, const CProgressDlg* progress)
 {
-    return queue != nullptr && queue->IsPauseOrCancelRequested() || progress != nullptr && progress->IsCancelled();
+    return (queue && queue->IsPauseOrCancelRequested()) || (progress && progress->IsCancelled());
 }
 
 static std::string RemoteHex(const std::span<const BYTE> bytes)
@@ -71,7 +71,8 @@ struct RemoteHttpState
 
     void Wait(const BOOL started, BlockingQueue<CItem*>* queue, const CProgressDlg* progress)
     {
-        RemoteCheck(started || GetLastError() == ERROR_IO_PENDING, GetLastError());
+        const DWORD startError = started ? ERROR_SUCCESS : GetLastError();
+        RemoteCheck(started || startError == ERROR_IO_PENDING, startError);
         const auto deadline = GetTickCount64() + 30000;
         while (WaitForSingleObject(ready, 50) == WAIT_TIMEOUT)
         {
@@ -144,11 +145,11 @@ static RemoteResponse RemoteRequest(StorageSource& source, const std::wstring& e
     // Close asynchronous requests on pause/cancel before releasing their callback state and buffers.
     if (RemoteIsInterrupted(queue, progress)) throw RemoteInterrupted{};
     const auto url = RemoteEndpoint(endpoint, true);
-    const std::wstring host(url.lpszHostName, url.dwHostNameLength);
+    const std::wstring_view host(url.lpszHostName, url.dwHostNameLength);
     const auto connection = source.transport->Connect(endpoint);
     RemoteHttpState state;
     RemoteCheck(state.ready != nullptr && state.closed != nullptr, GetLastError());
-    std::array<char, 16384> buffer{};
+    std::array<char, 16384> buffer;
     const auto closeRequest = [&state](HINTERNET handle)
     {
         WinHttpCloseHandle(handle);
@@ -172,12 +173,13 @@ static RemoteResponse RemoteRequest(StorageSource& source, const std::wstring& e
     if (source.transport->basic && !credentials.user.empty()) WinHttpSetCredentials(active,
         WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_BASIC, credentials.user.c_str(),
         credentials.secret.c_str(), nullptr);
+    const auto payloadSize = static_cast<DWORD>(payload.size());
     RemoteResponse response;
     for (unsigned attempt = 0;; ++attempt)
     {
         state.Wait(WinHttpSendRequest(active, headers.c_str(), static_cast<DWORD>(headers.size()),
-            payload.empty() ? nullptr : const_cast<char*>(payload.data()), static_cast<DWORD>(payload.size()),
-            static_cast<DWORD>(payload.size()), context), queue, progress);
+            payload.empty() ? nullptr : const_cast<char*>(payload.data()), payloadSize, payloadSize, context),
+                    queue, progress);
         state.Wait(WinHttpReceiveResponse(active, nullptr), queue, progress);
         DWORD size = sizeof(response.status);
         RemoteCheck(WinHttpQueryHeaders(active, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
@@ -210,14 +212,13 @@ static RemoteResponse RemoteRequest(StorageSource& source, const std::wstring& e
     };
     response.errorCode = header(WINHTTP_QUERY_CUSTOM, L"x-ms-error-code");
     response.contentType = header(WINHTTP_QUERY_CONTENT_TYPE, WINHTTP_HEADER_NAME_BY_INDEX);
+    const size_t limit = response.status >= 400 ? 64 * 1024 : (response.status == 207 ? 64u : 16u) * 1024 * 1024;
     for (;;)
     {
         if (RemoteIsInterrupted(queue, progress)) throw RemoteInterrupted{};
         state.Wait(WinHttpReadData(active, buffer.data(), static_cast<DWORD>(buffer.size()), nullptr), queue, progress);
         if (state.count == 0) break;
-        const size_t limit = response.status >= 400 ? 64 * 1024 :
-            (response.status == 207 ? 64u : 16u) * 1024 * 1024;
-        if (response.body.size() + state.count > limit && response.status >= 400) break;
+        if (response.status >= 400 && response.body.size() + state.count > limit) break;
         RemoteCheck(response.body.size() + state.count <= limit, ERROR_DS_SIZELIMIT_EXCEEDED);
         response.body.append(buffer.data(), state.count);
     }
@@ -236,7 +237,11 @@ static void RemoteStatus(const RemoteResponse& response, const DWORD expected)
     if (response.status == expected) return;
     std::wstring detail = response.errorCode;
     const auto body = RemoteErrorBody(response.body);
-    if (!body.empty()) detail += (detail.empty() ? L"" : L": ") + body;
+    if (!body.empty())
+    {
+        if (!detail.empty()) detail += L": ";
+        detail += body;
+    }
     for (auto& c : detail) if (c < 32 || c == 127) c = L' ';
     if (detail.size() > 1024) detail.resize(1024);
     RemoteStatus(response.status, expected, detail);
@@ -303,8 +308,9 @@ struct RemoteXml
     const RemoteXml* Child(const std::wstring_view local, const std::wstring_view ns = {}) const
     {
         const RemoteXml* found = nullptr;
-        for (const auto& child : children) if (child.name == local && child.space == ns)
+        for (const auto& child : children)
         {
+            if (child.name != local || child.space != ns) continue;
             RemoteCheck(found == nullptr);
             found = &child;
         }
@@ -333,7 +339,8 @@ static RemoteXml RemoteReadXml(const std::string& body, BlockingQueue<CItem*>* q
         bool completed = false;
         if (node == XmlNodeType_Element)
         {
-            RemoteCheck(++count <= 1000000, ERROR_DS_SIZELIMIT_EXCEEDED);
+            // Limit both the number of elements and the depth of the current XML tree.
+            RemoteCheck(++count <= 1'000'000, ERROR_DS_SIZELIMIT_EXCEEDED);
             RemoteCheck(stack.size() <= 32);
             auto& element = stack.back()->children.emplace_back();
             const wchar_t* value = nullptr;
@@ -365,7 +372,7 @@ static RemoteXml RemoteReadXml(const std::string& body, BlockingQueue<CItem*>* q
             stack.back()->text.append(value, length);
         }
 
-        // Hand each completed entry to its consumer so a large listing never accumulates in memory.
+        // In streaming mode release each completed child of the document root after delivery.
         if (completed && each && stack.size() == 2)
         {
             each(stack.back()->children.back());
@@ -382,11 +389,11 @@ static std::wstring RemoteErrorBody(const std::string& body)
     try
     {
         if (body.empty()) return {};
-        const auto document = RemoteReadXml(body, nullptr, nullptr);
+        const auto document = RemoteReadXml(body, nullptr);
         const auto* code = document.Child(L"Code", document.space);
         const auto* message = document.Child(L"Message", document.space);
-        return (code ? code->text : L"") + std::wstring(code && message ? L": " : L"") +
-            (message ? message->text : L"");
+        if (!code) return message ? message->text : std::wstring{};
+        return message ? code->text + L": " + message->text : code->text;
     }
     catch (const RemoteFailure&) { return {}; }
 }
@@ -396,8 +403,9 @@ static ULONGLONG RemoteSize(const RemoteXml* element)
     RemoteCheck(element != nullptr);
     const auto number = RemoteUtf8(element->text);
     ULONGLONG size = 0;
-    const auto parsed = std::from_chars(number.data(), number.data() + number.size(), size);
-    RemoteCheck(parsed.ec == std::errc{} && parsed.ptr == number.data() + number.size());
+    const auto end = number.data() + number.size();
+    const auto [next, error] = std::from_chars(number.data(), end, size);
+    RemoteCheck(error == std::errc{} && next == end);
     return size;
 }
 
@@ -443,10 +451,14 @@ FinderRemote::Page FinderRemote::ReadS3Page(const bool recursive, const unsigned
         const auto* key = object.Child(entry.directory ? L"Prefix" : L"Key", document.space);
         RemoteCheck(key != nullptr);
 
-        // Listings form-encode keys: a literal plus arrives escaped and a bare plus is a space.
-        std::wstring encoded = key->text;
-        std::ranges::replace(encoded, L'+', L' ');
-        entry.key = RemoteDecode(encoded);
+        // In an S3 listing a bare plus represents a space. Encoded plus signs stay literal.
+        if (const auto plus = key->text.find(L'+'); plus != std::wstring::npos)
+        {
+            auto encoded = key->text;
+            std::replace(encoded.begin() + plus, encoded.end(), L'+', L' ');
+            entry.key = RemoteDecode(encoded);
+        }
+        else entry.key = RemoteDecode(key->text);
         RemoteCheck(!entry.key.empty() && RemoteUtf8(entry.key).size() <= 1024 &&
             entry.key.starts_with(m_target.prefix) && page.entries.size() < 1000);
         const auto* size = object.Child(L"Size", document.space);
@@ -466,7 +478,7 @@ FinderRemote::Page FinderRemote::ReadS3Page(const bool recursive, const unsigned
                     &time.wDay, &time.wHour, &time.wMinute, &time.wSecond) == 6 &&
                 SystemTimeToFileTime(&time, &entry.modified));
         }
-        RemoteCheck(recursive || entry.key.substr(m_target.prefix.size()).find(L'/') == std::wstring::npos);
+        RemoteCheck(recursive || entry.key.find(L'/', m_target.prefix.size()) == std::wstring::npos);
         page.entries.push_back(std::move(entry));
     }
     return page;
@@ -476,12 +488,13 @@ static std::wstring RemoteEncodePath(const std::wstring_view path)
 {
     // Preserve literal object-key components that an HTTP client would otherwise treat as navigation.
     std::string encoded;
+    encoded.reserve(path.size());
     bool first = true;
     for (const auto part : std::views::split(path, L'/'))
     {
         if (!first) encoded += '/';
         first = false;
-        const std::wstring_view component(part.begin(), part.end());
+        const std::wstring_view component(part);
         if (component == L".") encoded += "%2E";
         else if (component == L"..") encoded += "%2E%2E";
         else encoded += RemoteEncode(component);
@@ -550,7 +563,7 @@ static RemoteAzureSpec RemoteAzureAuthorize(StorageSource& source, const RemoteT
         std::set<std::wstring> fields;
         for (const auto part : std::views::split(sas, L'&'))
         {
-            const std::wstring_view field(part.begin(), part.end());
+            const std::wstring_view field(part);
             const auto equal = field.find(L'=');
             RemoteCheck(equal != field.npos);
             const std::wstring name(field.substr(0, equal));
@@ -606,6 +619,7 @@ FinderRemote::Page FinderRemote::ReadAzurePage(const bool recursive, const bool 
     const auto* marker = document.Child(L"NextMarker");
     RemoteCheck(blobs != nullptr && marker != nullptr && blobs->children.size() <= 1000);
     Page page;
+    page.entries.reserve(blobs->children.size());
     for (const auto& blob : blobs->children)
     {
         RemoteCheck(blob.name == L"Blob" || blob.name == L"BlobPrefix");
@@ -616,9 +630,12 @@ FinderRemote::Page FinderRemote::ReadAzurePage(const bool recursive, const bool 
         entry.directory = blob.name == L"BlobPrefix";
         RemoteCheck(entry.key.starts_with(prefix) && (!recursive || !entry.directory));
         const auto* properties = blob.Child(L"Properties");
-        if (entry.directory && properties != nullptr && properties->Child(L"Last-Modified") != nullptr)
-            entry.modified = RemoteTime(properties->Child(L"Last-Modified"));
-        if (!entry.directory)
+        if (entry.directory)
+        {
+            if (properties)
+                if (const auto* modified = properties->Child(L"Last-Modified")) entry.modified = RemoteTime(modified);
+        }
+        else
         {
             RemoteCheck(properties != nullptr);
             const auto* type = properties->Child(L"ResourceType");
@@ -626,25 +643,26 @@ FinderRemote::Page FinderRemote::ReadAzurePage(const bool recursive, const bool 
             if (!entry.directory) entry.size = RemoteSize(properties->Child(L"Content-Length"));
             entry.modified = RemoteTime(properties->Child(L"Last-Modified"));
         }
-        if (recursive)
-        {
-            // Retain the selected concrete directory, but never include a similarly named sibling blob.
-            if (probe && !(entry.directory && entry.key == prefix)) continue;
-        }
-        else if (entry.directory)
+        // A recursive probe accepts only the selected concrete directory.
+        if (recursive && probe && (!entry.directory || entry.key != prefix)) continue;
+        if (!recursive && entry.directory)
         {
             if (entry.key.ends_with(L'/')) entry.key.pop_back();
-            if (entry.key + L"/" == m_target.prefix) continue;
+            if (m_target.prefix.size() == entry.key.size() + 1 && m_target.prefix.ends_with(L'/') &&
+                m_target.prefix.starts_with(entry.key)) continue;
         }
         RemoteCheck(recursive || entry.key.starts_with(m_target.prefix) &&
-            entry.key.substr(m_target.prefix.size()).find(L'/') == std::wstring::npos);
+            entry.key.find(L'/', m_target.prefix.size()) == std::wstring::npos);
         page.entries.push_back(std::move(entry));
     }
     page.nextToken = marker->text;
 
     // A concrete directory sorts first among names sharing its text, so one result finds it without its siblings.
     if (recursive && !probe && m_token.empty() && m_target.prefix.ends_with(L'/'))
-        page.entries.append_range(ReadAzurePage(true, true).entries);
+    {
+        auto probePage = ReadAzurePage(true, true);
+        page.entries.append_range(probePage.entries | std::views::as_rvalue);
+    }
     return page;
 }
 
@@ -677,13 +695,12 @@ FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
         if (item.name != L"response" || item.space != L"DAV:") return;
         const auto* href = item.Child(L"href", L"DAV:");
         RemoteCheck(href != nullptr);
-        std::wstring address = href->text;
-        if (address.starts_with(L'/')) address = m_target.endpoint + address;
-        const auto identity = StorageSource::Parse(address);
+        auto identity = href->text.starts_with(L'/') ? StorageSource::Parse(m_target.endpoint + href->text) :
+            StorageSource::Parse(href->text);
         RemoteCheck(identity && identity->SameConnection(m_target) && seen.insert(identity->prefix).second);
         if (const auto* status = item.Child(L"status", L"DAV:")) RemoteStatus(RemoteDavStatus(status), 200);
         Entry entry;
-        entry.key = identity->prefix;
+        entry.key = std::move(identity->prefix);
         bool hasType = false, hasSize = false;
         for (const auto& propstat : item.children)
         {
@@ -703,10 +720,9 @@ FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
             }
             if (const auto* tag = properties->Child(L"getetag", L"DAV:"))
             {
-                // A weak tag names the same version as its strong form, which a later listing may report instead.
-                // Only a tag of plain printable characters can be sent back to guard a deletion.
-                const std::wstring_view opaque = std::wstring_view(tag->text).starts_with(L"W/") ?
-                    std::wstring_view(tag->text).substr(2) : std::wstring_view(tag->text);
+                // Compare tag contents without the weakness marker. Preserve the original for conditional requests.
+                std::wstring_view opaque = tag->text;
+                if (opaque.starts_with(L"W/")) opaque.remove_prefix(2);
                 entry.index = XXH3_64bits(opaque.data(), opaque.size() * sizeof(wchar_t));
                 if (opaque.size() >= 2 && opaque.front() == L'"' && opaque.back() == L'"' &&
                     std::ranges::all_of(opaque.substr(1, opaque.size() - 2),
@@ -720,7 +736,7 @@ FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
         if (entry.directory)
         {
             entry.size = 0;
-            if (!entry.key.empty() && entry.key.ends_with(L'/')) entry.key.pop_back();
+            if (entry.key.ends_with(L'/')) entry.key.pop_back();
             if (entry.key + L"/" == m_target.prefix || entry.key.empty() && m_target.prefix.empty())
             {
                 RemoteCheck(!self);
@@ -731,7 +747,7 @@ FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
             }
         }
         RemoteCheck(entry.key.starts_with(m_target.prefix) && entry.key.size() > m_target.prefix.size() &&
-            entry.key.substr(m_target.prefix.size()).find(L'/') == std::wstring::npos);
+            entry.key.find(L'/', m_target.prefix.size()) == std::wstring::npos);
         page.entries.push_back(std::move(entry));
     });
     RemoteCheck(document.name == L"multistatus" && document.space == L"DAV:" && self);
@@ -849,17 +865,22 @@ bool FinderRemote::FindFile(const CItem* item)
     m_result = {};
     m_published = false;
 
-    // Queued directories do not each wait out a connection that keeps failing.
-    const auto target = StorageSource::Parse(item->GetPath());
+    // Stop issuing listings after repeated connection failures.
+    const auto path = item->GetPath();
+    auto target = StorageSource::Parse(path);
     const bool offline = m_source != nullptr && m_source->failures >= 3;
     if (!target || m_source == nullptr || offline)
     {
-        m_result = { ScanOutcome::ConnectionError, item->GetPath() + L": " +
+        m_result = { ScanOutcome::ConnectionError, path + L": " +
             TranslateError(offline ? ERROR_UNEXP_NET_ERR : ERROR_INVALID_NAME) };
         return false;
     }
-    m_target = *target;
-    m_entries.clear(); m_position = 0; m_token.clear(); m_tokens.clear(); m_directories.clear(); m_more = true;
+    m_target = std::move(*target);
+    m_entries.clear(); m_position = 0;
+    m_more = true;
+    m_token.clear();
+    m_tokens.clear();
+    m_directories.clear();
     return FindNext();
 }
 
@@ -899,8 +920,8 @@ bool FinderRemote::FindNext()
     catch (const RemoteFailure& failure)
     {
         if (failure.retry) ++m_source->failures;
-        m_result = { m_published ? ScanOutcome::Partial : failure.missing ? ScanOutcome::Missing :
-            ScanOutcome::ConnectionError, m_target.ToString() + L": " + failure.message };
+        const auto failureType = failure.missing ? ScanOutcome::Missing : ScanOutcome::ConnectionError;
+        m_result = { m_published ? ScanOutcome::Partial : failureType, m_target.ToString() + L": " + failure.message };
         return false;
     }
     catch (const std::exception&)
@@ -912,8 +933,10 @@ bool FinderRemote::FindNext()
 
 std::wstring FinderRemote::GetFilePath() const
 {
+    const auto& entry = Current();
     auto target = m_target;
-    target.prefix = Current().key + (Current().directory ? L"/" : L"");
+    target.prefix = entry.key;
+    if (entry.directory) target.prefix += L'/';
     return target.ToString();
 }
 
@@ -921,6 +944,7 @@ static std::optional<std::string> RemoteXmlKey(const std::wstring& key)
 {
     if (key.contains(L'\uFFFE') || key.contains(L'\uFFFF')) return {};
     std::string result;
+    result.reserve(key.size());
     for (const unsigned char c : RemoteUtf8(key))
     {
         if (c < 32 && c != 9 && c != 10 && c != 13) return {};
@@ -944,7 +968,7 @@ static bool RemoteS3DeleteBatch(StorageSource& source, const RemoteTarget& targe
     {
         const auto key = RemoteXmlKey(object);
         if (!key) return false;
-        body += "<Object><Key>" + *key + "</Key></Object>";
+        body.append("<Object><Key>").append(*key).append("</Key></Object>");
     }
     body += "</Delete>";
     const auto response = RemoteS3Request(source, target, L"POST", L"/" + target.bucket, "delete=", nullptr,
@@ -954,8 +978,7 @@ static bool RemoteS3DeleteBatch(StorageSource& source, const RemoteTarget& targe
     RemoteStatus(response, 200);
     const auto document = RemoteReadXml(response.body, nullptr, progress);
     RemoteCheck(document.name == L"DeleteResult");
-    std::unordered_set<std::wstring> pending;
-    for (const auto& object : objects) pending.insert(object);
+    std::unordered_set<std::wstring_view> pending(std::from_range, objects);
     std::wstring errors;
     for (const auto& result : document.children)
     {
@@ -985,7 +1008,7 @@ static bool RemoteAzureDeleteBatch(StorageSource& source, const RemoteTarget& ta
         bool writable = false;
         for (const auto part : std::views::split(sas, L'&'))
         {
-            const std::wstring_view field(part.begin(), part.end());
+            const std::wstring_view field(part);
             if (field.starts_with(L"sp=")) writable = RemoteDecode(field.substr(3)).contains(L'w');
         }
         if (!writable) return false;

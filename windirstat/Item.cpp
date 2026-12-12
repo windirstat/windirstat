@@ -1262,25 +1262,25 @@ void CItem::UpdateStatsFromDisk()
 void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
 {
     // Build the hierarchy directly from flat pages without scheduling synthetic prefixes for network reads.
-    std::unordered_map<std::wstring, CItem*> directories{ { L"", this } };
+    std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> directories{ { L"", this } };
     std::unique_ptr<ScanBatch> batch;
     CItem* batchParent = nullptr;
     finder.UseFlatListing(true);
     for (bool found = finder.FindFile(this); found; found = finder.FindNext())
     {
         queue->WaitIfSuspended();
-        const std::wstring relative = finder.GetRelativeKey();
+        const auto relative = finder.GetRelativeKey();
         size_t start = 0;
         CItem* parent = this;
         for (size_t slash = relative.find(L'/'); slash != relative.npos; slash = relative.find(L'/', start))
         {
-            const auto prefix = relative.substr(0, slash + 1);
+            const auto prefix = std::wstring_view(relative).substr(0, slash + 1);
             if (const auto foundDirectory = directories.find(prefix); foundDirectory != directories.end())
                 parent = foundDirectory->second;
             else
             {
                 auto* child = CItem::Create(IT_DIRECTORY,
-                    StorageSource::EscapeName(relative.substr(start, slash - start)));
+                    StorageSource::EscapeName(prefix.substr(start, slash - start)));
                 child->SetAttributes(FILE_ATTRIBUTE_DIRECTORY);
                 ScanBatch directoryBatch(parent, queue);
                 directoryBatch.Add(child);
@@ -1296,8 +1296,8 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
             if (start == relative.size()) parent->UpwardUpdateLastChange(finder.GetLastWriteTime());
             else
             {
-                const auto prefix = relative + L"/";
-                auto [entry, inserted] = directories.try_emplace(prefix, nullptr);
+                auto prefix = std::wstring(relative) + L"/";
+                auto [entry, inserted] = directories.try_emplace(std::move(prefix), nullptr);
                 if (inserted)
                 {
                     auto* child = CItem::Create(IT_DIRECTORY, StorageSource::EscapeName(finder.GetFileName()));

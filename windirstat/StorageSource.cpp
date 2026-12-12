@@ -18,35 +18,45 @@ void RemoteCheck(const bool success, const DWORD error)
 std::string RemoteUtf8(const std::wstring_view value)
 {
     if (value.empty()) return {};
-    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
-        static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    const int length = static_cast<int>(value.size());
+    const int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length,
+        nullptr, 0, nullptr, nullptr);
     RemoteCheck(size > 0);
-    std::string result(size, '\0');
-    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), static_cast<int>(value.size()),
-        result.data(), size, nullptr, nullptr);
+    std::string result;
+    result.resize_and_overwrite(size, [&](char* buffer, size_t) noexcept
+    {
+        return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(), length, buffer, size, nullptr, nullptr);
+    });
+    RemoteCheck(!result.empty());
     return result;
 }
 
 std::wstring RemoteWide(const std::string_view value)
 {
     if (value.empty()) return {};
-    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
-        static_cast<int>(value.size()), nullptr, 0);
+    const int length = static_cast<int>(value.size());
+    const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), length, nullptr, 0);
     RemoteCheck(size > 0);
-    std::wstring result(size, L'\0');
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(),
-        static_cast<int>(value.size()), result.data(), size);
+    std::wstring result;
+    result.resize_and_overwrite(size, [&](wchar_t* buffer, size_t) noexcept
+    {
+        return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value.data(), length, buffer, size);
+    });
+    RemoteCheck(!result.empty());
     return result;
 }
 
 std::string RemoteEncode(const std::wstring_view value)
 {
     constexpr char hex[] = "0123456789ABCDEF";
+    const auto bytes = RemoteUtf8(value);
     std::string result;
-    for (const unsigned char c : RemoteUtf8(value))
+    result.reserve(bytes.size());
+    for (const unsigned char c : bytes)
     {
-        if (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
-            c == '-' || c == '_' || c == '.' || c == '~') result += c;
+        const bool unreserved = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '~';
+        if (unreserved) result += c;
         else { result += '%'; result += hex[c >> 4]; result += hex[c & 15]; }
     }
     return result;
@@ -61,16 +71,18 @@ std::wstring RemoteDecode(const std::wstring_view value)
         if (c >= 'A' && c <= 'F') return c - 'A' + 10;
         return -1;
     };
-    std::string result;
-    const std::string bytes = RemoteUtf8(value);
+    std::string bytes = RemoteUtf8(value);
+    size_t written = 0;
     for (size_t i = 0; i < bytes.size(); ++i)
     {
-        if (bytes[i] != '%') { result += bytes[i]; continue; }
-        RemoteCheck(i + 2 < bytes.size() && hex(bytes[i + 1]) >= 0 && hex(bytes[i + 2]) >= 0);
-        result += static_cast<char>((hex(bytes[i + 1]) << 4) | hex(bytes[i + 2]));
+        if (bytes[i] != '%') { bytes[written++] = bytes[i]; continue; }
+        RemoteCheck(i + 2 < bytes.size());
+        const int high = hex(bytes[i + 1]), low = hex(bytes[i + 2]);
+        RemoteCheck(high >= 0 && low >= 0);
+        bytes[written++] = static_cast<char>((high << 4) | low);
         i += 2;
     }
-    return RemoteWide(result);
+    return RemoteWide({ bytes.data(), written });
 }
 
 URL_COMPONENTS RemoteEndpoint(const std::wstring& endpoint, const bool allowPath)
@@ -90,9 +102,10 @@ std::wstring StorageSource::EscapeName(const std::wstring_view value, const bool
     // Keep Unicode readable while escaping characters with path, report, or display semantics.
     constexpr wchar_t hex[] = L"0123456789ABCDEF";
     std::wstring result;
+    result.reserve(value.size());
     for (const wchar_t c : value)
     {
-        if (c <= 32 || c == 127 || std::wstring_view(L"%\\|?&#\"").contains(c) || c == '/' && !keepSlash)
+        if (c <= 32 || c == 127 || std::wstring_view(L"%\\|?&#\"").contains(c) || (c == L'/' && !keepSlash))
         {
             result += L'%'; result += hex[(c >> 4) & 15]; result += hex[c & 15];
         }
@@ -117,13 +130,12 @@ std::wstring RemoteTarget::ToString() const
     if (protocol == RemoteProtocol::WebDav) return endpoint + L"/" + StorageSource::EscapeName(prefix, true);
     std::wstring result = (protocol == RemoteProtocol::Azure ? L"azure://" + account + L"/" : L"s3://") +
         bucket + L"/" + StorageSource::EscapeName(prefix, true);
-    bool first = true;
-    for (const auto& [name, value] : { std::pair{L"region", region}, {L"endpoint", endpoint} })
+    wchar_t separator = L'?';
+    for (const auto [name, value] : { std::pair{L"region", std::wstring_view(region)}, {L"endpoint", endpoint} })
     {
         if (value.empty()) continue;
-        result += first ? L'?' : L'&';
-        first = false;
-        result += name; result += L'='; result += RemoteWide(RemoteEncode(value));
+        result += std::exchange(separator, L'&');
+        result.append(name).append(L"=").append_range(RemoteEncode(value));
     }
     return result;
 }
@@ -148,9 +160,10 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
             const auto offset = url.dwUrlPathLength ?
                 static_cast<size_t>(url.lpszUrlPath - address.data()) : path.size();
             target.protocol = RemoteProtocol::WebDav;
-            target.endpoint = url.nScheme == INTERNET_SCHEME_HTTPS ? L"https://" : L"http://";
+            const bool secure = url.nScheme == INTERNET_SCHEME_HTTPS;
+            target.endpoint = secure ? L"https://" : L"http://";
             target.endpoint += MakeLower(std::wstring(url.lpszHostName, url.dwHostNameLength));
-            if (url.nPort != (url.nScheme == INTERNET_SCHEME_HTTPS ? 443 : 80))
+            if (url.nPort != (secure ? INTERNET_DEFAULT_HTTPS_PORT : INTERNET_DEFAULT_HTTP_PORT))
                 target.endpoint += L":" + std::to_wstring(url.nPort);
             target.prefix = url.dwUrlPathLength ? RemoteDecode(std::wstring_view(url.lpszUrlPath + 1,
                 url.dwUrlPathLength - 1)) : std::wstring{};
@@ -158,19 +171,19 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
             [](wchar_t c) { return c < 32 || c == 127 || c == L'\\'; })) return {};
             for (const auto part : std::views::split(target.prefix, L'/'))
             {
-                const std::wstring_view component(part.begin(), part.end());
+                const std::wstring_view component(part);
                 if (component == L"." || component == L"..") return {};
             }
 
             // An encoded slash is not a directory boundary in a WebDAV resource name.
-            if (MakeLower(address.substr(offset)).contains(L"%2f")) return {};
+            if (path.find(L"%2f", offset) != path.npos || path.find(L"%2F", offset) != path.npos) return {};
             return target;
         }
         const bool azure = path.starts_with(L"azure://");
-        const size_t scheme = azure ? 8 : 5;
+        const auto scheme = azure ? std::wstring_view(L"azure://") : std::wstring_view(L"s3://");
         if (azure) target.protocol = RemoteProtocol::Azure;
         const auto [location, options] = SplitOptions(path);
-        auto address = location.substr(scheme);
+        auto address = location.substr(scheme.size());
         if (azure)
         {
             const auto slash = address.find(L'/');
@@ -189,22 +202,23 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
             c == '-' || !azure && c == '.'; })))
             return {};
         if (slash != address.npos) target.prefix = RemoteDecode(address.substr(slash + 1));
-        if ((azure ? target.prefix.size() : RemoteUtf8(target.prefix).size()) > 1024) return {};
-        std::set<std::wstring> seen;
-        if (!options.empty()) for (const auto part : std::views::split(options.substr(1), L'&'))
+        // S3 counts UTF-8 bytes. Azure checks the wide name length.
+        const size_t prefixLength = azure ? target.prefix.size() : RemoteUtf8(target.prefix).size();
+        if (prefixLength > 1024) return {};
+        if (options.empty()) return {};
+        for (const auto part : std::views::split(options.substr(1), L'&'))
         {
-            const std::wstring_view field(part.begin(), part.end());
+            const std::wstring_view field(part);
             const auto equal = field.find(L'=');
             if (equal == field.npos) return {};
-            const std::wstring name(field.substr(0, equal));
-            if (!seen.insert(name).second) return {};
-            const auto value = RemoteDecode(field.substr(equal + 1));
-            if (std::ranges::any_of(value, [](wchar_t c) { return c < 32 || c == 127; })) return {};
-            if (name == L"region" && !azure) target.region = value;
-            else if (name == L"endpoint") target.endpoint = value;
-            else return {};
+            const auto name = field.substr(0, equal);
+            auto* value = name == L"endpoint" ? &target.endpoint :
+                !azure && name == L"region" ? &target.region : nullptr;
+            if (value == nullptr || !value->empty()) return {};
+            *value = RemoteDecode(field.substr(equal + 1));
+            if (value->empty() || std::ranges::any_of(*value, [](wchar_t c) { return c < 32 || c == 127; })) return {};
         }
-        if (target.endpoint.empty() || !azure && target.region.empty()) return {};
+        if (target.endpoint.empty() || (!azure && target.region.empty())) return {};
         RemoteEndpoint(target.endpoint, azure);
         if (!std::ranges::all_of(target.region,
         [](wchar_t c) { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-'; })) return {};
@@ -230,9 +244,11 @@ std::wstring StorageSource::ItemPath(const CItem* item)
     for (const auto* part : parts | std::views::reverse)
     {
         result += part->GetNameView();
+        // Each stored component is already escaped. Only directory boundaries need a literal slash.
         if (part->IsTypeOrFlag(IT_DIRECTORY)) result += L'/';
     }
-    return result.append(options);
+    result.append(options);
+    return result;
 }
 
 static std::mutex remoteCredentialsMutex;
@@ -321,13 +337,13 @@ StorageSource::~StorageSource()
 std::shared_ptr<StorageSource> StorageSource::Open(const std::wstring_view path)
 {
     // Each scan or cleanup owns its credentials and transport for the duration of the operation.
-    const auto target = Parse(path);
+    auto target = Parse(path);
     if (!target) return {};
     auto source = std::make_shared<StorageSource>();
-    source->target = *target;
-    source->credentials = GetCredentials(*target);
-    source->capabilities.flatListing = target->protocol != RemoteProtocol::WebDav;
-    source->capabilities.batchDelete = target->protocol != RemoteProtocol::WebDav;
+    source->target = std::move(*target);
+    source->credentials = GetCredentials(source->target);
+    const bool objectStorage = source->target.protocol != RemoteProtocol::WebDav;
+    source->capabilities = { .flatListing = objectStorage, .batchDelete = objectStorage };
     source->transport = OpenRemoteTransport();
     return source;
 }

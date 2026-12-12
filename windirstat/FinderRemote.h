@@ -36,9 +36,12 @@ public:
     FILETIME GetDirectoryTime() const { return m_directoryTime; }
     std::wstring GetFilePath() const override;
     std::wstring_view GetFileName() const override { return m_name; }
-    std::wstring GetRelativeKey() const
-        { return Current().key.size() < m_target.prefix.size() ? L"" : Current().key.substr(m_target.prefix.size()); }
-    void SetEntryName(std::wstring name) { m_name = std::move(name); }
+    std::wstring_view GetRelativeKey() const
+    {
+        const std::wstring_view key = Current().key;
+        return key.substr(std::min(key.size(), m_target.prefix.size()));
+    }
+    void SetEntryName(std::wstring_view name) { m_name = name; }
     const ScanResult& GetResult() const noexcept override { return m_result; }
     void UseFlatListing(bool flat) noexcept { m_flat = flat; }
 

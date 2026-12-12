@@ -27,6 +27,7 @@ struct RemoteTarget
 struct RemoteCredentials
 {
     std::wstring user, secret, token;
+    bool IsComplete() const { return !user.empty() && !secret.empty(); }
 };
 
 struct StorageCapabilities
@@ -57,7 +58,7 @@ struct StorageSource
             path.starts_with(L"https://") || path.starts_with(L"http://");
     }
 
-    // Remote paths carry connection options after '?'; path logic operates on the address before it.
+    // Return the address and the complete options suffix, including its leading question mark.
     static std::pair<std::wstring_view, std::wstring_view> SplitOptions(const std::wstring_view path) noexcept
     {
         const auto query = (std::min)(path.find(L'?'), path.size());
