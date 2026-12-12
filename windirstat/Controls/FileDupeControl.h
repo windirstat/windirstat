@@ -22,6 +22,9 @@ public:
     void SortItems() override;
     void AfterDeleteAllItems() override;
 
+    auto GetDuplicateGroups() const { return m_childTracker | std::views::values; }
+
+private:
     using HashKey = std::pair<ULONGLONG, std::vector<BYTE>>;
     using HashTracker = std::map<HashKey, std::vector<CItem*>>;
     std::mutex m_trackerMutex;
@@ -35,9 +38,7 @@ public:
 
     SingleConsumerQueue<std::pair<CItemDupe*, CItemDupe*>> m_pendingListAdds;
 
-protected:
-
-    constexpr static ULONGLONG HashThreshold(const ITEMTYPE hashLevel)
+    static constexpr ULONGLONG HashThreshold(const ITEMTYPE hashLevel)
     {
         return
             hashLevel == ITHASH_SMALL ? 4ull * wds::Ki :

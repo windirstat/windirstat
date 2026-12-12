@@ -1567,7 +1567,7 @@ void CWinDirStatModel::OnCreateHardlink()
     std::vector<std::pair<CItem*, CItem*>> hardlinks;
     std::vector<CItem*> targets;
     // Choose a separate source within each hash group to preserve unrelated file contents.
-    for (const auto& group : CFileDupeControl::Get()->m_childTracker | std::views::values)
+    for (const auto& group : CFileDupeControl::Get()->GetDuplicateGroups())
     {
         CItem* source = nullptr;
         for (auto* item : selected)

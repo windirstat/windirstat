@@ -33,9 +33,9 @@ void CFileTopControl::ProcessTop(CItem * item)
     if (m_topItems.size() == capacity)
     {
         std::ranges::pop_heap(m_topItems, CompareBySize);
-        m_topItems.pop_back();
+        m_topItems.back() = item;
     }
-    m_topItems.push_back(item);
+    else m_topItems.push_back(item);
     std::ranges::push_heap(m_topItems, CompareBySize);
     m_needsResort = true;
 }
@@ -124,12 +124,12 @@ void CFileTopControl::UpdateItems(std::span<CItem* const> excluded, const bool a
     // Collect visual additions and removals before changing the list.
     const ScopedRedrawPause lock(this);
     std::vector<CItemTop*> added;
-    auto itemTrackerCopy = std::unordered_map(m_itemTracker);
-    for (const auto& largeItem : topItems)
+    auto remaining = m_itemTracker;
+    for (auto* largeItem : topItems)
     {
         if (m_itemTracker.contains(largeItem))
         {
-            itemTrackerCopy.erase(largeItem);
+            remaining.erase(largeItem);
             continue;
         }
 
@@ -140,10 +140,10 @@ void CFileTopControl::UpdateItems(std::span<CItem* const> excluded, const bool a
 
     // Apply each batch once so surviving rows only need one index update.
     std::unordered_set<const CTreeListItem*> removed;
-    for (const auto& itemTop : itemTrackerCopy | std::views::values)
+    for (const auto& [item, row] : remaining)
     {
-        m_itemTracker.erase(itemTop->GetLinkedItem());
-        removed.insert(itemTop);
+        m_itemTracker.erase(item);
+        removed.insert(row);
     }
     m_rootItem->RemoveTopItemChildren(removed);
     m_rootItem->AddTopItemChildren(added);

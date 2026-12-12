@@ -37,8 +37,7 @@ void CFileDupeControl::ProcessDuplicate(CItem* item, BlockingQueue<CItem*>* queu
         return;
     }
 
-    // First see if there's more than one file of this size since there is no need to
-    // hash if there is only a single file of this size
+    // Queue the original file when its first size match arrives. Later matches queue only themselves.
     {
         std::scoped_lock lock(m_trackerMutex);
         auto& sizeSetLookup = m_sizeTracker[item->GetSizeLogical()];
@@ -47,7 +46,7 @@ void CFileDupeControl::ProcessDuplicate(CItem* item, BlockingQueue<CItem*>* queu
         if (sizeSetLookup.size() == 2) m_pendingHashes.emplace_back(sizeSetLookup.front(), 0);
     }
 
-    // Now we have multiple files of the same size, so we need to hash them
+    // Each worker drains the shared stack, including hashes deferred by other workers.
     static constexpr std::array hashLevels{ ITHASH_SMALL, ITHASH_MEDIUM, ITHASH_LARGE };
     while (true)
     {
@@ -86,9 +85,9 @@ void CFileDupeControl::ProcessDuplicate(CItem* item, BlockingQueue<CItem*>* queu
             continue;
         }
 
-        // Add this hash to the tracker
+        // Only a new group takes the digest, so a matching key stays available for publishing duplicates.
         HashKey key{ size, std::move(hash) };
-        auto& entry = m_hashTrackers[level][key];
+        auto& entry = m_hashTrackers[level].try_emplace(std::move(key)).first->second;
         entry.emplace_back(itemToHash);
         if (entry.size() < 2) continue;
 
@@ -100,15 +99,15 @@ void CFileDupeControl::ProcessDuplicate(CItem* item, BlockingQueue<CItem*>* queu
             continue;
         }
 
-        // Already at max level: publish completed matches before another hash can be cancelled.
+        // Publish completed matches before another hash can be cancelled.
         CItem* firstMatch = entry.size() == 2 ? entry.front() : nullptr;
         lock.unlock();
         std::scoped_lock nodeLock(m_nodeTrackerMutex);
-        auto& dupeParent = m_nodeTracker[key];
+        auto& [groupKey, dupeParent] = *m_nodeTracker.try_emplace(std::move(key), nullptr).first;
         if (dupeParent == nullptr)
         {
-            // Create new root item to hold these duplicates
-            dupeParent = new CItemDupe(key.second, sampled);
+            // Build the group caption from the stored digest.
+            dupeParent = new CItemDupe(groupKey.second, sampled);
             m_pendingListAdds.push(std::make_pair(nullptr, dupeParent));
         }
 
@@ -155,51 +154,37 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
     // Publish queued nodes before pruning references to items that will be refreshed.
     SortItems();
 
-    // Enumerate child items and mark all as unhashed
+    // Clear hash state throughout the refreshed branches.
     std::unordered_set<CItem*> removedItems;
-    std::vector queue(items.begin(), items.end());
-    while (!queue.empty())
+    std::vector stack(std::from_range, items);
+    while (!stack.empty())
     {
-        const auto qitem = queue.back();
-        queue.pop_back();
-        if (qitem->IsTypeOrFlag(IT_FILE))
+        auto* item = stack.back();
+        stack.pop_back();
+        if (item->IsTypeOrFlag(IT_FILE))
         {
-            // Mark all files as not being hashed anymore
-            qitem->SetHashType(ITHASH_NONE, false);
-            removedItems.insert(qitem);
+            item->SetHashType(ITHASH_NONE, false);
+            removedItems.insert(item);
         }
-        else if (!qitem->IsLeaf())
-        {
-            std::ranges::copy(qitem->GetChildren(), std::back_inserter(queue));
-        }
+        else if (!item->IsLeaf()) stack.append_range(item->GetChildren());
     }
-    for (auto& sizeSet : m_sizeTracker | std::views::values)
-        std::erase_if(sizeSet, [&](CItem* file) { return removedItems.contains(file); });
-    std::erase_if(m_sizeTracker, [](const auto& pair)
-    {
-        return pair.second.empty();
-    });
+    if (removedItems.empty()) return;
 
+    // Drop empty buckets as their last member is removed.
+    const auto prune = [](auto& tracker, const auto& remove)
+    {
+        for (auto it = tracker.begin(); it != tracker.end(); )
+        {
+            std::erase_if(it->second, remove);
+            if (it->second.empty()) it = tracker.erase(it);
+            else ++it;
+        }
+    };
+    prune(m_sizeTracker, [&](CItem* file) { return removedItems.contains(file); });
     std::erase_if(m_pendingHashes, [&](const auto& pending) { return removedItems.contains(pending.first); });
 
-    // Remove all unhashed files from hash trackers
-    for (auto& hashTracker : m_hashTrackers)
-    {
-        for (auto& hashSet : hashTracker | std::views::values)
-        {
-            // Skip if no matches of the item associated with this hash
-            std::erase_if(hashSet, [](const auto& hashItem)
-            {
-                return !hashItem->IsTypeOrFlag(ITHASH_MASK);
-            });
-        }
-
-        // Clean up empty structures
-        std::erase_if(hashTracker, [](const auto& pair)
-        {
-            return pair.second.empty();
-        });
-    }
+    const auto unhashed = [](const CItem* item) { return !item->IsTypeOrFlag(ITHASH_MASK); };
+    for (auto& tracker : m_hashTrackers) prune(tracker, unhashed);
 
     // Clean up any empty visual nodes in the list
     const ScopedRedrawPause lock(this);
@@ -210,7 +195,7 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
 
         // Remove from child tracker
         auto& childItems = m_childTracker[dupeParent];
-        std::erase_if(childItems, [](CItem* child) { return !child->IsTypeOrFlag(ITHASH_MASK); });
+        std::erase_if(childItems, unhashed);
         if (childItems.size() <= 1)
         {
             removed.insert(dupeParent);
@@ -226,6 +211,7 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
     }
 
     // Detach visible rows once, then compact each surviving group's children and the root.
+    if (removed.empty()) return;
     OnItemsRemoved(removed);
     for (auto* parent : m_nodeTracker | std::views::values) parent->RemoveDupeItemChildren(removed);
     m_rootItem->RemoveDupeItemChildren(removed);

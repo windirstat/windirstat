@@ -16,22 +16,12 @@ std::wstring CItemTop::GetText(const int subitem) const
     static std::wstring tops = Localization::Lookup(IDS_LARGEST_FILES);
     if (GetParent() == nullptr) return subitem == COL_ITEMTOP_NAME ? tops : std::wstring{};
 
-    // Parent hash nodes
-    if (m_item == nullptr) return {};
-
-    // Individual file names
     return GetLinkedText(subitem, columns);
 }
 
 int CItemTop::CompareSibling(const CTreeListItem* tlib, const int subitem) const
 {
-    // Root node
     if (GetParent() == nullptr) return 0;
-
-    // Parent hash nodes
-    if (m_item == nullptr) return 0;
-
-    // Individual file names
     return CompareLinked(tlib, subitem, columns);
 }
 
@@ -42,6 +32,7 @@ HICON CItemTop::GetIcon()
 
 void CItemTop::AddTopItemChildren(std::span<CItemTop* const> children)
 {
+    if (children.empty()) return;
     std::scoped_lock guard(m_protect);
     for (auto* child : children) child->SetParent(this);
     m_children.append_range(children);

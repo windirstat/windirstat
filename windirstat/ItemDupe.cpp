@@ -41,12 +41,10 @@ int CItemDupe::CompareSibling(const CTreeListItem* tlib, const int subitem) cons
     // Root node
     if (GetParent() == nullptr) return 0;
 
-    // Parent hash nodes
-    const auto* other = reinterpret_cast<const CItemDupe*>(tlib);
+    // Hash groups compare their aggregate values. The sort direction expects -1, 0, or 1.
     if (m_item == nullptr)
     {
-        // Handle top-level hash collection nodes
-        // Sibling comparisons must return -1/0/1 for sort direction handling
+        const auto* other = static_cast<const CItemDupe*>(tlib);
         if (subitem == COL_ITEMDUP_NAME) return signum(m_hashString.compare(other->m_hashString));
         if (subitem == COL_ITEMDUP_SIZE_PHYSICAL) return usignum(m_sizePhysical, other->m_sizePhysical);
         if (subitem == COL_ITEMDUP_SIZE_LOGICAL) return usignum(m_sizeLogical, other->m_sizeLogical);
@@ -73,33 +71,25 @@ std::wstring CItemDupe::GetHashAndExtensions() const
     std::unordered_set<std::wstring> extensionsSet;
     for (const auto& child : m_children)
     {
-        const auto & ext = child->m_item->GetExtension();
-        if (ext.empty()) extensionsSet.emplace(L".???");
-        else extensionsSet.emplace(ext);
+        auto extension = child->m_item->GetExtension();
+        if (extension.empty()) extension = L".???";
+        extensionsSet.insert(std::move(extension));
     }
 
-    // Create list of comma and space delimited extensions
-    std::wstring extensions;
+    // Limit only the comma-separated extension list, leaving the full hash visible.
+    m_caption.clear();
+    if (m_sampled) m_caption.append(Localization::Lookup(IDS_PROBABLE_DUPLICATES)).append(L": ");
+    m_caption.append(m_hashString).append(L" (");
+    const auto start = m_caption.size();
     for (const auto& extension : extensionsSet)
     {
-        // Limit number of characters to reasonable amount
-        if (extension.size() +
-            extensions.size() > 128) break;
-
-        extensions.append(extension);
-        extensions.append(L", ");
+        const size_t length = m_caption.size() - start;
+        const size_t separator = length == 0 ? 0 : 2;
+        if (length + separator + extension.size() > 128) break;
+        if (separator != 0) m_caption += L", ";
+        m_caption += extension;
     }
-
-    // Remove the last two delimiters
-    if (!extensions.empty())
-    {
-        extensions.pop_back();
-        extensions.pop_back();
-    }
-
-    // Format string as Hash (.exta, .extb)
-    m_caption = m_hashString + L" (" + extensions + L")";
-    if (m_sampled) m_caption = Localization::Lookup(IDS_PROBABLE_DUPLICATES) + L": " + m_caption;
+    m_caption += L')';
     m_captionDirty = false;
     return m_caption;
 }
