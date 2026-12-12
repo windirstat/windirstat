@@ -23,20 +23,25 @@ public:
             static_cast<BYTE>(GetBValue(color) * (1.0 - amount) + GetBValue(background) * amount));
     }
 
+    static COLORREF ContrastingColorForLuminance(const double luminance)
+    {
+        return luminance > 0.179 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+    }
+
     static COLORREF GetContrastingColor(const COLORREF color)
     {
-        return GetRelativeLuminance(color) > 0.179 ? RGB(0, 0, 0) : RGB(255, 255, 255);
+        return ContrastingColorForLuminance(GetRelativeLuminance(color));
     }
 
     static COLORREF GetTextColor(const COLORREF background, const COLORREF preferred)
     {
-        const double backgroundLuminance = GetRelativeLuminance(background) + 0.05;
-        const double textLuminance = GetRelativeLuminance(preferred) + 0.05;
-        const double contrast = std::max(backgroundLuminance, textLuminance)
-            / std::min(backgroundLuminance, textLuminance);
+        const double backgroundLuminance = GetRelativeLuminance(background);
+        const double textLuminance = GetRelativeLuminance(preferred);
+        const double contrast = (std::max(backgroundLuminance, textLuminance) + 0.05)
+            / (std::min(backgroundLuminance, textLuminance) + 0.05);
 
         // Favor consistent theme text until its contrast drops below 3:1.
-        return contrast >= 3.0 ? preferred : GetContrastingColor(background);
+        return contrast >= 3.0 ? preferred : ContrastingColorForLuminance(backgroundLuminance);
     }
 
     static constexpr double GraphPaletteBrightness = 0.6;
@@ -82,9 +87,9 @@ public:
         assert(brightness >= 0.0);
         assert(brightness <= 1.0);
 
-        double dred = (GetRValue(color) & 0xFF) / 255.0;
-        double dgreen = (GetGValue(color) & 0xFF) / 255.0;
-        double dblue = (GetBValue(color) & 0xFF) / 255.0;
+        double dred = GetRValue(color) / 255.0;
+        double dgreen = GetGValue(color) / 255.0;
+        double dblue = GetBValue(color) / 255.0;
 
         const double f = 3.0 * brightness / (dred + dgreen + dblue);
         dred *= f;
@@ -100,36 +105,14 @@ public:
         return RGB(red, green, blue);
     }
 
-    static constexpr COLORREF ApplyGraphColorFlags(const DWORD rawColor)
-    {
-        const DWORD flags = rawColor & GraphColorMask;
-        COLORREF color = rawColor & 0x00FFFFFF;
-        if (flags != GraphColorDarker && flags != GraphColorLighter) return color;
-
-        color = MakeBrightColor(color, GraphPaletteBrightness);
-        if (flags == GraphColorDarker) return DimColor(color, 0.66f);
-        return RGB(std::min(255, GetRValue(color) + 60),
-            std::min(255, GetGValue(color) + 60),
-            std::min(255, GetBValue(color) + 60));
-    }
-
-    // Swaps values above 255 to the other two values
+    // Redistribute the excess from a saturated channel to the other two channels.
     static constexpr void NormalizeColor(int& red, int& green, int& blue)
     {
         assert(red + green + blue <= 3 * 255);
 
-        if (red > 255)
-        {
-            DistributeFirst(red, green, blue);
-        }
-        else if (green > 255)
-        {
-            DistributeFirst(green, red, blue);
-        }
-        else if (blue > 255)
-        {
-            DistributeFirst(blue, red, green);
-        }
+        if (red > 255) DistributeFirst(red, green, blue);
+        else if (green > 255) DistributeFirst(green, red, blue);
+        else if (blue > 255) DistributeFirst(blue, red, green);
     }
 
 protected:
@@ -248,7 +231,7 @@ public:
     };
 
     // Get a good palette of 18 colors
-    static void GetDefaultPalette(std::vector<COLORREF>& palette);
+    static std::span<const COLORREF> GetDefaultPalette();
 
     // Build the small demo tree used by treemap previews.
     static std::unique_ptr<CItem> BuildDemoTree();

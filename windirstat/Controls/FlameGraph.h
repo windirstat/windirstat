@@ -9,12 +9,8 @@
 #include "pch.h"
 #include "TreeMap.h"
 
-//
-// CFlameGraph. Creates a flame graph (icicle plot) visualization.
-// In this layout, the root spans the full width at the top,
-// each depth level occupies a horizontal strip, and items are
-// sized proportionally to their size relative to their parent.
-//
+// The root fills the first graph row below any pinned breadcrumbs.
+// Each deeper row divides its parents' spans in proportion to child size.
 class CFlameGraph final
 {
 public:
@@ -34,10 +30,14 @@ public:
     // In the resulting layout, find the item below a given coordinate.
     CItem* FindItemByPoint(CItem* item, CPoint point) const;
 
-    // Access the most recently computed flame-graph layout without using the
-    // rectangle cache owned by the treemap projection.
-    bool TryGetItemRectangle(const CItem* item, CRect& rectangle) const;
-    bool IsBreadcrumb(const CItem* item) const;
+    struct LayoutEntry
+    {
+        CRect rectangle;
+        bool breadcrumb = false;
+    };
+
+    // Entries stay valid until the layout is cleared or rebuilt.
+    const LayoutEntry* FindLayoutEntry(const CItem* item) const;
     int GetBreadcrumbHeight() const { return m_breadcrumbs.empty() ? 0 : m_rowHeight; }
     void ClearLayout();
     void TrimMemory();
@@ -56,13 +56,6 @@ public:
     }
 
 private:
-    struct LayoutEntry
-    {
-        CRect rectangle;
-        int depth = 0;
-        bool breadcrumb = false;
-    };
-
     struct ChildSpan
     {
         CItem* item = nullptr;
@@ -74,21 +67,20 @@ private:
     {
         const CItem* item = nullptr;
         CRect rectangle;
-        int depth = 0;
         bool breadcrumb = false;
+
+        LONG RightEdge() const noexcept { return rectangle.right; }
     };
 
     // Build the logical layout independently from viewport rendering.
     void BuildLayout(const CItem* root, int width, int rowHeight);
     void LayoutBreadcrumbs(int width);
-    void LayoutItem(const CItem* item, const CRect& rc, int depth);
-    LayoutEntry& AddLayoutEntry(const CItem* item, CRect rectangle, int depth,
-        bool breadcrumb);
+    void LayoutItem(const CItem* item, const CRect& rc);
+    void AddLayoutEntry(const CItem* item, CRect rectangle, bool breadcrumb);
 
     // Allocate positive-width child spans with cumulative rounded boundaries.
-    static int GetDrawableChildCount(const CItem* item);
-    static void ComputeChildSpans(const CItem* item, LONG left, LONG right,
-        std::vector<ChildSpan>& spans);
+    static void ComputeChildSpans(const CItem* item, ULONGLONG totalSize,
+        LONG left, LONG right, std::vector<ChildSpan>& spans);
 
     void RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle, bool details) const;
     void RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rectangle) const;
@@ -110,10 +102,7 @@ private:
         for (std::size_t rowIndex = firstRow; rowIndex <= lastRow; rowIndex++)
         {
             const auto& row = m_rows[rowIndex];
-            auto entry = std::ranges::upper_bound(row, logicalClip.left,
-                std::ranges::less{}, [](const RowItem& item) {
-                    return item.rectangle.right;
-                });
+            auto entry = std::ranges::upper_bound(row, logicalClip.left, std::ranges::less{}, &RowItem::RightEdge);
             for (; entry != row.end() && entry->rectangle.left < logicalClip.right; ++entry)
             {
                 const CRect rectangle = entry->rectangle + offset;

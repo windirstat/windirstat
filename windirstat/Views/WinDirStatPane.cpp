@@ -20,13 +20,9 @@ void CWinDirStatPane::OnDraw(CDC* /*pDC*/)
 int CWinDirStatPane::OnMouseActivate(WindowRef /*pDesktopWnd*/, UINT /*nHitTest*/, UINT /*message*/)
 {
     const int result = static_cast<int>(CallDefaultHandler());
-    if (result != MA_NOACTIVATE && result != MA_NOACTIVATEANDEAT)
-    {
-        if (const HWND focus = ::GetFocus(); m_hWnd != focus && !IsChild(focus) && IsTopParentActive())
-        {
-            SetFocus();
-        }
-    }
+    if (result == MA_NOACTIVATE || result == MA_NOACTIVATEANDEAT) return result;
+    const HWND focus = ::GetFocus();
+    if (m_hWnd != focus && !IsChild(focus) && IsTopParentActive()) SetFocus();
     return result;
 }
 
@@ -50,7 +46,7 @@ void CWinDirStatPane::ShowGraphContextMenu(CItem* clickedItem, const CPoint poin
 {
     if (clickedItem == nullptr) return;
 
-    if (std::ranges::none_of(CWinDirStatModel::Get()->GetAllSelected(),
+    if (std::ranges::none_of(CWinDirStatModel::Get()->GetSelectedItemsView(),
         [clickedItem](const CItem* selected) {
             return selected == clickedItem || selected->IsAncestorOf(clickedItem);
         }))

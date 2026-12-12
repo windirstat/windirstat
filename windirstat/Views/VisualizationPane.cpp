@@ -34,14 +34,14 @@ int CVisualizationPane::OnCreate(const LPCREATESTRUCT lpCreateStruct)
         std::unique_ptr<CGraphView> (*create)();
         DWORD style;
     };
-    const std::array definitions{
+    static constexpr std::array definitions{
         ViewDefinition{ []() -> std::unique_ptr<CGraphView> { return std::make_unique<CTreeMapView>(); }, WS_CHILD },
         ViewDefinition{ []() -> std::unique_ptr<CGraphView> { return std::make_unique<CFlameGraphView>(); },
             WS_CHILD | WS_VSCROLL },
         ViewDefinition{ []() -> std::unique_ptr<CGraphView> { return std::make_unique<CSunburstView>(); }, WS_CHILD },
     };
 
-    for (const auto [index, def] : std::views::enumerate(definitions))
+    for (const auto& [index, def] : std::views::enumerate(definitions))
     {
         m_views[index] = def.create();
         if (!m_views[index]->Create(nullptr, nullptr, def.style, CRect{}, this,
@@ -50,8 +50,7 @@ int CVisualizationPane::OnCreate(const LPCREATESTRUCT lpCreateStruct)
     }
 
     m_activePane = DecodeGraphPane(COptions::GraphPaneStyle);
-    m_showVisualization = COptions::ShowVisualization;
-    ShowVisualization(m_showVisualization);
+    ShowVisualization(COptions::ShowVisualization);
     return 0;
 }
 
