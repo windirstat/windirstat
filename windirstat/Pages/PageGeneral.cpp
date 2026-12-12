@@ -178,7 +178,7 @@ std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
             {
                 for (CItem* item : root->GetDriveItems())
                 {
-                    item->UpdateFreeSpaceItem();
+                    item->UpdateSpaceItems();
                 }
             }
 
