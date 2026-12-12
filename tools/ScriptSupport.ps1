@@ -1,43 +1,4 @@
-﻿function Convert-CIntegerLiteral {
-    param([Parameter(Mandatory)] [string] $Value)
-
-    $trimmed = $Value.Trim()
-    if ($trimmed -match '^0[xX](?<hex>[0-9A-Fa-f]+)$') {
-        return [Convert]::ToInt32($Matches.hex, 16)
-    }
-    return [int] $trimmed
-}
-
-function Read-CHeaderNumericDefines {
-    param([Parameter(Mandatory)] [string] $Path)
-
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        throw "Required header not found: $Path"
-    }
-
-    $defines = [ordered] @{}
-    foreach ($line in [System.IO.File]::ReadLines($Path)) {
-        if ($line -match '^\s*#define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s+(?<value>(?:0[xX][0-9A-Fa-f]+)|-?\d+)\b') {
-            $defines[$Matches.name] = Convert-CIntegerLiteral $Matches.value
-        }
-    }
-    return $defines
-}
-
-function Get-RequiredMapValue {
-    param(
-        [Parameter(Mandatory)] [System.Collections.IDictionary] $Map,
-        [Parameter(Mandatory)] [string] $Name,
-        [Parameter(Mandatory)] [string] $Source
-    )
-
-    if (-not $Map.Contains($Name)) {
-        throw "Required symbol '$Name' was not found in $Source"
-    }
-    return [int] $Map[$Name]
-}
-
-function Write-ColoredLine {
+﻿function Write-ColoredLine {
     param([Parameter(Mandatory)] [AllowEmptyString()] [string] $Message, [ConsoleColor] $Color = [ConsoleColor]::Gray)
     Write-Host $Message -ForegroundColor $Color
 }
@@ -76,7 +37,7 @@ function New-MapAnalysisContext {
     return [pscustomobject] @{
         Root         = $root
         Solution     = $solution
-        AnalysisRoot = Join-Path $root 'build_analysis'
+        AnalysisRoot = Join-Path $root 'Build\Temp\Analysis'
         Platform     = $Platform
         ExeName      = "WinDirStat_$platformShort"
         MSBuild      = $msbuild

@@ -5,9 +5,11 @@
 .DESCRIPTION
     Runs isolated scenarios against the shipping executable. Shared harnesses own
     fixtures, processes, UI synchronization, filesystem observations, and reports.
-    Standard runs broad local coverage. Extended adds prolonged stress/resource
-    checks; All also selects hardware and privileged storage scenarios. Explicit
-    -Only, -Scenario, or -Tag selection includes matching scenarios from any profile.
+    Smoke covers unattended scan, filtering, export and import workflows. Standard
+    runs broad local coverage. Extended adds stress and resource checks. Integration
+    exercises storage services, WSL and Explorer. Hardware covers disposable drives,
+    recovery, shares, MTP and monitors. All includes every scenario. Without an
+    explicit profile, -Only, -Scenario and -Tag select across profiles.
     Use -List to inspect scenarios without launching or building the application.
     The default executable is the newest local x64 build or published executable;
     -ExePath selects a specific build. Reports identify its version and SHA-256.
@@ -20,9 +22,9 @@
     UI scenarios require an unlocked interactive desktop and matching executable /
     PowerShell bitness. Test windows stay above other apps and use keyboard input;
     leave the desktop idle during these scenarios. Run through Run-Tests.cmd or
-    pwsh -STA. Storage tests use
-    only test-created VHD files and temporary shares; MTP requires -MtpDevice with
-    the exact device label in Select Target. No application build is performed.
+    pwsh -STA. Azure and WebDAV use local Docker containers. Drive and recovery
+    tests use test-created VHDs. Recovery builds its native test executable with
+    MSBuild. MTP requires -MtpDevice with the exact device label in Select Target.
 
     Exit codes: 0 = passed (possibly with skips), 1 = failed, 2 = invalid selection /
     prerequisites or no passing scenarios, 3 = skipped scenarios with -RequireAll.
@@ -33,7 +35,8 @@
 #>
 param(
     [string] $ExePath,
-    [ValidateSet('Standard', 'Extended', 'All')] [string] $Profile = 'Standard',
+    [ValidateSet('Smoke', 'Standard', 'Extended', 'Integration', 'Hardware', 'All')]
+    [string] $Profile = 'Standard',
     [string] $Only, [string] $Skip, [string] $Scenario, [string] $Tag, [string] $ExcludeTag,
     [ValidateRange(1, 100)] [int] $Repeat = 1,
     [int] $Seed = 1729, [switch] $Shuffle,
@@ -50,7 +53,6 @@ $ProgressPreference = 'SilentlyContinue'
 $script:ExtendedStressFileCount = if ($PSBoundParameters.ContainsKey('StressFileCount')) { $StressFileCount } else { 12000 }
 $RepoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $ResourceHeaderPath = Join-Path $RepoRoot 'windirstat\resource.h'
-. (Join-Path $PSScriptRoot 'ScriptSupport.ps1')
 . (Join-Path $PSScriptRoot 'Harness\Core.ps1')
 foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'Scenarios') -Filter '*.ps1' | Sort-Object Name) {
     . $file.FullName
@@ -81,14 +83,18 @@ foreach ($pattern in $scenarioPatterns) {
         exit 2
     }
 }
+$acrossProfiles = -not $PSBoundParameters.ContainsKey('Profile') -and
+    ($onlyNames.Count -or $scenarioPatterns.Count -or $tags.Count)
 $selected = @($script:Scenarios | Where-Object {
     $entry = $_
-    $profileMatches = $Profile -eq 'All' -or
-        ('Hardware' -notin $entry.Tags -and
-            -not @($entry.Requires | Where-Object { $_ -in @('S3', 'Remote') }).Count -and
-            ($Profile -eq 'Extended' -or 'Extended' -notin $entry.Tags))
-    $explicitSelection = $tags.Count -or $scenarioPatterns.Count -or $entry.Suite -in $onlyNames
-    ($profileMatches -or $explicitSelection) -and
+    $local = 'Integration' -notin $entry.Tags -and 'Hardware' -notin $entry.Tags
+    $profileMatches = switch ($Profile) {
+        All { $true }
+        Standard { $local -and 'Extended' -notin $entry.Tags }
+        Extended { $local }
+        default { $Profile -in $entry.Tags }
+    }
+    ($profileMatches -or $acrossProfiles) -and
         (-not $onlyNames.Count -or $entry.Suite -in $onlyNames) -and $entry.Suite -notin $skipNames -and
         (-not $scenarioPatterns.Count -or @($scenarioPatterns | Where-Object { $entry.Id -like $_ }).Count) -and
         (-not $tags.Count -or @($entry.Tags | Where-Object { $_ -in $tags }).Count) -and
@@ -128,12 +134,13 @@ $script:ExecutableInfo = [pscustomobject]@{
 $binary = [IO.File]::ReadAllBytes($ExePath)
 $peOffset = [BitConverter]::ToInt32($binary, 0x3C)
 $script:BinaryIs64Bit = [BitConverter]::ToUInt16($binary, $peOffset + 4) -in @(0x8664, 0xAA64)
-$script:ResourceIds = Read-CHeaderNumericDefines $ResourceHeaderPath
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Path (Join-Path $PSScriptRoot 'Harness\NativeInterop.cs')
 Add-Type -Path (Join-Path $PSScriptRoot 'Harness\Desktop.cs')
 . (Join-Path $PSScriptRoot 'Harness\Fixtures.ps1')
 . (Join-Path $PSScriptRoot 'Harness\Ui.ps1')
+. (Join-Path $PSScriptRoot 'Harness\Storage.ps1')
+$script:ResourceIds = Read-CHeaderNumericDefines $ResourceHeaderPath
 
 $RunRoot = Join-Path ([IO.Path]::GetTempPath()) ("WinDirStatTests-{0}-{1}" -f $PID, [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($RunRoot) | Out-Null
@@ -149,15 +156,21 @@ if ($script:ExecutableInfo.MayBeStale) {
     Write-Host "Executable may be stale: newer source $($script:ExecutableInfo.NewestSource)" -ForegroundColor Yellow
 }
 Write-Host "Artifacts: $RunRoot"
-for ($iteration = 1; $iteration -le $Repeat; ++$iteration) {
-    $order = @($selected)
-    if ($Shuffle) {
-        for ($index = $order.Count - 1; $index -gt 0; --$index) {
-            $other = $random.Next($index + 1)
-            $order[$index], $order[$other] = $order[$other], $order[$index]
+$script:StorageFixtures = @{}
+try {
+    Start-StorageFixtures $script:StorageFixtures $selected.Requires
+    for ($iteration = 1; $iteration -le $Repeat; ++$iteration) {
+        $order = @($selected)
+        if ($Shuffle) {
+            for ($index = $order.Count - 1; $index -gt 0; --$index) {
+                $other = $random.Next($index + 1)
+                $order[$index], $order[$other] = $order[$other], $order[$index]
+            }
         }
+        foreach ($entry in $order) { Invoke-TestScenario $entry $iteration }
     }
-    foreach ($entry in $order) { Invoke-TestScenario $entry $iteration }
+} finally {
+    Stop-StorageFixtures $script:StorageFixtures
 }
 $watch.Stop()
 exit (Write-TestReports $watch.Elapsed.TotalSeconds)

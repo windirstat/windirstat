@@ -1,0 +1,153 @@
+﻿function Get-ValidationDialog {
+    param([object] $App, [IntPtr] $Origin)
+    return Wait-Until {
+        @([TestDesktop]::Windows($App.Process.Id) | Where-Object {
+            $_ -ne $Origin -and [TestDesktop]::Class($_) -eq '#32770' -and [TestDesktop]::IsWindowVisible($_)
+        } | Select-Object -First 1)
+    } 'Invalid input produces an owned validation dialog' -Seconds 10
+}
+
+function Test-SettingsRoundTrip {
+    param($Context, $Case)
+    $root = New-TestTree
+    $threadLimit = [Math]::Max(16, [Environment]::ProcessorCount)
+    $app = Start-TestApp @($root) -Settings @{
+        TreeMapView = @{ TreeMapHeightFactor = 38 }
+        Options = @{ ScanningThreads = $threadLimit; FileHashAlgorithm = 0 }
+    }
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Graphs'
+    $height = Get-DialogControl $settings 'IDC_HEIGHT'
+    $label = Get-DialogControl $settings 'IDC_STATICHEIGHT'
+    Assert-Equal ([TestDesktop]::Text($label)) '38' 'The height label matches the active treemap factor'
+    [void] [TestDesktop]::Message($height, 0x0405, 1, 159)
+    [void] [NativeListViewHelper]::FocusWindow($height)
+    Invoke-AppKeys $app '{RIGHT}' -Window $settings
+    Wait-Until { [TestDesktop]::Text($label) -eq '160' } 'The slider label follows its actual value' | Out-Null
+    Select-SettingsPage $settings 'Filtering'
+    $filter = "first`r`n`r`nthird"
+    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_FILTERING_EXCLUDE_FILES'), $filter)
+    Select-SettingsPage $settings 'Advanced'
+    $threads = Get-DialogControl $settings 'IDC_COMBO_THREADS'
+    $hash = Get-DialogControl $settings 'IDC_HASH_ALGORITHM'
+    Assert-Equal ([TestDesktop]::Message($threads, 0x0146).ToInt32()) $threadLimit `
+        'All scanning thread choices are populated'
+    Assert-Equal ([TestDesktop]::Message($hash, 0x0146).ToInt32()) 6 'All hash algorithms are populated'
+    Assert-Equal ([TestDesktop]::ControlText($threads)) "$threadLimit" `
+        'The upper thread limit loads its matching choice'
+    Assert-Equal ([TestDesktop]::ControlText($hash)) 'MD5' 'The persisted hash index loads its matching algorithm'
+    [void][TestDesktop]::Message($hash, 0x014E, 5)
+    [void][NativeListViewHelper]::FocusWindow($threads)
+    Invoke-AppKeys $app '{HOME}' -Window $settings
+    Close-AppDialog $settings 1
+    Stop-TestApp $app
+    $app = Start-TestApp @($root) -Runner $app.Runner
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Graphs'
+    Assert-Equal ([TestDesktop]::Text((Get-DialogControl $settings 'IDC_STATICHEIGHT'))) '160' `
+        'Height values above 100 survive a fresh process with matching display values'
+    Assert-Equal ([TestDesktop]::Message((Get-DialogControl $settings 'IDC_HEIGHT'), 0x0400).ToInt32()) 160 `
+        'The loaded slider position matches the applied height factor'
+    Select-SettingsPage $settings 'Filtering'
+    Assert-Equal ([TestDesktop]::ControlText((Get-DialogControl $settings 'IDC_FILTERING_EXCLUDE_FILES'))) $filter `
+        'Saving and restarting preserves blank lines in filter text'
+    Select-SettingsPage $settings 'Advanced'
+    Assert-Equal ([TestDesktop]::ControlText((Get-DialogControl $settings 'IDC_COMBO_THREADS'))) '1' `
+        'The first scanning thread choice persists as one thread'
+    Assert-Equal ([TestDesktop]::ControlText((Get-DialogControl $settings 'IDC_HASH_ALGORITHM'))) 'xxHash' `
+        'The final hash algorithm survives a fresh process'
+    Close-AppDialog $settings
+}
+
+function Test-SettingsTransaction {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    $first = New-TestFile (Join-Path $root 'timestamp-first.txt') 103
+    $second = New-TestFile (Join-Path $root 'timestamp-second.txt') 107
+    [IO.File]::SetLastWriteTimeUtc($second, [IO.File]::GetLastWriteTimeUtc($first).AddSeconds(25))
+    $app = Start-TestApp @($root) -Settings @{ Options = @{ ShowTimeSeconds = 0 } }
+    $list = Get-AppList $app -AllFiles
+    $indexOne = Find-AppRow $list 'timestamp-first.txt'
+    $indexTwo = Find-AppRow $list 'timestamp-second.txt'
+    $times = [NativeListViewHelper]::GetItemTexts($list, 8)
+    Assert-Equal $times[$indexOne] $times[$indexTwo] 'The initial timestamp format omits seconds'
+    $unscanned = New-TestFile (Join-Path $root 'must-not-be-rescanned.txt') 109
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'General'
+    Set-DialogCheck $settings 'IDC_SHOW_TIME_SECONDS' $true
+    Select-SettingsPage $settings 'Advanced'
+    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_LARGEST_FILE_COUNT'), '10001')
+    [void] [TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    $errorDialog = Get-ValidationDialog $app $settings
+    $unchanged = [NativeListViewHelper]::GetItemTexts($list, 8)
+    Assert-Equal $unchanged[$indexOne] $times[$indexOne] `
+        'Validation on another page does not partially apply display changes'
+    Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -match '(?m)^ShowTimeSeconds=0\r?$') `
+        'Failed settings validation leaves portable settings unchanged'
+    Close-AppDialog $errorDialog -ButtonName 'OK'
+    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_LARGEST_FILE_COUNT'), '50')
+    Close-AppDialog $settings 1
+    Wait-AppIdle $app
+    $withSeconds = [NativeListViewHelper]::GetItemTexts($list, 8)
+    Assert-True ($withSeconds[$indexOne] -ne $withSeconds[$indexTwo]) `
+        'A valid transaction updates the existing timestamp rows'
+    Assert-Equal (Find-AppRow $list 'must-not-be-rescanned.txt' -Optional) `
+        -1 'A display-only change does not rescan the filesystem'
+    Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -match '(?m)^ShowTimeSeconds=1\r?$') `
+        'A valid transaction persists its display choice'
+    Stop-TestApp $app
+    $again = Start-TestApp @($root) -Runner $app.Runner
+    $dialog = Open-AppDialog $again 'ID_CONFIGURE'
+    Select-SettingsPage $dialog 'General'
+    Assert-Equal ([TestDesktop]::Message((Get-DialogControl $dialog 'IDC_SHOW_TIME_SECONDS'), 0x00F0).ToInt32()) 1 `
+        'The choice survives a normal app shutdown and relaunch'
+    Close-AppDialog $dialog
+}
+
+function Test-ScaledDialogLayout {
+    param($Context, $Case)
+    $app = Start-TestApp @((New-TestTree)) -Settings @{ Options = @{ FontSizePercent = 200; DarkMode = 1 } }
+    $search = Open-AppDialog $app 'ID_SEARCH' 'IDC_SEARCH_TERM'
+    $client = [TestDesktop]::ClientRectangle($search)
+    foreach ($control in [TestDesktop]::Children($search)) {
+        if (-not [TestDesktop]::IsWindowVisible($control) -or
+            [TestDesktop]::Class($control) -notin 'Edit', 'Button', 'ComboBox') { continue }
+        $bounds = [TestDesktop]::Rectangle($control)
+        Assert-True ($bounds[0] -ge $client[0] -and $bounds[2] -le $client[2] -and
+            $bounds[1] -ge $client[1] -and $bounds[3] -le $client[3]) `
+            'Scaled search inputs remain inside the client area'
+    }
+    $leftOption = [TestDesktop]::Rectangle((Get-DialogControl $search 'IDC_SEARCH_REGEX'))
+    $rightOption = [TestDesktop]::Rectangle((Get-DialogControl $search 'IDC_SEARCH_FILES'))
+    Assert-True ($leftOption[2] -lt $rightOption[0]) 'Search option columns remain separated'
+    Close-AppDialog $search
+
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Advanced'
+    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_LARGEST_FILE_COUNT'), '')
+    [void][TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    $warning = Get-ValidationDialog $app $settings
+    $client = [TestDesktop]::ClientRectangle($warning)
+    $button = [TestDesktop]::Rectangle((Get-DialogControl $warning 'IDC_MESSAGE_BUTTONRIGHT'))
+    $message = [TestDesktop]::Rectangle((Get-DialogControl $warning 'IDC_MESSAGE_TEXT'))
+    Assert-True ($button[0] -ge $client[0] -and $button[2] -le $client[2] -and
+        $button[1] -ge $client[1] -and $button[3] -le $client[3]) `
+        'A scaled validation warning keeps OK fully inside the window'
+    Assert-True ($message[3] -lt $button[1]) 'The warning text remains above OK'
+    $workArea = [System.Windows.Forms.Screen]::FromHandle($warning).WorkingArea
+    Assert-True ($button[2] -le $workArea.Right -and $button[3] -le $workArea.Bottom) `
+        'A scaled validation warning keeps OK within the work area'
+    Close-AppDialog $warning -ButtonName 'OK'
+    Close-AppDialog $settings
+}
+
+Register-Scenario interaction.settings-roundtrip Interaction `
+    'Height factors and blank lines survive settings persistence' `
+    Test-SettingsRoundTrip -Tags Persistence -Requires Windows,Desktop
+Register-Scenario interaction.settings-transaction Interaction `
+    'Cross-page validation applies display settings atomically and persists them' `
+    Test-SettingsTransaction -Tags Persistence -Requires Windows,Desktop
+
+Register-Scenario interaction.scaled-dialogs Interaction `
+    'Scaled search and validation dialogs preserve control bounds and spacing' `
+    Test-ScaledDialogLayout -Requires Windows,Desktop

@@ -2,12 +2,18 @@
 $script:Results = [System.Collections.Generic.List[object]]::new()
 $script:Context = $null
 
+class ScenarioSkippedException : System.Exception {
+    ScenarioSkippedException([string] $reason) : base($reason) {}
+}
+
 function Register-Scenario {
     param(
         [string] $Id, [string] $Suite, [string] $Name, [string] $Body,
         [string[]] $Tags = @(), [string[]] $Requires = @('Windows'), [hashtable] $Data = @{}
     )
     if (@($script:Scenarios | Where-Object Id -eq $Id).Count) { throw "Duplicate scenario ID: $Id" }
+    if ('Desktop' -in $Requires) { $Tags += 'Desktop' }
+    if ('S3' -in $Requires -or 'Remote' -in $Requires -or 'Wsl' -in $Requires) { $Tags += 'Integration' }
     $script:Scenarios.Add([pscustomobject]@{
         Id = $Id; Suite = $Suite; Name = $Name; Body = $Body; Tags = $Tags; Requires = $Requires; Data = $Data
     })
@@ -21,23 +27,40 @@ function Assert-True {
 
 function Assert-Equal {
     param([AllowNull()] $Actual, [AllowNull()] $Expected, [string] $Because)
-    Assert-True ($Actual -ceq $Expected) "$Because (expected '$Expected', observed '$Actual')"
+    $equal = if ($Actual -is [string] -and $Expected -is [string]) {
+        $Actual.Equals($Expected, [StringComparison]::Ordinal)
+    } else { $Actual -ceq $Expected }
+    Assert-True $equal "$Because (expected '$Expected', observed '$Actual')"
 }
 
 function Assert-Sequence {
     param([AllowEmptyCollection()] [object[]] $Actual, [AllowEmptyCollection()] [object[]] $Expected, [string] $Because)
     $actualText = ConvertTo-Json -InputObject @($Actual) -Compress -Depth 8
     $expectedText = ConvertTo-Json -InputObject @($Expected) -Compress -Depth 8
-    if ($actualText -ceq $expectedText) { Assert-True $true $Because; return }
-    $actualText = $actualText.Substring(0, [Math]::Min(1000, $actualText.Length))
-    $expectedText = $expectedText.Substring(0, [Math]::Min(1000, $expectedText.Length))
-    Assert-True $false "$Because (expected $expectedText, observed $actualText)"
+    if ($actualText.Equals($expectedText, [StringComparison]::Ordinal)) { Assert-True $true $Because; return }
+
+    # Keep the fast whole-array comparison for large reports and byte streams.
+    $index = 0
+    while ($index -lt $Actual.Count -and $index -lt $Expected.Count) {
+        if (-not [object]::Equals($Actual[$index], $Expected[$index])) {
+            $left = ConvertTo-Json -InputObject $Actual[$index] -Compress -Depth 8
+            $right = ConvertTo-Json -InputObject $Expected[$index] -Compress -Depth 8
+            if (-not $left.Equals($right, [StringComparison]::Ordinal)) { break }
+        }
+        ++$index
+    }
+    $actualValue = if ($index -ge $Actual.Count) { '<end>' }
+        else { ConvertTo-Json -InputObject $Actual[$index] -Compress -EscapeHandling EscapeNonAscii -Depth 8 }
+    $expectedValue = if ($index -ge $Expected.Count) { '<end>' }
+        else { ConvertTo-Json -InputObject $Expected[$index] -Compress -EscapeHandling EscapeNonAscii -Depth 8 }
+    Assert-True $false ("$Because at index $index (expected $expectedValue, observed $actualValue, " +
+        "lengths $($Expected.Count) and $($Actual.Count))")
 }
 
 function Skip-Scenario {
     param([string] $Reason)
     if ($script:Context.Checks.Count) { throw "A scenario cannot skip after making assertions: $Reason" }
-    throw [System.OperationCanceledException]::new($Reason)
+    throw [ScenarioSkippedException]::new($Reason)
 }
 
 function Add-Cleanup {
@@ -148,10 +171,10 @@ function Get-CapabilityReason {
                 return 'A running WSL 2 distribution is required; set WDS_TEST_WSL_DISTRO to choose one.'
             }
         }
-        S3 { if (-not $env:WDS_S3_TEST_ENDPOINT) { return 'Run Test-S3.ps1 for the disposable local S3 fixture.' } }
+        S3 { if (-not $env:WDS_S3_TEST_ENDPOINT) { return 'The local S3 fixture is unavailable.' } }
         Remote {
             if (-not $env:WDS_REMOTE_TEST_ENDPOINT) {
-                return 'Run Test-Remote.ps1 for local WebDAV and Azure fixtures.'
+                return 'Docker must be running for the local WebDAV and Azure fixtures.'
             }
         }
         default { throw "Unknown capability: $Capability" }
@@ -169,9 +192,12 @@ function Save-FailureEvidence {
             $windows = foreach ($window in [TestDesktop]::Windows($app.Process.Id)) { [TestDesktop]::Describe($window) }
             $windows | ConvertTo-Json -Depth 8 |
                 Set-Content -LiteralPath (Join-Path $Context.Root "windows-$($app.Process.Id).json") -Encoding utf8
-            $lists = foreach ($list in [NativeListViewHelper]::GetVisibleListViewsIncludingEmpty($app.Window)) {
+            $focus = [TestDesktop]::Focus($app.Window)
+            $lists = foreach ($list in [TestDesktop]::Children($app.Window)) {
+                if ([TestDesktop]::Class($list) -ne 'SysListView32') { continue }
                 [pscustomobject]@{
                     Handle = $list.ToInt64(); Count = [NativeListViewHelper]::GetItemCount($list)
+                    Visible = [TestDesktop]::IsWindowVisible($list); Focused = $focus -eq $list
                     Selected = [NativeListViewHelper]::GetSelectedCount($list)
                     Names = [NativeListViewHelper]::GetItemTexts($list, 0, 128)
                     Values = [NativeListViewHelper]::GetItemTexts($list, 2, 128)
@@ -180,12 +206,15 @@ function Save-FailureEvidence {
             ConvertTo-Json -InputObject @($lists) -Depth 8 |
                 Set-Content -LiteralPath (Join-Path $Context.Root "lists-$($app.Process.Id).json") -Encoding utf8
         } catch { $Context.Notes.Add("Window evidence unavailable: $($_.Exception.Message)") }
-        foreach ($window in [TestDesktop]::Windows($app.Process.Id)) {
-            if (-not [TestDesktop]::IsWindowVisible($window)) { continue }
-            try {
-                Save-Frame ([TestDesktop]::Capture($window)) (Join-Path $Context.Root "window-$($window.ToInt64()).png")
-            } catch { $Context.Notes.Add("Screenshot unavailable for ${window}: $($_.Exception.Message)") }
+        # Screen capture reads displayed pixels, so only capture a test-owned foreground window.
+        $window = [TestDesktop]::GetForegroundWindow()
+        if ($window -notin [TestDesktop]::Windows($app.Process.Id)) {
+            $Context.Notes.Add('The test application was not in the foreground when the failure was recorded.')
+            continue
         }
+        try {
+            Save-Frame ([TestDesktop]::Capture($window)) (Join-Path $Context.Root "window-$($window.ToInt64()).png")
+        } catch { $Context.Notes.Add("Screenshot unavailable for ${window}: $($_.Exception.Message)") }
     }
 }
 
@@ -227,9 +256,10 @@ function Invoke-TestScenario {
             $previousCursor = [TestDesktop]::CursorPosition()
         }
         [IO.Directory]::CreateDirectory($context.Fixture) | Out-Null
-        & $Scenario.Body $context $Scenario.Data
+        if ('S3' -in $Scenario.Requires -or 'Remote' -in $Scenario.Requires) { Invoke-StorageScenario $context }
+        else { & $Scenario.Body $context $Scenario.Data }
         if (-not $context.Checks.Count) { throw 'Scenario completed without asserting an observable outcome.' }
-    } catch [System.OperationCanceledException] {
+    } catch [ScenarioSkippedException] {
         $status = 'SKIP'
         $message = $_.Exception.Message
     } catch {

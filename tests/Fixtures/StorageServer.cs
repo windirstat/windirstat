@@ -194,6 +194,7 @@ public sealed class WdsStorageFixture
                 if (query.ContainsKey("slow")) slow = query["slow"] == "1";
                 if (query.ContainsKey("delete")) deleteMode = query["delete"];
                 if (query.ContainsKey("branch")) branchDenied = query["branch"] != "healthy";
+                if (query.GetValueOrDefault("retry") == "reset") retried.Clear();
                 if (query.ContainsKey("parallel")) Interlocked.Exchange(ref maxActiveDav, 0);
                 if (query.GetValueOrDefault("seed") is "delete" or "late")
                     await SeedDeletion(query["seed"] == "late");

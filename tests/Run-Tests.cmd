@@ -15,5 +15,5 @@ IF %ERRORLEVEL% NEQ 0 (
     EXIT /B 2
 )
 SET TESTS_DIR=%~dp0
-pwsh -NoProfile -STA -ExecutionPolicy Bypass -File "%TESTS_DIR%Test-WinDirStat.ps1" %*
+pwsh -NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -File "%TESTS_DIR%Test-WinDirStat.ps1" %*
 EXIT /B %ERRORLEVEL%

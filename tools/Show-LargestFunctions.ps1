@@ -15,7 +15,7 @@
     Number of functions to show (default 100).
 
 .PARAMETER SkipBuild
-    Skip the build and reuse an existing MAP file in build_analysis\largest\<Platform>\.
+    Skip the build and reuse an existing MAP file in Build\Temp\Analysis\largest\<Platform>\.
 
 .EXAMPLE
     .\Show-LargestFunctions.ps1

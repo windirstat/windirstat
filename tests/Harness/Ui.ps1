@@ -1,6 +1,25 @@
-﻿function Get-ResourceId {
+﻿function Read-CHeaderNumericDefines {
+    param([Parameter(Mandatory)] [string] $Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Required header not found: $Path"
+    }
+
+    $defines = [ordered] @{}
+    foreach ($line in [System.IO.File]::ReadLines($Path)) {
+        if ($line -match '^\s*#define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s+(?<value>(?:0[xX][0-9A-Fa-f]+)|-?\d+)\b') {
+            $defines[$Matches.name] = [int]$Matches.value
+        }
+    }
+    return $defines
+}
+
+function Get-ResourceId {
     param([string] $Name)
-    Get-RequiredMapValue -Map $script:ResourceIds -Name $Name -Source $ResourceHeaderPath
+    if (-not $script:ResourceIds.Contains($Name)) {
+        throw "Required symbol '$Name' was not found in $ResourceHeaderPath"
+    }
+    return $script:ResourceIds[$Name]
 }
 
 function Start-TestApp {
@@ -36,21 +55,17 @@ function Start-TestApp {
 }
 
 function Stop-TestApp {
-    param([object] $App, [switch] $Force)
+    param([object] $App)
+    if ($App.ExpectExit) { return }
     $App.ExpectExit = $true
-    if ($App.Process.HasExited) { return }
-    if (-not $Force) {
-        [void] [TestDesktop]::PostMessage($App.Window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        while (-not $App.Process.WaitForExit(100) -and $watch.Elapsed.TotalSeconds -lt 8) {}
-        if ($App.Process.HasExited) {
-            if ($App.Process.ExitCode -ne 0) { throw "Application shutdown failed: exit=$($App.Process.ExitCode)" }
-            return
-        }
+    if ($App.Process.HasExited) { throw "Application exited before shutdown: exit=$($App.Process.ExitCode)" }
+    [void] [TestDesktop]::PostMessage($App.Window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    if (-not $App.Process.WaitForExit(8000)) {
+        $App.Process.Kill($true)
+        [void] $App.Process.WaitForExit(5000)
+        throw 'Application did not shut down within 8 seconds.'
     }
-    $App.Process.Kill($true)
-    [void] $App.Process.WaitForExit(5000)
-    if (-not $Force) { throw 'Application did not shut down within 8 seconds.' }
+    if ($App.Process.ExitCode -ne 0) { throw "Application shutdown failed: exit=$($App.Process.ExitCode)" }
 }
 
 function Find-MenuCommand {
@@ -106,6 +121,17 @@ function Invoke-AppCommand {
         ID_VIEW_SEARCH_RESULTS { 'Search Results' }
     }
     if ($tabName) { Wait-AppTab $App $tabName }
+    if ($Symbol -like 'ID_VIEW_TREEMAP_*' -or $Symbol -in 'ID_VIEW_FLAMEGRAPH', 'ID_VIEW_SUNBURST') {
+        Assert-True (Get-AppCommandState $App $Symbol).Checked "The requested renderer is active ($Symbol)"
+        if ([TestDesktop]::IsWindowVisible($App.Window)) {
+            $class = switch ($Symbol) {
+                ID_VIEW_FLAMEGRAPH { 'WinDirStatFlameGraphClass' }
+                ID_VIEW_SUNBURST { 'WinDirStatSunburstClass' }
+                default { 'WinDirStatTreeMapClass' }
+            }
+            Assert-Equal ([TestDesktop]::Class((Get-GraphWindow $App))) $class "The visible pane matches $Symbol"
+        }
+    }
     if ($Wait) { Wait-AppIdle $App }
 }
 
@@ -209,7 +235,7 @@ function Get-AppListWithRow {
     Wait-Until {
         foreach ($control in [TestDesktop]::Children($App.Window)) {
             if ([TestDesktop]::Class($control) -eq 'SysListView32' -and
-                $Row -cin [NativeListViewHelper]::GetItemTexts($control)) { return $control }
+                [Array]::IndexOf([NativeListViewHelper]::GetItemTexts($control), $Row) -ge 0) { return $control }
         }
     } $Because
 }
@@ -246,9 +272,10 @@ function Get-AppList {
 function Find-AppRow {
     param([IntPtr] $List, [string] $Name, [switch] $Optional)
     $texts = [NativeListViewHelper]::GetItemTexts($List)
+    $leaf = if ($Name.Contains('\')) { [IO.Path]::GetFileName($Name.TrimEnd('\')) }
     $matches = @(for ($index = 0; $index -lt $texts.Length; ++$index) {
-        if ($texts[$index] -ieq $Name -or
-            ($Name.Contains('\') -and $texts[$index] -ieq [IO.Path]::GetFileName($Name.TrimEnd('\')))) { $index }
+        if ([string]::Equals($texts[$index], $Name, [StringComparison]::OrdinalIgnoreCase) -or
+            ($leaf -and [string]::Equals($texts[$index], $leaf, [StringComparison]::OrdinalIgnoreCase))) { $index }
     })
     if ($matches.Count -eq 1) { return [int]$matches[0] }
     if ($Optional -and -not $matches.Count) { return -1 }
@@ -257,23 +284,39 @@ function Find-AppRow {
 
 function Select-AppRows {
     param([object] $App, [IntPtr] $List, [string[]] $Names)
-    $indices = @(foreach ($name in $Names) { Find-AppRow $List $name })
-    if ([TestDesktop]::IsWindowVisible($App.Window)) { [TestDesktop]::Activate($App.Window) }
-    if (-not [NativeListViewHelper]::FocusListView($List) -or
-        -not [NativeListViewHelper]::SelectItems($List, [int[]]$indices)) {
-        throw "Could not select the requested rows: $($Names -join '; ')"
-    }
+    $visible = [TestDesktop]::IsWindowVisible($App.Window)
     Wait-Until {
+        if ($visible) { [TestDesktop]::Activate($App.Window) }
+        if ([TestDesktop]::Focus($App.Window) -eq $List) { return $true }
+        [NativeListViewHelper]::FocusListView($List) -and
+            (-not $visible -or [TestDesktop]::Focus($App.Window) -eq $List)
+    } "Focus list $List before selecting '$($Names[0])'" -Seconds 5 | Out-Null
+    $indices = @(foreach ($name in $Names) { Find-AppRow $List $name })
+    if (-not [NativeListViewHelper]::SelectItems($List, [int[]]$indices)) {
+        throw "Could not select rows $($indices -join ', ') in list $List for $($Names -join '; ')"
+    }
+    # Hidden lists receive logical focus but can lose keyboard focus when the input queues detach.
+    Wait-Until {
+        if ($visible -and [TestDesktop]::Focus($App.Window) -ne $List -and
+            [TestDesktop]::GetForegroundWindow() -ne $App.Window) {
+            [TestDesktop]::Activate($App.Window)
+        }
         [NativeListViewHelper]::GetSelectedCount($List) -eq $Names.Count -and
-        [TestDesktop]::Focus($App.Window) -eq $List
-    } 'Selection and keyboard focus reach the requested list' -StableMilliseconds 150 | Out-Null
+        (-not $visible -or [TestDesktop]::Focus($App.Window) -eq $List)
+    } "Select $($Names.Count) rows starting with '$($Names[0])' in list $List (visible=$visible)" `
+        -StableMilliseconds 150 | Out-Null
 }
 
 function Expand-AppDirectory {
     param([object] $App, [IntPtr] $List, [string] $Name, [string] $Child)
     if ($Child -and (Find-AppRow $List $Child -Optional) -ge 0) { return }
     Select-AppRows $App $List @($Name)
-    [void] [NativeListViewHelper]::PostRight($List)
+    if ([TestDesktop]::IsWindowVisible($App.Window)) {
+        [void] [NativeListViewHelper]::PostRight($List)
+    } else {
+        # Dispatch directly to the hidden tree without relying on keyboard routing.
+        [void] [TestDesktop]::Message($List, 0x0100, 0x27)
+    }
     Wait-Until { (Find-AppRow $List $Child -Optional) -ge 0 } "Expanding '$Name' reveals '$Child'" |
         Out-Null
 }

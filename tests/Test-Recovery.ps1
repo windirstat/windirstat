@@ -26,7 +26,7 @@ if ($builder) {
 & $builderPath (Join-Path $PSScriptRoot 'RecoveryTests.vcxproj') /t:Build /p:Configuration=Release `
     "/p:Platform=$Platform" /m:4 /v:minimal /nologo
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$exe = Join-Path $repoRoot "intermediate\recovery-tests\$Platform\RecoveryTests.exe"
+$exe = Join-Path $repoRoot "Build\Temp\recovery-tests\$Platform\RecoveryTests.exe"
 if ($BuildOnly) { exit 0 }
 
 $administrator = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -34,7 +34,7 @@ if (-not $administrator.IsInRole([Security.Principal.WindowsBuiltInRole]::Admini
     throw 'Run the recovery drive tests from an elevated PowerShell prompt.'
 }
 if (-not $OutputFolder) {
-    $OutputFolder = Join-Path $repoRoot ('intermediate\recovery-tests\run-' + [guid]::NewGuid().ToString('N'))
+    $OutputFolder = Join-Path $repoRoot ('Build\Temp\recovery-tests\run-' + [guid]::NewGuid().ToString('N'))
 }
 Write-Host "Creating and deleting recovery fixtures on $DisposableVolumeRoot"
 $destinations = @($OutputFolder)

@@ -20,7 +20,7 @@
     Functions present in Build B's MAP but absent from Build A's were completely
     inlined away — no standalone copy survived in the optimised binary.
 
-    Results are printed to the console and saved to build_analysis\inlined.txt.
+    Results are printed to the console and saved to Build\Temp\Analysis\inlined.txt.
 
 .PARAMETER Platform
     Target platform: x64 (default), Win32, or ARM64.

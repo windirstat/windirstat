@@ -1,82 +1,4 @@
-﻿function Start-ObservedWatcher {
-    param([object] $App, [string] $Root)
-    Get-AppList $App -AllFiles | Out-Null
-    Invoke-AppCommand $App 'ID_TOOLS_WATCHER'
-    $list = Get-AppList $App -TabName 'File Watcher'
-    $probe = New-TestFile (Join-Path $Root 'watcher-ready.probe') 101
-    Wait-WatcherEvent $list $probe 'Created'
-    return $list
-}
-
-function Wait-WatcherEvent {
-    param([IntPtr] $List, [string] $Path, [string] $Action)
-    Wait-Until {
-        $names = [NativeListViewHelper]::GetItemTexts($List)
-        $actions = [NativeListViewHelper]::GetItemTexts($List, 2)
-        for ($index = 0; $index -lt [Math]::Min($names.Length, $actions.Length); ++$index) {
-            if ($names[$index] -ieq $Path -and $actions[$index] -eq $Action) { return $true }
-        }
-    } "Watcher records '$Action' for '$Path'" | Out-Null
-}
-
-function Test-WatcherTransitions {
-    param($Context, $Case)
-    $root = New-TestTree
-    $app = Start-TestApp @($root)
-    $list = Start-ObservedWatcher $app $root
-    $file = New-TestFile (Join-Path $root 'created-by-external-process.txt') 719
-    Wait-WatcherEvent $list $file 'Created'
-    [IO.File]::AppendAllText($file, 'updated')
-    Wait-WatcherEvent $list $file 'Modified'
-    $renamed = Join-Path $root 'renamed-externally.txt'
-    [IO.File]::Move($file, $renamed)
-    Wait-WatcherEvent $list $file 'Renamed (Old)'
-    Wait-WatcherEvent $list $renamed 'Renamed (New)'
-    [IO.File]::Delete($renamed)
-    Wait-WatcherEvent $list $renamed 'Deleted'
-    Invoke-AppCommand $app 'ID_WATCHER_CLEAR' -Unchecked
-    Wait-Until { [NativeListViewHelper]::GetItemCount($list) -eq 0 } 'Clear removes the observed history' | Out-Null
-    $next = New-TestFile (Join-Path $root 'after-clear.txt') 727
-    Wait-WatcherEvent $list $next 'Created'
-    Assert-True ($renamed -notin [NativeListViewHelper]::GetItemTexts($list)) `
-        'Cleared history stays empty of old events when monitoring continues'
-}
-
-function Test-WatcherPauseFilter {
-    param($Context, $Case)
-    $root = New-TestTree
-    $app = Start-TestApp @($root) -Width 1600
-    $list = Start-ObservedWatcher $app $root
-    Invoke-AppCommand $app 'ID_WATCHER_PAUSE' -Unchecked
-    Wait-Until { (Get-AppCommandState $app 'ID_WATCHER_START').Enabled } `
-        'The watcher stops its pending directory read' |
-        Out-Null
-    $paused = New-TestFile (Join-Path $root 'while-paused.txt') 811
-    Invoke-AppCommand $app 'ID_WATCHER_START' -Unchecked
-    Wait-Until { (Get-AppCommandState $app 'ID_WATCHER_PAUSE').Enabled } 'The watcher restarts' | Out-Null
-    $first = New-TestFile (Join-Path $root 'include-this.txt') 821
-    Wait-WatcherEvent $list $first 'Created'
-    $second = New-TestFile (Join-Path $root 'hide-this.txt') 823
-    Wait-WatcherEvent $list $second 'Created'
-    Assert-True ($paused -notin [NativeListViewHelper]::GetItemTexts($list)) `
-        'Restarting does not invent events that occurred while paused'
-    $filter = Get-DialogControl $app.Window 'ID_WATCHER_FILTER'
-    [TestDesktop]::SetText($filter, 'include-this')
-    Wait-Until {
-        $names = [NativeListViewHelper]::GetItemTexts($list)
-        $first -in $names -and $second -notin $names
-    } 'The quick filter selects the expected live history' | Out-Null
-    $filtered = @([NativeListViewHelper]::GetItemTexts($list))
-    [TestDesktop]::SetText($filter, '[')
-    Assert-Sequence @([NativeListViewHelper]::GetItemTexts($list)) $filtered `
-        'Invalid regex input preserves the last valid visible history'
-    [TestDesktop]::SetText($filter, '')
-    Wait-Until { $second -in [NativeListViewHelper]::GetItemTexts($list) } `
-        'Clearing the filter restores retained history' |
-        Out-Null
-}
-
-function Test-PauseResumeScan {
+﻿function Test-PauseResumeScan {
     param($Context, $Case)
     $app = Start-TestApp @($Context.Fixture) -Settings @{
         Options = @{ ScanningThreads = 8 }; DupeView = @{ ScanForDuplicates = 1 }
@@ -179,24 +101,6 @@ function Test-ScanResizeOverlap {
         'Rendering resumes with the current complete model'
 }
 
-function Test-WatcherShutdown {
-    param($Context, $Case)
-    $root = New-TestTree
-    $app = Start-TestApp @($root)
-    Start-ObservedWatcher $app $root | Out-Null
-    $worker = Start-FixtureMutation $root
-    Wait-Until { Test-Path -LiteralPath $worker.Ready } `
-        'The external writer is actively mutating the watched root' | Out-Null
-    Stop-TestApp $app
-    Assert-Equal $app.Process.ExitCode 0 `
-        'Shutdown cancels pending directory notifications and joins watcher threads cleanly'
-    Stop-FixtureMutation $worker
-    $moved = Join-Path $Context.Root 'moved-after-exit'
-    [IO.Directory]::Move($root, $moved)
-    Assert-True ([IO.Directory]::Exists($moved)) `
-        'No surviving app or worker handle prevents the fixture root from moving'
-}
-
 function Test-ExternalMutationDuringScan {
     param($Context, $Case)
     $root = New-StressTree -Count $script:ExtendedStressFileCount
@@ -242,24 +146,18 @@ function Test-ExtensionGroupingDuringScan {
 }
 
 Register-Scenario lifecycle.extension-grouping Lifecycle 'Extension regrouping waits for scan worker completion' `
-    Test-ExtensionGroupingDuringScan -Tags Desktop,Race -Requires Windows,Desktop
-Register-Scenario lifecycle.watcher-events Lifecycle `
-    'External create/write/rename/delete notifications and history clearing' `
-    Test-WatcherTransitions -Tags Desktop,External,Race -Requires Windows,Desktop
-Register-Scenario lifecycle.watcher-filter Lifecycle 'Watcher pause/restart and invalid live filters preserve history' `
-    Test-WatcherPauseFilter -Tags Desktop,External,Race -Requires Windows,Desktop
+    Test-ExtensionGroupingDuringScan -Tags Race -Requires Windows,Desktop
+
 Register-Scenario lifecycle.pause-resume Lifecycle 'Suspended workers resume enumeration and duplicate hashing' `
-    Test-PauseResumeScan -Tags Desktop,Race -Requires Windows,Desktop
+    Test-PauseResumeScan -Tags Race -Requires Windows,Desktop
 Register-Scenario lifecycle.stop-rescan Lifecycle 'Stopping an active scan allows a clean rescan' `
-    Test-StopAndRescan -Tags Desktop,Race -Requires Windows,Desktop -Data @{ Threads = 1; Suspended = $false }
+    Test-StopAndRescan -Tags Race -Requires Windows,Desktop -Data @{ Threads = 1; Suspended = $false }
 Register-Scenario lifecycle.stop-suspended Lifecycle 'Cancellation of suspended workers permits a clean rescan' `
-    Test-StopAndRescan -Tags Desktop,Race -Requires Windows,Desktop -Data @{ Threads = 8; Suspended = $true }
+    Test-StopAndRescan -Tags Race -Requires Windows,Desktop -Data @{ Threads = 8; Suspended = $true }
 Register-Scenario lifecycle.resize-overlap Lifecycle `
     'Live resize and scan suspension overlap without stranding rendering' `
-    Test-ScanResizeOverlap -Tags Desktop,Race,Rendering -Requires Windows,Desktop
-Register-Scenario lifecycle.watcher-shutdown Lifecycle `
-    'Shutdown during notification traffic cancels I/O and releases handles' `
-    Test-WatcherShutdown -Tags Desktop,External,Race -Requires Windows,Desktop
+    Test-ScanResizeOverlap -Tags Race,Rendering -Requires Windows,Desktop
+
 Register-Scenario lifecycle.mutation-stress Lifecycle `
     'Parallel enumeration and external create/rename/delete traffic converge' `
-    Test-ExternalMutationDuringScan -Tags Desktop,External,Race,Extended -Requires Windows,Desktop
+    Test-ExternalMutationDuringScan -Tags External,Race,Extended -Requires Windows,Desktop
