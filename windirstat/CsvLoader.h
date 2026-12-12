@@ -12,4 +12,4 @@
 bool SaveResults(const std::wstring& path, CItem* rootItem);
 CItem* LoadResults(const std::wstring& path);
 bool SaveDuplicates(const std::wstring& path, const CItemDupe* rootDupe);
-bool SavePermissions(const std::wstring& path, const std::vector<const CItemPerm*>& items);
+bool SavePermissions(const std::wstring& path, std::span<const CItemPerm* const> items);

@@ -464,24 +464,24 @@ void CItem::SetScanResult(ScanResult result)
     else scanErrors.erase(this);
 }
 
-void CItem::ReconcileScanResults(CItem* root, const bool cancelled)
+std::vector<CItem*> CItem::CollectFolders(CItem* root)
 {
-    if (root == nullptr) return;
-    std::vector<CItem*> items{ root };
-    for (size_t i = 0; i < items.size(); ++i)
-        if (!items[i]->IsLeaf()) for (auto* child : items[i]->GetChildren())
-            if (!child->IsLeaf()) items.push_back(child);
-    for (auto* item : items | std::views::reverse)
-    {
-        if (item->IsLeaf()) continue;
-        auto& outcome = item->GetFolderInfo()->m_scanOutcome;
-        const bool enumerated = item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY);
-        if (cancelled && enumerated && outcome == ScanOutcome::NotStarted) outcome = ScanOutcome::Cancelled;
-        const bool incomplete = enumerated && outcome != ScanOutcome::Complete ||
-            std::ranges::any_of(item->GetChildren(),
-            [](const CItem* child) { return child->IsTypeOrFlag(ITF_SCANERROR); });
-        item->SetFlag(ITF_SCANERROR, !incomplete);
-    }
+    if (root == nullptr || root->IsLeaf()) return {};
+    std::vector<CItem*> folders{ root };
+    for (size_t i = 0; i < folders.size(); ++i)
+        for (auto* child : folders[i]->GetChildren())
+            if (!child->IsLeaf()) folders.push_back(child);
+    return folders;
+}
+
+void CItem::ReconcileScanResult(const bool cancelled)
+{
+    auto& outcome = GetFolderInfo()->m_scanOutcome;
+    const bool enumerated = IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY);
+    if (cancelled && enumerated && outcome == ScanOutcome::NotStarted) outcome = ScanOutcome::Cancelled;
+    const bool incomplete = (enumerated && outcome != ScanOutcome::Complete) ||
+        std::ranges::any_of(GetChildren(), [](const CItem* child) { return child->IsTypeOrFlag(ITF_SCANERROR); });
+    SetFlag(ITF_SCANERROR, !incomplete);
 }
 
 // --- Size & Stats ---

@@ -374,7 +374,7 @@ function Test-StorageRecentTargets {
         $report = Join-Path $Context.Root 'removed.csv'
         $probe = Invoke-TestProcess $runner @('/saveto', $report, $target)
         Assert-Equal $probe.ExitCode 1 'Removing the only reference revokes the WebDAV collection credential'
-        Assert-Equal (Read-ScanReport $report)[0].ScanOutcome 'connection-error' 'The removed collection rejects access'
+        Assert-True (Test-ReportIncomplete (Read-ScanReport $report)[0]) 'The inaccessible collection is marked incomplete'
         Assert-RemoteObjects (Invoke-ScanReport $runner @($older) 'retained') $protocol 'unicode/'
         return
     }
