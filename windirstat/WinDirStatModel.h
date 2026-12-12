@@ -91,7 +91,7 @@ public:
     CExtensionData* GetExtensionData() { return &m_extensionData; }
     SExtensionRecord* GetExtensionDataRecord(const std::wstring& ext);
     bool IsExtensionRegistered(const std::wstring& ext) const { return m_registeredExtensions.contains(ext); }
-    ULONGLONG GetRootSize() const;
+    ULONGLONG GetRootLogicalSize() const;
 
     void RefreshReparsePointItems() const;
 

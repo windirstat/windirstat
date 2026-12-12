@@ -18,67 +18,67 @@ bool CFileSearchControl::GetAscendingDefault(const int column)
     return column == COL_ITEMSEARCH_NAME || column == COL_ITEMSEARCH_LAST_CHANGE;
 }
 
-std::wregex CFileSearchControl::ComputeSearchRegex(const std::wstring & searchTerm, const bool searchCase, const bool useRegex)
+bool SearchCriteria::CompilePattern()
 {
+    // Size and owner searches can omit the name pattern.
+    if (term.empty()) return true;
+    auto flags = std::regex_constants::optimize;
+    if (!caseSensitive) flags |= std::regex_constants::icase;
+
     try
     {
-        // Decode regex flags based on settings
-        auto searchFlags = std::regex_constants::optimize;
-        if (!searchCase) searchFlags |= std::regex_constants::icase;
-
-        // Precompile regex string
-        if (searchTerm.empty()) return std::wregex(L".*", searchFlags);
-        return std::wregex(useRegex ?
-            searchTerm : GlobToRegex(searchTerm), searchFlags);
+        if (regex) termRegex.assign(term, flags);
+        else termRegex.assign(GlobToRegex(term), flags);
+        return true;
     }
-    catch (...)
-    {
-        return {};
-    }
+    catch (const std::regex_error&) { return false; }
 }
 
 bool SearchCriteria::MatchesSize(const CItem* item) const
 {
-    if ((physicalMinimum || physicalMaximum) && !item->HasSizePhysical()) return false;
+    if (sizeMinimum || sizeMaximum)
+    {
+        const auto logical = item->GetSizeLogical();
+        if (sizeMinimum && logical < *sizeMinimum || sizeMaximum && logical > *sizeMaximum) return false;
+    }
 
-    return (!sizeMinimum || item->GetSizeLogical() >= *sizeMinimum) &&
-        (!sizeMaximum || item->GetSizeLogical() <= *sizeMaximum) &&
-        (!physicalMinimum || item->GetSizePhysical() >= *physicalMinimum) &&
-        (!physicalMaximum || item->GetSizePhysical() <= *physicalMaximum);
+    // Remote items can match a logical size range even when their physical size is unknown.
+    if (!physicalMinimum && !physicalMaximum) return true;
+    if (!item->HasSizePhysical()) return false;
+    const auto physical = item->GetSizePhysical();
+    return (!physicalMinimum || physical >= *physicalMinimum) && (!physicalMaximum || physical <= *physicalMaximum);
 }
 
-bool SearchCriteria::Matches(const CItem* item, const std::wregex& termRegex) const
+bool SearchCriteria::Matches(const CItem* item) const
 {
-    // Apply the size range before the name match, since it is the cheaper test.
+    // Apply type and size filters before decoding remote names or matching a pattern.
     const bool typeWanted = (includeFiles && item->IsTypeOrFlag(IT_FILE)) ||
         (includeFolders && item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY));
-    if (!MatchesSize(item) || !typeWanted) return false;
+    if (!typeWanted || !MatchesSize(item)) return false;
 
-    // Check for match
-    const std::wstring remoteName = item->IsTypeOrFlag(ITF_REMOTE) ? item->GetName() : std::wstring{};
-    const auto nameView = item->IsTypeOrFlag(ITF_REMOTE) ? std::wstring_view(remoteName) : item->GetNameView();
-    const bool isMatch = term.empty() || (wholePhrase ?
-        std::regex_match(nameView.begin(), nameView.end(), termRegex) :
-        std::regex_search(nameView.begin(), nameView.end(), termRegex));
+    if (!term.empty())
+    {
+        const bool remote = item->IsTypeOrFlag(ITF_REMOTE);
+        const std::wstring remoteName = remote ? item->GetName() : std::wstring{};
+        const auto name = remote ? std::wstring_view(remoteName) : item->GetNameView();
+        if (!(wholePhrase ? std::regex_match(name.begin(), name.end(), termRegex) :
+            std::regex_search(name.begin(), name.end(), termRegex))) return false;
+    }
 
-    // Resolving an owner queries the security descriptor of a single item, which is
-    // far more expensive than anything above, so it is only asked for once the item
-    // has survived every other condition
-    return isMatch && (owner.empty() || FindStringOrdinal(FIND_FROMSTART,
-        item->GetOwner(true).c_str(), -1, owner.c_str(), -1, TRUE) >= 0);
+    // Query the security descriptor only after the cheaper filters have passed.
+    return owner.empty() || FindStringOrdinal(FIND_FROMSTART,
+        item->GetOwner(true).c_str(), -1, owner.c_str(), -1, TRUE) >= 0;
 }
 
-void CFileSearchControl::ProcessSearch(CItem* item, const SearchCriteria& criteria)
+void CFileSearchControl::ProcessSearch(CItem* item, SearchCriteria criteria)
 {
     if (!CWinDirStatModel::Get()->IsScanSettled()) return;
 
     // Update tab visibility to show search tab if results exist
     CMainFrame::Get()->GetFileTabbedView()->SetTabVisible(FileTab::Search, true);
 
-    // Remove previous results
+    // Start each search with an empty result tree.
     SetRootItem();
-    m_criteria = criteria;
-    m_rootItem->SetLimitExceeded(false);
 
     // Process search request using progress dialog
     std::vector<CItem*> matchedItems;
@@ -88,50 +88,42 @@ void CFileSearchControl::ProcessSearch(CItem* item, const SearchCriteria& criter
         CProgressDlg::Flags::None, GetMainWindow(),
         [&](CProgressDlg* pdlg)
     {
-        // Precompile regex string
-        const auto searchTermRegex = ComputeSearchRegex(criteria.term,
-            criteria.caseSensitive, criteria.regex);
-
-        // Do search
+        // Retain the largest matches once the result limit is reached.
         const size_t maxResults = COptions::SearchMaxResults;
         const auto bySize = [](const CItem* lhs, const CItem* rhs)
         {
             return lhs->GetSizeLogical() > rhs->GetSizeLogical();
         };
-        std::vector queue{ item };
-        while (!queue.empty() && !pdlg->IsCancelled())
+        std::vector stack{ item };
+        while (!stack.empty() && !pdlg->IsCancelled())
         {
-            // Grab item from queue
             pdlg->Increment();
-            CItem* qitem = queue.back();
-            queue.pop_back();
+            CItem* current = stack.back();
+            stack.pop_back();
 
-            if (criteria.Matches(qitem, searchTermRegex))
+            if (criteria.Matches(current))
             {
-                if (matchedItems.size() < maxResults) matchedItems.push_back(qitem);
+                if (matchedItems.size() < maxResults) matchedItems.push_back(current);
                 else
                 {
                     if (!limitExceeded) std::ranges::make_heap(matchedItems, bySize);
                     limitExceeded = true;
-                    if (qitem->GetSizeLogical() > matchedItems.front()->GetSizeLogical())
+                    if (bySize(current, matchedItems.front()))
                     {
                         std::ranges::pop_heap(matchedItems, bySize);
-                        matchedItems.back() = qitem;
+                        matchedItems.back() = current;
                         std::ranges::push_heap(matchedItems, bySize);
                     }
                 }
             }
 
-            // Descend into child items
-            if (qitem->IsLeaf() || qitem->IsTypeOrFlag(IT_HLINKS)) continue;
-            for (const auto& child : qitem->GetChildren())
-            {
-                queue.push_back(child);
-            }
+            // Skip hardlink summaries so files are matched only under their own folders.
+            if (!current->IsLeaf() && !current->IsTypeOrFlag(IT_HLINKS)) stack.append_range(current->GetChildren());
         }
         totals = CItemSearch::CalculateTotals(matchedItems, [pdlg] { return pdlg->IsCancelled(); });
 
     }).ShowModal();
+    m_criteria = std::move(criteria);
     m_rootItem->SetLimitExceeded(limitExceeded || result == IDCANCEL);
 
     // Add found items to the interface
@@ -170,19 +162,18 @@ void CFileSearchControl::RemoveItems(std::span<CItem* const> items)
     std::unordered_set<const CTreeListItem*> removed;
     std::erase_if(m_itemTracker, [&](const auto& pair)
     {
-        bool insideRefresh = false;
-        for (auto* parent = pair.first; parent != nullptr; parent = parent->GetParent())
-        {
-            if (!refreshed.contains(parent)) continue;
-            insideRefresh = true;
-            break;
-        }
-        if (!insideRefresh && !ancestors.contains(pair.first)) return false;
+        const auto& [item, row] = pair;
+        if (item == nullptr) return false;
+
+        auto* root = item;
+        while (root != nullptr && !refreshed.contains(root)) root = root->GetParent();
+        const bool insideRefresh = root != nullptr;
+        if (!insideRefresh && !ancestors.contains(item)) return false;
 
         // Preserve untouched ancestors and distinguish directories from marker objects at the same URI.
-        m_removedItems.push_back({ pair.first->GetPath(), pair.first->GetRawType() & IT_MASK,
-            IsItemSelected(pair.second), insideRefresh ? nullptr : pair.first });
-        removed.insert(pair.second);
+        m_removedItems.push_back({ insideRefresh ? item->GetPath() : std::wstring{},
+            item->GetRawType() & IT_MASK, IsItemSelected(row), insideRefresh ? nullptr : item });
+        removed.insert(row);
         return true;
     });
     m_rootItem->RemoveSearchItemChildren(removed);
@@ -194,7 +185,6 @@ void CFileSearchControl::RestoreItems()
 
     // Rebind surviving results to the refreshed tree and reapply the original criteria.
     const ScopedRedrawPause lock(this);
-    const auto termRegex = ComputeSearchRegex(m_criteria.term, m_criteria.caseSensitive, m_criteria.regex);
     auto selected = GetAllSelected<CItemSearch>(true);
     const bool expanded = m_rootItem->IsExpanded();
     CollapseItem(0);
@@ -204,7 +194,7 @@ void CFileSearchControl::RestoreItems()
     {
         CItem* item = removed.item;
         if (item == nullptr) item = root->FindItemByPath(removed.path, false, removed.type, &childNames);
-        if (item == nullptr || !m_criteria.Matches(item, termRegex)) continue;
+        if (item == nullptr || !m_criteria.Matches(item)) continue;
         const auto [iter, inserted] = m_itemTracker.try_emplace(item, nullptr);
         if (inserted)
         {

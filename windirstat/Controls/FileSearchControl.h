@@ -23,9 +23,11 @@ struct SearchCriteria
     std::optional<ULONGLONG> physicalMinimum;
     std::optional<ULONGLONG> physicalMaximum;
     std::wstring owner;
+    std::wregex termRegex;
 
+    bool CompilePattern();
     bool MatchesSize(const CItem* item) const;
-    bool Matches(const CItem* item, const std::wregex& termRegex) const;
+    bool Matches(const CItem* item) const;
 };
 
 class CFileSearchControl final : public CTreeListControl
@@ -36,8 +38,7 @@ public:
     bool GetAscendingDefault(int column) override;
     static CFileSearchControl* Get() { return m_singleton; }
     CItemSearch* GetRootItem() const { return m_rootItem; }
-    static std::wregex ComputeSearchRegex(const std::wstring& searchTerm, bool searchCase, bool useRegex);
-    void ProcessSearch(CItem* item, const SearchCriteria& criteria);
+    void ProcessSearch(CItem* item, SearchCriteria criteria);
     void RemoveItems(std::span<CItem* const> items);
     void RestoreItems();
     void AfterDeleteAllItems() override;

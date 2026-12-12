@@ -214,10 +214,9 @@ void CWinDirStatModel::RebuildRegisteredExtensions()
     }
 }
 
-// True if the extension was present in the HKEY_CLASSES_ROOT snapshot (registered on this PC)
-ULONGLONG CWinDirStatModel::GetRootSize() const
+// Extension percentages use logical bytes regardless of the treemap size setting.
+ULONGLONG CWinDirStatModel::GetRootLogicalSize() const
 {
-    assert(m_rootItem != nullptr);
     assert(IsRootDone());
     return m_rootItem->GetSizeLogical();
 }
