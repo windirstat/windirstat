@@ -52,10 +52,7 @@ void CExtensionListControl::CListItem::DrawColor(CDC* pdc, CRect rc, const UINT 
 
     rc.Deflate(2, 3);
 
-    if (rc.right <= rc.left || rc.bottom <= rc.top)
-    {
-        return;
-    }
+    if (rc.IsEmpty()) return;
 
     CTreeMap treemap;
     treemap.DrawColorPreview(pdc->Handle(), rc, m_color, &COptions::TreeMapOptions);
@@ -86,7 +83,7 @@ HICON CExtensionListControl::CListItem::GetIcon()
         return m_icon;
     }
 
-    GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(const_cast<CListItem*>(this),
+    GetIconHandler()->DoAsyncShellInfoLookup(std::make_tuple(this,
         m_extensionList, m_extension, FILE_ATTRIBUTE_NORMAL, &m_icon, &m_description));
 
     return m_icon;
@@ -105,13 +102,8 @@ std::wstring CExtensionListControl::CListItem::GetBytesPercent() const
 
 double CExtensionListControl::CListItem::GetBytesFraction() const
 {
-    if (m_extensionList->GetRootSize() == 0)
-    {
-        return 0;
-    }
-
-    return static_cast<double>(m_bytes) /
-        static_cast<double>(m_extensionList->GetRootSize());
+    const auto total = m_extensionList->GetRootSize();
+    return total == 0 ? 0.0 : static_cast<double>(m_bytes) / static_cast<double>(total);
 }
 
 int CExtensionListControl::CListItem::Compare(const CWdsListItem* baseOther, const int subitem) const
@@ -238,20 +230,15 @@ void CExtensionListControl::SelectExtension(const std::wstring & ext)
     }
 }
 
-std::wstring CExtensionListControl::GetSelectedExtension() const
+const CExtensionListControl::CListItem* CExtensionListControl::GetSelectedRow() const
 {
-    const int selected = GetFirstSelectedIndex();
-    if (selected < 0) return wds::strEmpty;
-
-    const CListItem* item = GetListItem(selected);
-    return item->GetExtension();
+    return static_cast<const CListItem*>(GetItem(GetFirstSelectedIndex()));
 }
 
-bool CExtensionListControl::IsSelectedAggregate() const
+std::wstring CExtensionListControl::GetSelectedExtension() const
 {
-    // The synthetic aggregate row has no concrete extension to act on
-    const int selected = GetFirstSelectedIndex();
-    return selected >= 0 && GetListItem(selected)->IsAggregate();
+    const auto* row = GetSelectedRow();
+    return row == nullptr ? std::wstring{} : row->GetExtension();
 }
 
 void CExtensionListControl::OnLvnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult)
@@ -280,42 +267,37 @@ void CExtensionListControl::OnLvnItemChanged(NMHDR* pNMHDR, LRESULT* pResult) co
     if ((pNMLV->uNewState & LVIS_SELECTED) != 0)
     {
         // The aggregate row highlights every unregistered extension at once
-        m_extensionView->SetHighlightExtension(GetSelectedExtension(), IsSelectedAggregate());
+        const auto* row = GetSelectedRow();
+        if (row != nullptr) m_extensionView->SetHighlightExtension(row->GetExtension(), row->IsAggregate());
+        else m_extensionView->SetHighlightExtension({});
     }
     *pResult = false;
 }
 
 void CExtensionListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFlags*/)
 {
-    if (nChar == VK_TAB)
+    if (nChar == VK_ESCAPE) CMainFrame::Get()->MoveFocus(LF_NONE);
+    else if (nChar == VK_TAB && !IsKeyDown(VK_SHIFT)) CMainFrame::Get()->MoveFocus(LF_FILETREE);
+    else if (nChar == VK_TAB)
     {
-        if (!IsKeyDown(VK_SHIFT))
+        // Shift+Tab prefers visible search and duplicate results before the largest files.
+        auto* frame = CMainFrame::Get();
+        auto* tabs = frame->GetFileTabbedView();
+        if (tabs->IsTabVisible(FileTab::Search))
         {
-            CMainFrame::Get()->MoveFocus(LF_FILETREE);
+            tabs->SetActiveTab(FileTab::Search);
+            frame->MoveFocus(LF_SEARCHLIST);
+        }
+        else if (tabs->IsTabVisible(FileTab::Duplicates))
+        {
+            tabs->SetActiveTab(FileTab::Duplicates);
+            frame->MoveFocus(LF_DUPELIST);
         }
         else
         {
-            auto* tabbedView = CMainFrame::Get()->GetFileTabbedView();
-            if (tabbedView->IsTabVisible(FileTab::Search))
-            {
-                tabbedView->SetActiveTab(FileTab::Search);
-                CMainFrame::Get()->MoveFocus(LF_SEARCHLIST);
-            }
-            else if (tabbedView->IsTabVisible(FileTab::Duplicates))
-            {
-                tabbedView->SetActiveTab(FileTab::Duplicates);
-                CMainFrame::Get()->MoveFocus(LF_DUPELIST);
-            }
-            else
-            {
-                tabbedView->SetActiveTab(FileTab::Largest);
-                CMainFrame::Get()->MoveFocus(LF_TOPLIST);
-            }
+            tabs->SetActiveTab(FileTab::Largest);
+            frame->MoveFocus(LF_TOPLIST);
         }
-    }
-    else if (nChar == VK_ESCAPE)
-    {
-        CMainFrame::Get()->MoveFocus(LF_NONE);
     }
 
     CallDefaultHandler();
@@ -337,7 +319,8 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
     // Searching and excluding need a concrete extension; disable them on the aggregate row. Like the main window's
     // commands, these wait while deletions run.
     const bool deleting = CWinDirStatModel::Get()->IsDeleting();
-    const UINT aggregateFlags = IsSelectedAggregate() || deleting ? MF_GRAYED : 0;
+    const auto* row = GetSelectedRow();
+    const UINT aggregateFlags = deleting || (row != nullptr && row->IsAggregate()) ? MF_GRAYED : 0;
 
     CMenu menu = CMenu::CreatePopup();
     menu.Append(MF_STRING | aggregateFlags, ID_EXTLIST_SEARCH_EXTENSION, std::format(
@@ -362,33 +345,36 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
     menu.SetItemInfo(ID_EXTLIST_SEARCH_EXTENSION, &mii, CMenu::ItemLookup::Command);
     if (const UINT id = menu.ShowPopup(TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD, point, this))
     {
-        (id == ID_VIEW_GROUP_TYPES) ? GetMainWindow()->RouteCommand(ID_VIEW_GROUP_TYPES, CommandCode, nullptr)
-            : RouteCommand(id, CommandCode, nullptr);
+        if (id == ID_VIEW_GROUP_TYPES) GetMainWindow()->RouteCommand(id, CommandCode, nullptr);
+        else RouteCommand(id, CommandCode, nullptr);
     }
 }
 
 void CExtensionListControl::OnSearchExtension() const
 {
-    if (IsSelectedAggregate() || CWinDirStatModel::Get()->IsDeleting()) return;
+    const auto* row = GetSelectedRow();
+    if ((row != nullptr && row->IsAggregate()) || CWinDirStatModel::Get()->IsDeleting()) return;
 
-    const auto searchTerm = GetSelectedExtension().empty() ? std::wstring(LR"(^[^\.]+$)") :
-        (GlobToRegex(EscapeGlobLiteral(GetSelectedExtension())) + L"$");
-    CFileSearchControl::Get()->ProcessSearch(CWinDirStatModel::Get()->GetRootItem(),
-        SearchCriteria{ .term = searchTerm, .regex = true, .includeFolders = false });
+    const std::wstring_view extension = row == nullptr ? std::wstring_view{} : row->GetExtension();
+    SearchCriteria criteria{
+        .term = extension.empty() ? LR"(^[^\.]+$)" : GlobToRegex(EscapeGlobLiteral(extension)) + L"$",
+        .regex = true,
+        .includeFolders = false
+    };
+    if (!criteria.CompilePattern()) return;
+    CFileSearchControl::Get()->ProcessSearch(CWinDirStatModel::Get()->GetRootItem(), std::move(criteria));
 
     CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Search);
 }
 
 void CExtensionListControl::OnExcludeExtension() const
 {
-    if (IsSelectedAggregate()) return;
-
-    const std::wstring ext = GetSelectedExtension();
-    if (ext.empty()) return;
+    const auto* row = GetSelectedRow();
+    if (row == nullptr || row->IsAggregate() || row->GetExtension().empty()) return;
 
     // Store the extension in the active filter syntax.
-    const std::wstring glob = L"*" + EscapeGlobLiteral(ext);
-    const std::wstring pattern = COptions::FilteringUseRegex ? GlobToRegex(glob) : glob;
+    auto pattern = L"*" + EscapeGlobLiteral(row->GetExtension());
+    if (COptions::FilteringUseRegex) pattern = GlobToRegex(pattern);
 
     CWinDirStatModel::Get()->StopScanningEngine();
     std::wstring& current = COptions::FilteringExcludeFiles.Obj();

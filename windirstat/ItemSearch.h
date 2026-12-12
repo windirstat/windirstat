@@ -47,8 +47,6 @@ public:
         const std::function<bool()>& isCancelled = {});
     SizeTotals CalculateTotals() const;
     void SetTotals(const SizeTotals& totals);
-    void RecalculateTotals() { SetTotals(CalculateTotals()); }
     void SetTotalsPending(const bool pending) { m_totalsPending = pending; }
     void SetLimitExceeded(const bool exceeded) { m_limitExceeded = exceeded; }
-    bool GetLimitExceeded() const { return m_limitExceeded; }
 };
