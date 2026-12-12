@@ -56,7 +56,7 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec);
 std::wstring GetFolderNameFromPath(std::wstring_view path);
 std::wstring GetBaseNameFromPath(std::wstring_view path);
 std::wstring EscapeGlobLiteral(std::wstring_view value);
-std::wstring GlobToRegex(const std::wstring& glob, bool useAnchors = true);
+std::wstring GlobToRegex(std::wstring_view glob);
 
 // String helpers
 void ReplaceString(std::wstring& subject, std::wstring_view search, std::wstring_view replace);

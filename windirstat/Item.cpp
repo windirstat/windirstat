@@ -1340,6 +1340,7 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
     FinderWsl finderWsl(&contextWsl);
     FinderMtp finderMtp;
     FinderRemote finderRemote(remoteSource, queue);
+    const bool filterDirectories = CFiltering::HasDirectoryFilters();
 
     for (auto itemOpt = queue->Pop(); itemOpt.has_value(); itemOpt = queue->Pop())
     {
@@ -1349,7 +1350,7 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
         // Mark the time we started evaluating this node
         item->ResetScanStartTime();
 
-        if (item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) && CFiltering::IsFilterActive() &&
+        if (filterDirectories && item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) &&
             CFiltering::IsFilteredOut(item->GetPath(), item->IsTypeOrFlag(ITF_REMOTE) && item->IsScanRoot()))
         {
             item->SetScanResult({ ScanOutcome::Complete, {} });
@@ -1395,8 +1396,7 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
                 static_cast<Finder*>(&finderNtfs) : static_cast<Finder*>(&finderBasic);
 
             const bool flat = item->IsTypeOrFlag(ITF_REMOTE) && remoteSource != nullptr &&
-                remoteSource->capabilities.flatListing && CFiltering::IncludeDirsRegex.empty() &&
-                CFiltering::ExcludeDirsRegex.empty();
+                remoteSource->capabilities.flatListing && !filterDirectories;
             if (flat)
             {
                 item->ScanRemoteFlat(finderRemote, queue);
@@ -1407,14 +1407,21 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
             finderRemote.UseFlatListing(false);
 
             // Filter filesystem children by the same paths their items report.
-            const std::wstring childPrefix = CFiltering::IsFilterActive() && item->SupportsFilesystemApis() ?
-                item->GetPathWithoutSlash() + L'\\' : std::wstring();
-            const auto childPath = [&]
+            std::wstring filterPath = filterDirectories && item->SupportsFilesystemApis() ?
+                item->GetPathWithoutSlash() + L'\\' : std::wstring{};
+            const size_t prefixLength = filterPath.size();
+            const bool directoryIncluded = CFiltering::CanReuseDirectoryMatch(filterPath);
+            const bool checkFilePath = !directoryIncluded && CFiltering::HasDirectoryIncludes();
+            const auto childPath = [&]() -> std::wstring_view
             {
-                return childPrefix.empty() ? finder->GetFilePath() :
-                    std::wstring(childPrefix).append(finder->GetFileName());
+                if (prefixLength == 0) filterPath = finder->GetFilePath();
+                else
+                {
+                    filterPath.resize(prefixLength);
+                    filterPath += finder->GetFileName();
+                }
+                return filterPath;
             };
-            const bool directoryIncluded = CFiltering::CanReuseDirectoryMatch(childPrefix);
             ScanBatch batch(item, queue);
             std::wstring itemPath;
             for (bool b = finder->FindFile(item); b; b = finder->FindNext()) [[msvc::forceinline_calls]]
@@ -1429,7 +1436,7 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
                     if (COptions::ExcludeHiddenDirectory && finder->IsHidden() ||
                         COptions::ExcludeProtectedDirectory && finder->IsHiddenSystem() ||
                         COptions::ExcludeDropboxIgnored && finder->HasIgnoredStream() ||
-                        CFiltering::IsFilterActive() && CFiltering::IsFilteredOut(childPath()))
+                        filterDirectories && CFiltering::IsFilteredOut(childPath()))
                     {
                         continue;
                     }
@@ -1443,7 +1450,7 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
                         COptions::ExcludeSymbolicLinksFile && finder->GetReparseTag() == IO_REPARSE_TAG_SYMLINK ||
                         COptions::ExcludeDropboxIgnored && finder->HasIgnoredStream() ||
                         CFiltering::IsFilterActive() && CFiltering::IsFilteredOut(finder->GetFileName(),
-                            directoryIncluded || CFiltering::IncludeDirsRegex.empty() ? std::wstring() : childPath(),
+                            checkFilePath ? childPath() : std::wstring_view{},
                             finder->GetFileSizeLogical(), finder->GetLastWriteTime(), directoryIncluded))
                     {
                         continue;

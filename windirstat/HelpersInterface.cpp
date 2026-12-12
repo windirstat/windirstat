@@ -249,6 +249,7 @@ std::wstring GetBaseNameFromPath(const std::wstring_view path)
 std::wstring EscapeGlobLiteral(const std::wstring_view value)
 {
     std::wstring result;
+    result.reserve(value.size());
     for (const wchar_t c : value)
     {
         if (c == L'[' || c == L'*' || c == L'?') result.append({ L'[', c, L']' });
@@ -257,10 +258,11 @@ std::wstring EscapeGlobLiteral(const std::wstring_view value)
     return result;
 }
 
-std::wstring GlobToRegex(const std::wstring& glob, const bool useAnchors)
+std::wstring GlobToRegex(const std::wstring_view glob)
 {
     // A bracketed wildcard or opening bracket denotes the literal character.
     std::wstring regex;
+    regex.reserve(glob.size());
     for (size_t i = 0; i < glob.size(); ++i)
     {
         wchar_t c = glob[i];
@@ -285,7 +287,7 @@ std::wstring GlobToRegex(const std::wstring& glob, const bool useAnchors)
         regex += c;
     }
 
-    return useAnchors ? (L"^" + regex + L"$") : regex;
+    return regex;
 }
 
 // String helpers

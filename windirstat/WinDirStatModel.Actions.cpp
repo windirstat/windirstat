@@ -221,9 +221,8 @@ void CWinDirStatModel::OnFilterExcludeItem()
         std::wstring value = isFile ? item->GetName() : item->GetPath();
 
         // Regex filters must read the selected name literally.
-        if (COptions::FilteringUseRegex)
-            value = std::regex_replace(value, std::wregex(LR"([.^$|()\[\]{}*+?\\])"), LR"(\$&)");
-        else value = EscapeGlobLiteral(value);
+        value = EscapeGlobLiteral(value);
+        if (COptions::FilteringUseRegex) value = GlobToRegex(value);
         std::wstring& current = isFile ?
             COptions::FilteringExcludeFiles.Obj() : COptions::FilteringExcludeDirs.Obj();
         if (!current.empty() && current.back() != L'\n') current += L"\r\n";
@@ -1102,7 +1101,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     const auto includeFile = [](const FinderBasic& finder)
     {
         return !CFiltering::IsFilterActive() || finder.IsDirectory() || !CFiltering::IsFilteredOut(
-            finder.GetFileName(), CFiltering::IncludeDirsRegex.empty() ? std::wstring() : finder.GetFilePath(),
+            finder.GetFileName(), CFiltering::HasDirectoryIncludes() ? finder.GetFilePath() : std::wstring(),
             finder.GetFileSizeLogical(), finder.GetLastWriteTime());
     };
     for (CItem* item : items)

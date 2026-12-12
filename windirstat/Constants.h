@@ -21,6 +21,9 @@ namespace wds
     inline constexpr auto chrEqual        = L'=';
     inline constexpr auto szNpos          = std::wstring::npos;
 
+    // FILETIME counts 100-nanosecond intervals.
+    inline constexpr auto FileTimeTicksPerDay = 86'400ull * 10'000'000;
+
     // Binary size constants
     inline constexpr auto Ki = 1024ull;
     inline constexpr auto Mi = Ki * Ki;
