@@ -42,7 +42,7 @@ public:
     int CompareSibling(const CTreeListItem* tlib, int subitem) const override;
     HICON GetIcon() override;
 
-    std::wstring GetHash() const { return m_hashString; }
+    std::wstring_view GetHash() const noexcept { return m_hashString; }
     bool IsSampled() const { return m_sampled; }
     std::wstring GetHashAndExtensions() const;
     const std::vector<CItemDupe*>& GetChildren() const { return m_children; }

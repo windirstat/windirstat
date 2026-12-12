@@ -341,22 +341,17 @@ function Test-DeniedDirectory {
         'An unreadable directory neither hangs enumeration nor hides readable siblings'
     Assert-Equal @($rows | Where-Object Name -IEQ $blocked).Count 1 'The inaccessible directory remains visible'
     $failed = @($rows | Where-Object Name -IEQ $blocked)[0]
-    Assert-Equal $failed.ScanOutcome 'enumeration-error' 'The failed directory owns its enumeration outcome'
-    Assert-True ([Uri]::UnescapeDataString($failed.ScanError).Contains($blocked)) `
-        'The report preserves the failing filesystem path and system error'
     Assert-True (Test-ReportIncomplete $failed) `
         'The unreadable branch carries the shared scan-error flag'
     Assert-True (Test-ReportIncomplete $rows[0]) `
         'The ancestor reflects incomplete descendants'
-    Assert-Equal $rows[0].ScanOutcome 'complete' 'The parent listing has its own successful outcome'
-    Assert-Equal @($rows | Where-Object Name -IEQ $empty)[0].ScanOutcome 'complete' `
+    Assert-True (-not (Test-ReportIncomplete @($rows | Where-Object Name -IEQ $empty)[0])) `
         'An empty directory is a successful enumeration'
 
     $directReport = Join-Path $Context.Root "denied-root.$($Case.Format)"
     $result = Invoke-TestProcess $runner @('/saveto', $directReport, $blocked)
     Assert-Equal $result.ExitCode 1 'An inaccessible root still produces an incomplete report'
-    Assert-Equal (Read-ScanReport $directReport)[0].ScanOutcome 'enumeration-error' `
-        'Root enumeration failures retain their diagnostics'
+    Assert-True (Test-ReportIncomplete (Read-ScanReport $directReport)[0]) 'The failed root is marked incomplete'
     $filteredRunner = New-TestRunner @{ DriveSelect = @{ FilteringExcludeDirs = $blocked } }
     $filtered = Invoke-ScanReport $filteredRunner @($Context.Fixture) 'excluded-denied' -Format $Case.Format
     Assert-Equal @($filtered | Where-Object {
@@ -407,7 +402,7 @@ Register-Scenario fs.symlinks Filesystem 'File and directory symlinks share targ
     Test-SymbolicLinks -Tags Filesystem -Requires Windows,Ntfs
 Register-Scenario fs.access-denied Filesystem 'Access-denied enumeration preserves visible siblings' `
     Test-DeniedDirectory -Tags Filesystem -Requires Windows,Ntfs,NativeLists -Data @{ Format = 'csv' }
-Register-Scenario fs.access-denied.json Filesystem 'Local failure diagnostics survive JSON reload and scoped recovery' `
+Register-Scenario fs.access-denied.json Filesystem 'Incomplete folders survive JSON reload and recover on refresh' `
     Test-DeniedDirectory -Tags Filesystem -Requires Windows,Ntfs,NativeLists -Data @{ Format = 'json' }
 Register-Scenario fs.empty Filesystem 'Empty roots, empty ancestry, and zero-byte files retain known sizes' `
     Test-EmptyScan -Tags Filesystem

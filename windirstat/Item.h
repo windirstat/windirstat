@@ -171,7 +171,8 @@ public:
     }
     ScanResult GetScanResult() const;
     void SetScanResult(ScanResult result);
-    static void ReconcileScanResults(CItem* root, bool cancelled = false);
+    static std::vector<CItem*> CollectFolders(CItem* root);
+    void ReconcileScanResult(bool cancelled = false);
     bool HasShellIdentity() const noexcept;
     void AddChild(CItem* child, bool addOnly = false);
     void RemoveChild(CItem* child) const;

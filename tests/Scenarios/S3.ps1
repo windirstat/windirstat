@@ -473,16 +473,12 @@ function Test-S3BranchRecovery {
     $rows = Read-ScanReport $report
     Assert-Equal @(Get-ReportFiles $rows).Count 1 'A healthy sibling continues after a branch failure'
     $denied = @($rows | Where-Object { $_.Name.Contains('/z-denied/') })[0]
-    Assert-Equal $denied.ScanOutcome 'connection-error' 'The error belongs to the requested branch'
-    Assert-True ($denied.ScanError.Contains('AccessDenied')) 'Reports retain the provider error code'
+    Assert-True (Test-ReportIncomplete $denied) 'The denied branch is marked incomplete'
     $good = @($rows | Where-Object { $_.Name.Contains('/a-good/') -and $_.Folders -eq 0 -and $_.Files -eq 1 })[0]
-    Assert-Equal $good.ScanOutcome 'complete' 'The healthy branch has an independent outcome'
+    Assert-True (-not (Test-ReportIncomplete $good)) 'The healthy branch is complete'
+    Assert-True (-not [IO.File]::ReadAllText($report).Contains('AccessDenied')) 'Reports omit the provider error code'
     Invoke-RestMethod "$env:WDS_S3_TEST_ENDPOINT/__control?branch=healthy" | Out-Null
-    $app = Start-TestApp -Runner $runner -Report $report -DuringScan -Roots @($target)
-    $diagnostic = Wait-Until { Get-StorageDeletionError $app } 'The loaded incomplete branch exposes its diagnostic'
-    Close-AppDialog $diagnostic.Dialog -ButtonName 'OK'
-    Wait-AppIdle $app
-    $app.Roots = @($target + ' (Scan Incomplete)')
+    $app = Start-TestApp -Runner $runner -Report $report -Roots @($target + ' (Scan Incomplete)')
     $list = Get-AppList $app -AllFiles
     Select-AppRows $app $list @('a-good')
     Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
@@ -500,7 +496,7 @@ function Test-S3BranchRecovery {
 Register-Scenario s3.flat-plan S3 'Broad object scans use flat pages and persistent connections' `
     Test-S3FlatPlan -Tags External -Requires Windows,S3
 foreach ($format in 'csv', 'json') {
-    Register-Scenario "s3.branch-recovery.$format" S3 'Branch outcomes survive reload and recover on scoped refresh' `
+    Register-Scenario "s3.branch-recovery.$format" S3 'Saved incomplete branches recover on scoped refresh' `
         Test-S3BranchRecovery -Tags External -Requires Windows,Desktop,S3 -Data @{ Format = $format }
 }
 

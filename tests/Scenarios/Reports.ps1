@@ -117,7 +117,10 @@ function Test-ReportSerialization {
     Assert-ScanSnapshot $csv (Get-DiskSnapshot $root) $root -Physical
     Assert-Equal @($csv | Where-Object { [string]::IsNullOrEmpty($_.Owner) }).Count 0 `
         'Owner columns remain populated throughout a large report'
-    $fields = $csv[0].PSObject.Properties.Name
+    $fields = @('Name', 'Files', 'Folders', 'Logical Size', 'Physical Size', 'Attributes', 'Last Change',
+        'WinDirStat Attributes', 'Index', 'Owner')
+    Assert-Sequence $csv[0].PSObject.Properties.Name $fields 'CSV exports the scan columns in order'
+    Assert-Sequence $json[0].PSObject.Properties.Name $fields 'JSON exports the same scan fields'
     Assert-Sequence (Get-ReportSignature $json $fields) (Get-ReportSignature $csv $fields) `
         'Large CSV and JSON exports retain identical Unicode paths, owners, and metadata'
 }
@@ -146,6 +149,13 @@ function Test-ReportRoundTrip {
     Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $refreshed = Save-AppReport $app 'refreshed'
     Assert-ScanSnapshot $refreshed (Get-DiskSnapshot $root) $root -Physical
+
+    $path = Join-Path $Context.Root "saved.$($Case.Format)"
+    $invalid = if ($Case.Format -eq 'json') { [IO.File]::ReadAllText($path).TrimEnd().TrimEnd(']') }
+    else { $source[0].Name = ''; ($source[0] | ConvertTo-Csv) -join "`r`n" }
+    [IO.File]::WriteAllText($path, $invalid)
+    $invalidApp = Start-TestApp -Runner $runner -Report $path -Hidden
+    Assert-True (-not (Get-AppCommandState $invalidApp 'ID_SAVE_RESULTS').Enabled) "Reject the malformed $($Case.Format)"
 }
 
 function Test-QuietFailure {
@@ -275,7 +285,19 @@ function Test-MalformedReportType {
     $path = Join-Path $Context.Root "valid-remote.$($Case.Format)"
     if ($Case.Format -eq 'json') {
         [IO.File]::WriteAllText($path, (ConvertTo-Json -InputObject @($remoteRoot, $remoteFile)))
-    } else { @($remoteRoot, $remoteFile) | Export-Csv -LiteralPath $path -NoTypeInformation -Encoding utf8 }
+    } else {
+        $columns = @($remoteRoot.PSObject.Properties.Name -ne 'Physical Size') + 'Physical Size'
+        $csv = (@($remoteRoot, $remoteFile) | Select-Object -Property $columns | ConvertTo-Csv) -replace ',""$', ','
+        [IO.File]::WriteAllLines($path, $csv)
+
+        $invalidPath = Join-Path $Context.Root 'missing-comma.csv'
+        $csv[-1] = $csv[-1] -replace ',$', ' '
+        [IO.File]::WriteAllLines($invalidPath, $csv)
+        $invalidApp = Start-TestApp -Runner $runner -Report $invalidPath -Hidden
+        Assert-True (-not (Get-AppCommandState $invalidApp 'ID_SAVE_RESULTS').Enabled) `
+            'A trailing space after a quoted field cannot supply the last CSV column'
+        Stop-TestApp $invalidApp
+    }
     $app = Start-TestApp -Runner $runner -Report $path -Hidden
     Wait-Until { (Get-AppCommandState $app 'ID_SAVE_RESULTS').Enabled } `
         'Valid remote directories and files remain loadable' | Out-Null

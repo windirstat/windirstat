@@ -86,7 +86,7 @@ function Test-WslScan {
     $allocated = ($files.Keys | ForEach-Object { [long]$rows[$_].'Physical Size' } | Measure-Object -Sum).Sum
     Assert-Equal ([long]$rows[''].'Physical Size') ([long]$allocated) 'The root totals the allocation of its files'
     Assert-Equal ([long]$rows[''].Files) ([long]$files.Count) 'The root counts every file once'
-    Assert-Equal ([string]$rows[''].ScanOutcome) 'complete' 'The helper scan completes'
+    Assert-True (-not (Test-ReportIncomplete $rows[''])) 'The helper scan completes'
 
     # Inodes from different filesystems can coincide, including files mounted inside the scanned tree.
     Add-Cleanup 'Unmount the WSL file fixtures' {
@@ -283,7 +283,7 @@ SH
             $share = "\\wsl.localhost\$distro"
             $diskRows = Read-ScanReport $report
             $distroRow = $diskRows | Where-Object Name -eq $share
-            Assert-True ($probe.ExitCode -ne 0 -and $distroRow -and $distroRow.ScanOutcome -eq 'enumeration-error') `
+            Assert-True ($probe.ExitCode -ne 0 -and $distroRow -and (Test-ReportIncomplete $distroRow)) `
                 'A virtual disk that the helper cannot list is reported as incomplete'
             Assert-Sequence @($diskRows | Where-Object { $_.Name.StartsWith($share + '\') } | ForEach-Object Name) `
                 @("$share\<Unused Virtual Disk Space>") `
@@ -311,8 +311,8 @@ touch "$1/native"
         Assert-Equal ([long]$failed[0].'Physical Size') 65536L 'A failed refresh does not count shared blocks twice'
         Assert-True (Test-ReportIncomplete $failed[0]) `
             'The failed refresh leaves the tree incomplete'
-        Assert-Equal ([string]@($failed | Where-Object Name -EQ ($fixture.Windows + '\links\a'))[0].ScanOutcome) `
-            'enumeration-error' 'The native branch reports its helper failure'
+        $branch = $failed | Where-Object Name -EQ ($fixture.Windows + '\links\a')
+        Assert-True (Test-ReportIncomplete $branch) 'The helper failure marks the native branch incomplete'
 
         Invoke-WslRoot $distro 'PATH=/usr/bin:/bin touch "$1/native"' @($fixture.Linux) | Out-Null
         Invoke-AppCommand $linked 'ID_REFRESH_SELECTED' -Wait
