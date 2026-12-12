@@ -19,9 +19,9 @@ bool CPageGeneral::IsContextMenuRegistered(const HKEY root)
 
 bool CPageGeneral::SetContextMenuRegistration(const bool enable)
 {
-    // Elevated instances manage the system-level entry; otherwise use a per-user entry
+    // A per-user registration is sufficient outside an elevated session.
     const HKEY root = IsElevationActive() ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER;
-    const std::wstring exePath = GetAppFileName();
+    const std::wstring exePath = enable ? GetAppFileName() : std::wstring{};
 
     // Register the COM server that receives a whole item selection in one process
     const std::wstring serverKey = std::format(LR"(Software\Classes\CLSID\{})", wds::strShellVerbClsid);
@@ -47,14 +47,13 @@ bool CPageGeneral::SetContextMenuRegistration(const bool enable)
 
         if (!enable)
         {
-            // Remove the context menu entries, including any per-user entry
-            // so the menu item does not linger after an elevated removal
+            // Elevated removal also clears any per-user override.
             RegDeleteTree(root, baseKey.c_str());
             RegDeleteTree(HKEY_CURRENT_USER, baseKey.c_str());
             continue;
         }
 
-        // Create/open the base key
+        // Register the label, icon, and multi-selection policy on the verb.
         CRegKey key;
         if (key.Create(root, baseKey.c_str()) != ERROR_SUCCESS ||
             key.SetStringValue(nullptr, wds::strWinDirStat) != ERROR_SUCCESS ||
@@ -65,7 +64,7 @@ bool CPageGeneral::SetContextMenuRegistration(const bool enable)
             return false;
         }
 
-        // Create/open the command key
+        // Always register a command line, including for verbs handled through COM.
         const std::wstring cmdKey = baseKey + L"\\command";
         const std::wstring cmdVal = std::format(LR"("{}" "{}")", exePath, argument);
         if (key.Create(root, cmdKey.c_str()) != ERROR_SUCCESS ||
@@ -85,7 +84,7 @@ void CPageGeneral::InitializePage()
     m_combo.SubclassDlgItem(IDC_COMBO, this);
 
     LoadBinds(CheckboxBindings);
-    const int darkMode = std::clamp<int>(COptions::DarkMode, std::to_underlying(DM_DISABLED), std::to_underlying(DM_USE_WINDOWS));
+    const int darkMode = CurrentDarkMode();
     SetCheckedRadioButton(IDC_DARK_MODE_DISABLED, IDC_DARK_MODE_USE_WINDOWS, IDC_DARK_MODE_DISABLED + darkMode);
 
     SetChecked(IDC_PORTABLE_MODE, CDirStatApp::InPortableMode());
@@ -95,26 +94,16 @@ void CPageGeneral::InitializePage()
         pWnd.EnableWindow(false);
     }
 
-    // Query checkbox status and then gray out if a system-level entry
-    // exists that cannot be changed without elevation
-    const bool contextMenuIntegration = IsContextMenuRegistered(HKEY_LOCAL_MACHINE) ||
-        IsContextMenuRegistered(HKEY_CURRENT_USER);
-    SetChecked(IDC_CONTEXT_MENU, contextMenuIntegration);
+    // A machine-wide entry can only be changed with elevation.
+    const bool systemRegistered = IsContextMenuRegistered(HKEY_LOCAL_MACHINE);
+    SetChecked(IDC_CONTEXT_MENU, systemRegistered || IsContextMenuRegistered(HKEY_CURRENT_USER));
+    if (systemRegistered && !IsElevationActive()) GetDlgItem(IDC_CONTEXT_MENU).EnableWindow(false);
 
-    if (auto pWnd = GetDlgItem(IDC_CONTEXT_MENU); pWnd != nullptr &&
-        !IsElevationActive() && IsContextMenuRegistered(HKEY_LOCAL_MACHINE))
+    for (const auto language : Localization::GetLanguageList())
     {
-        pWnd.EnableWindow(false);
-    }
-
-    for (const auto& language : Localization::GetLanguageList())
-    {
-        const int i = m_combo.AddString(GetLocaleLanguage(language));
-        m_combo.SetItemData(i, language);
-        if (language == COptions::LanguageId)
-        {
-            m_combo.SetCurSel(i);
-        }
+        const int index = m_combo.AddString(GetLocaleLanguage(language));
+        m_combo.SetItemData(index, language);
+        if (language == COptions::LanguageId) m_combo.SetCurSel(index);
     }
 
 }
@@ -126,7 +115,7 @@ std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
     const int language = static_cast<int>(m_combo.GetItemData(languageIndex));
     const int checkedRadio = GetCheckedRadioButton(IDC_DARK_MODE_DISABLED, IDC_DARK_MODE_USE_WINDOWS);
     const int darkMode = checkedRadio == 0
-        ? std::clamp<int>(COptions::DarkMode, std::to_underlying(DM_DISABLED), std::to_underlying(DM_USE_WINDOWS))
+        ? CurrentDarkMode()
         : checkedRadio - IDC_DARK_MODE_DISABLED;
     // Assess whether a restart is required
     const auto sheet = GetParent<CSettingsSheet>();
@@ -152,42 +141,27 @@ std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
             DisplayError(TranslateError(error));
         }
 
-        // Update the main window title to reflect portable mode and elevation status
-        CMainFrame::Get()->SetBaseTitle(CMainFrame::GetFullBaseTitle());
+        // Restore the current scan status after updating the title for portable mode.
+        auto* frame = CMainFrame::Get();
+        frame->SetBaseTitle(CMainFrame::GetFullBaseTitle());
+        auto* model = CWinDirStatModel::Get();
+        if (model->IsScanRunning()) frame->UpdateProgress();
+        else model->SetScanTitlePrefix(wds::strEmpty);
 
-        // Re-apply the current scan state to update the progress bar and title bar text
-        CWinDirStatModel::Get()->IsScanRunning() ?
-            CMainFrame::Get()->UpdateProgress() :
-            CWinDirStatModel::Get()->SetScanTitlePrefix(wds::strEmpty);
-
-        // Update context menu registration; non-elevated instances may only
-        // manage the per-user entry when no system-level entry exists
-        const bool shouldBeRegistered = contextMenuIntegration;
+        // Recheck registration when applying the page in case it changed while the dialog was open.
         const bool systemRegistered = IsContextMenuRegistered(HKEY_LOCAL_MACHINE);
         const bool isRegistered = systemRegistered || IsContextMenuRegistered(HKEY_CURRENT_USER);
-        if (isRegistered != shouldBeRegistered && (IsElevationActive() || !systemRegistered))
-        {
-            SetContextMenuRegistration(shouldBeRegistered);
-        }
+        if (isRegistered != contextMenuIntegration && (IsElevationActive() || !systemRegistered))
+            SetContextMenuRegistration(contextMenuIntegration);
 
-        // force general user interface update if anything changes
-        if (const CWinDirStatModel* model = CWinDirStatModel::Get(); listChanged && model != nullptr)
+        // Refresh drive space rows before repainting the list with its new formatting.
+        if (listChanged)
         {
-            // Iterate over all drive items and update their display names/free space item sizes
-            if (const CItem* root = model->GetRootItem(); root != nullptr)
-            {
-                for (CItem* item : root->GetDriveItems())
-                {
-                    item->UpdateSpaceItems();
-                }
-            }
-
-            CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_LIST_STYLE);
+            if (const auto* root = model->GetRootItem())
+                for (auto* drive : root->GetDriveItems()) drive->UpdateSpaceItems();
         }
-        if (formattingChanged)
-        {
-            CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_NONE);
-        }
+        model->NotifyPanes(MODEL_CHANGE_LIST_STYLE);
+        if (formattingChanged) model->NotifyPanes(MODEL_CHANGE_NONE);
     });
     return {};
 }
