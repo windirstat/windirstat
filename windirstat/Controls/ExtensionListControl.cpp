@@ -372,7 +372,7 @@ void CExtensionListControl::OnSearchExtension() const
     if (IsSelectedAggregate() || CWinDirStatModel::Get()->IsDeleting()) return;
 
     const auto searchTerm = GetSelectedExtension().empty() ? std::wstring(LR"(^[^\.]+$)") :
-        (GlobToRegex(EscapeGlobLiteral(GetSelectedExtension()), false) + L"$");
+        (GlobToRegex(EscapeGlobLiteral(GetSelectedExtension())) + L"$");
     CFileSearchControl::Get()->ProcessSearch(CWinDirStatModel::Get()->GetRootItem(),
         SearchCriteria{ .term = searchTerm, .regex = true, .includeFolders = false });
 
@@ -388,7 +388,7 @@ void CExtensionListControl::OnExcludeExtension() const
 
     // Store the extension in the active filter syntax.
     const std::wstring glob = L"*" + EscapeGlobLiteral(ext);
-    const std::wstring pattern = COptions::FilteringUseRegex ? GlobToRegex(glob, false) : glob;
+    const std::wstring pattern = COptions::FilteringUseRegex ? GlobToRegex(glob) : glob;
 
     CWinDirStatModel::Get()->StopScanningEngine();
     std::wstring& current = COptions::FilteringExcludeFiles.Obj();

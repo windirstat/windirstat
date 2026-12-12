@@ -29,7 +29,7 @@ std::wregex CFileSearchControl::ComputeSearchRegex(const std::wstring & searchTe
         // Precompile regex string
         if (searchTerm.empty()) return std::wregex(L".*", searchFlags);
         return std::wregex(useRegex ?
-            searchTerm : GlobToRegex(searchTerm, false), searchFlags);
+            searchTerm : GlobToRegex(searchTerm), searchFlags);
     }
     catch (...)
     {
