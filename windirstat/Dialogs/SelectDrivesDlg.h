@@ -31,7 +31,7 @@ class CDrivesList;
 class CDriveItem final : public CWdsListItem
 {
 public:
-    CDriveItem(CDrivesList* list, const std::wstring& pszPath, std::wstring name = {});
+    CDriveItem(CDrivesList* list, std::wstring path, std::wstring name = {});
 
     void StartQuery();
     bool UpdateDriveInformation();
@@ -39,11 +39,8 @@ public:
 
     int Compare(const CWdsListItem* baseOther, int subitem) const override;
 
-    std::wstring GetPath() const { return m_path; }
     std::wstring GetDrive() const;
-    bool IsRemote() const { return m_isRemote; }
-    bool IsMtp() const { return m_mtp; }
-    bool IsWsl() const { return m_wsl; }
+    bool IsLocalVolume() const { return !m_mtp && !m_wsl && !m_isRemote && !m_subst; }
     bool IsSUBSTed() const { return m_subst; }
     bool DrawSubItem(int subitem, CDC* pdc, CRect rc, UINT state, int* width, int* focusLeft) override;
     std::wstring GetText(int subitem) const override;
@@ -57,7 +54,7 @@ private:
     HICON m_icon = nullptr; // Cached icon
     bool m_isRemote; // Whether the drive type is DRIVE_REMOTE (network drive)
 
-    bool m_success = false; // Drive is accessible. false while querying.
+    bool m_success = false; // The last completed query returned capacity data.
     bool m_subst = false; // Drive is subst'd
 
     std::wstring m_name; // e.g. "BOOT (C:)"
@@ -85,7 +82,7 @@ class CDrivesList final : public MessageTarget<CDrivesList, CWdsListControl>
     friend class CSelectDrivesDlg;
 public:
     CDrivesList();
-    CDriveItem* GetItem(const int i) const { return reinterpret_cast<CDriveItem*>(CWdsListControl::GetItem(i)); }
+    CDriveItem* GetItem(const int i) const { return static_cast<CDriveItem*>(CWdsListControl::GetItem(i)); }
     void SelectItem(const CDriveItem* item);
     bool IsItemSelected(const int i) const { return LVIS_SELECTED == GetItemState(i, LVIS_SELECTED); }
     bool IsSorting() const { return m_sortInProgress; }
@@ -123,25 +120,26 @@ public:
 protected:
 
     // Dialog Data
-    int m_radio = 0;          // out.
-    std::wstring m_folderName;    // out. Valid if m_radio = RADIO_TARGET_FOLDER
-    std::vector<std::wstring> m_drives;    // out. Valid if m_radio != RADIO_TARGET_FOLDER
+    int m_radio = RADIO_TARGET_DRIVES_ALL;
+    std::wstring m_folderName; // Pipe-separated targets in folder mode
+    std::vector<std::wstring> m_drives; // Scan targets in either drive mode
     CDrivesList m_driveList;
     CComboBox m_browseList;
     CButton m_okButton;
     CStatic m_browseButton;
     CStatic m_addFolderButton;
     CStatic m_filterButton;
+    CToolTipCtrl m_toolTip;
     SmartPointer<HICON, decltype(&DestroyIcon)> m_browseIcon{ &DestroyIcon };
     SmartPointer<HICON, decltype(&DestroyIcon)> m_addFolderIcon{ &DestroyIcon };
     SmartPointer<HICON, decltype(&DestroyIcon)> m_filterIcon{ &DestroyIcon };
-    std::vector<std::wstring> m_selectedDrives;
     bool m_suppressItemChanged = false;
 
 public:
     static std::span<const RouteEntry> Routes();
 
 protected:
+    int SelectedMode() const;
     bool SaveSelection();
     void OnBnClickedUpdateButtons();
     void OnBnClickedFastScanCheckbox();
@@ -149,9 +147,7 @@ protected:
     LRESULT OnWmuOk(WPARAM, LPARAM);
     void OnTimer(UINT_PTR nIDEvent);
     void OnSysColorChange();
-    void OnBnClickedRadioTargetDrivesAll();
-    void OnBnClickedRadioTargetDrivesSubset();
-    void OnBnClickedRadioTargetFolder();
+    void OnTargetClicked(UINT id);
     void OnBnDoubleclickedRadio();
     void OnNMSetfocusTargetDrivesList(NMHDR*, LRESULT* pResult);
     void BrowseFolders(bool append);
@@ -190,6 +186,7 @@ private:
     CDarkHeaderListCtrl m_recent;
     bool ShowEditor(int index);
     void ReloadRecentTargets();
+    void RefreshRecentList(int index);
     void UpdateButtons();
     std::vector<std::wstring> m_recentTargets;
     std::wstring m_path, m_cell;
@@ -215,13 +212,9 @@ inline std::span<const RouteEntry> CSelectDrivesDlg::Routes()
         Route::Control<&OnBnClickedAddFolder>(STN_CLICKED, IDC_ADD_FOLDER),
         Route::Control<&OnBnClickedFilterButton>(STN_CLICKED, IDC_FILTER_BUTTON),
         Route::Control<&OnBnClickedFastScanCheckbox>(BN_CLICKED, IDC_FAST_SCAN_CHECKBOX),
-        Route::Control<&OnBnClickedRadioTargetDrivesAll>(BN_CLICKED, IDC_RADIO_TARGET_DRIVES_ALL),
-        Route::Control<&OnBnClickedRadioTargetDrivesSubset>(BN_CLICKED, IDC_RADIO_TARGET_DRIVES_SUBSET),
-        Route::Control<&OnBnClickedRadioTargetFolder>(BN_CLICKED, IDC_RADIO_TARGET_FOLDER),
+        Route::Control<&OnTargetClicked>(BN_CLICKED, IDC_RADIO_TARGET_DRIVES_ALL, IDC_RADIO_TARGET_FOLDER),
         Route::Control<&OnBnClickedUpdateButtons>(BN_CLICKED, IDC_SCAN_DUPLICATES),
-        Route::Control<&OnBnDoubleclickedRadio>(BN_DOUBLECLICKED, IDC_RADIO_TARGET_DRIVES_ALL),
-        Route::Control<&OnBnDoubleclickedRadio>(BN_DOUBLECLICKED, IDC_RADIO_TARGET_DRIVES_SUBSET),
-        Route::Control<&OnBnDoubleclickedRadio>(BN_DOUBLECLICKED, IDC_RADIO_TARGET_FOLDER),
+        Route::Control<&OnBnDoubleclickedRadio>(BN_DOUBLECLICKED, IDC_RADIO_TARGET_DRIVES_ALL, IDC_RADIO_TARGET_FOLDER),
         Route::Control<&OnEditchangeBrowseFolder>(CBN_EDITCHANGE, IDC_BROWSE_FOLDER),
         Route::Control<&OnSelchangeBrowseFolder>(CBN_SELCHANGE, IDC_BROWSE_FOLDER),
         Route::Notify<&OnLvnItemChangedDrives>(LVN_ITEMCHANGED, IDC_TARGET_DRIVES_LIST),
