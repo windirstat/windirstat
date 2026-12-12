@@ -650,8 +650,9 @@ void CWinDirStatModel::OnCleanupDelete(const UINT id)
             Localization::Format(IDS_OPERATION_CONFIRMATIONs, GetLocalizedMenuText(IDS_MENU_DELETE)) :
             Localization::Lookup(IDS_DELETE_WARNING);
         m_deletionConfirming = true;
-        const auto result = CMessageBoxDlg::Show(warning, filePaths, Localization::Lookup(IDS_DONT_SHOW_AGAIN), false,
-            MB_YESNO | MB_ICONWARNING, GetMainWindow(), { 600, 400 }, Localization::Lookup(IDS_DELETE_TITLE));
+        const auto result = CMessageBoxDlg::Show(warning, std::move(filePaths),
+            Localization::Lookup(IDS_DONT_SHOW_AGAIN), false, MB_YESNO | MB_ICONWARNING,
+            GetMainWindow(), { 600, 400 }, Localization::Lookup(IDS_DELETE_TITLE));
         m_deletionConfirming = false;
         if (result.nID != IDYES)
         {

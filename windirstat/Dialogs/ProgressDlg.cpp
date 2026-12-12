@@ -36,17 +36,17 @@ bool CProgressDlg::OnInitDialog()
     if (HasFlag(Flags::NoCancel)) m_cancelButton.ShowWindow(SW_HIDE);
 
     // Start timer for progress updates or marquee repaints.
-    SetTimer(TIMER_ID, TIMER_INTERVAL);
+    SetTimer(TIMER_ID, TIMER_INTERVAL_MS);
 
     // A modeless dialog sits in the owner's corner, clear of the items the user can still select
-    RECT owner{}, own{};
+    CRect owner, own;
     if (!m_closed || !::GetWindowRect(GetDialogOwner(m_parent), &owner) || !::GetWindowRect(m_hWnd, &own))
         CenterWindow();
     else
     {
         const int margin = GetSystemMetrics(SM_CYCAPTION);
-        ::SetWindowPos(m_hWnd, nullptr, owner.right - (own.right - own.left) - margin,
-            owner.bottom - (own.bottom - own.top) - margin, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        ::SetWindowPos(m_hWnd, nullptr, owner.right - own.Width() - margin, owner.bottom - own.Height() - margin,
+            0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     // Start worker thread
@@ -60,15 +60,12 @@ void CProgressDlg::StartWorkerThread()
 {
     m_workerThread = std::jthread([this]
     {
-        // Execute the task, passing the dialog pointer
         m_task(this);
+        if (m_cancelRequested) return;
 
-        // Show the last reading before closing the dialog.
-        if (!m_cancelRequested)
-        {
-            PostMessage(WM_TIMER, TIMER_ID);
-            PostMessage(WM_COMMAND, IDOK);
-        }
+        // Queue the last reading ahead of completion on the UI thread.
+        PostMessage(WM_TIMER, TIMER_ID);
+        PostMessage(WM_COMMAND, IDOK);
     });
 }
 
@@ -90,21 +87,23 @@ void CProgressDlg::NextBatch(const ULONGLONG estimate)
 
 void CProgressDlg::UpdateDisplay()
 {
-    ULONGLONG current, total;
+    ULONGLONG current = 0, total = 0;
     {
-        // Count earlier and queued batches around the current one, whose estimate can run short
+        // Take one consistent snapshot and release the mutex before calling any window methods.
         const std::scoped_lock lock(m_progressMutex);
-        total = m_total == 0 ? 0 : m_done + m_total + m_queued;
-        current = m_done + std::min(m_current.load(), m_total);
+        if (m_total != 0)
+        {
+            total = m_done + m_total + m_queued;
+            current = m_done + std::min(m_current.load(), m_total);
+        }
     }
 
     // Work without a total shows the generic message over a marquee
-    std::wstring progressText;
+    std::wstring details;
     if (total == 0)
     {
         if (m_progressCtrl.ModifyStyle(0, PBS_MARQUEE)) m_progressCtrl.SetMarquee(true, 30);
         m_progressCtrl.Invalidate(false);
-        progressText = m_message;
     }
     else
     {
@@ -117,12 +116,12 @@ void CProgressDlg::UpdateDisplay()
         }
         const double percent = (static_cast<double>(current) * 100) / total;
         m_progressCtrl.SetPos(static_cast<int>(std::clamp(percent, 0.0, 100.0)));
-        progressText = HasFlag(Flags::PercentageOnly) ?
-            std::format(L"{}: {}%", m_message, FormatDouble(percent)) :
-            std::format(L"{}: {}% ({} / {})", m_message, FormatDouble(percent), FormatCount(current),
-                FormatCount(total));
+        const auto formatted = FormatDouble(percent);
+        details = HasFlag(Flags::PercentageOnly) ? std::format(L"{}: {}%", m_message, formatted) :
+            std::format(L"{}: {}% ({} / {})", m_message, formatted, FormatCount(current), FormatCount(total));
     }
 
+    const auto& progressText = total == 0 ? m_message : details;
     if (m_messageCtrl.GetText() == progressText) return;
     m_messageCtrl.SetRedraw(false);
     m_messageCtrl.SetText(progressText);
@@ -138,14 +137,11 @@ void CProgressDlg::OnTimer(const UINT_PTR nIDEvent)
 
 void CProgressDlg::OnCancel()
 {
-    // Request cancellation
-    CWaitCursor wc;
+    // Disable further requests before pumping messages while the worker exits.
+    CWaitCursor wait;
     m_cancelRequested = true;
-
-    // Disable cancel button to prevent multiple clicks
     m_cancelButton.EnableWindow(false);
 
-    // Wait for worker thread to complete
     if (m_workerThread.joinable())
     {
         CWinApp::WaitForHandleWithUiUpdates(m_workerThread.native_handle());
@@ -167,7 +163,7 @@ void CProgressDlg::OnOK()
 
 void CProgressDlg::CloseModeless()
 {
-    // A completion that arrives while cancelling has already closed the dialog
+    // The wait in OnCancel pumps messages, so completion can close the window before the wait returns.
     if (m_hWnd == nullptr) return;
     DestroyWindow();
     m_closed();
@@ -202,10 +198,9 @@ void CWdsProgressCtrl::OnPaint()
 
     // Draw track background and border
     {
-        const COLORREF trackPenColor = DarkMode::IsDarkModeActive()
-            ? DarkMode::SystemColor(COLOR_WINDOWFRAME) : GetSysColor(COLOR_3DSHADOW);
-        const COLORREF trackBrushColor = DarkMode::IsDarkModeActive()
-            ? DarkMode::SystemColor(COLOR_WINDOWFRAME) : GetSysColor(COLOR_WINDOW);
+        const bool dark = DarkMode::IsDarkModeActive();
+        const COLORREF trackPenColor = dark ? DarkMode::SystemColor(COLOR_WINDOWFRAME) : GetSysColor(COLOR_3DSHADOW);
+        const COLORREF trackBrushColor = dark ? trackPenColor : GetSysColor(COLOR_WINDOW);
         const CPen trackPen(PS_SOLID, 1, trackPenColor);
         const CBrush trackBrush(trackBrushColor);
         const GdiObjectSelection soPen(&dc, &trackPen);
@@ -223,31 +218,27 @@ void CWdsProgressCtrl::OnPaint()
 
     if (GetStyle() & PBS_MARQUEE)
     {
-        const ULONGLONG tick = GetTickCount64();
-        const float cycle = static_cast<float>(tick % 1500) / 1500.0f;
-        const int blockWidth = std::max(10, progRect.Width() / 5);
-        const int xOffset = static_cast<int>(cycle * (progRect.Width() + blockWidth)) - blockWidth;
+        constexpr ULONGLONG cycleMs = 1500;
+        const float phase = static_cast<float>(GetTickCount64() % cycleMs) / static_cast<float>(cycleMs);
+        const int width = progRect.Width();
+        const int blockWidth = std::max(10, width / 5);
+        const int xOffset = static_cast<int>(phase * (width + blockWidth)) - blockWidth;
 
-        const int origLeft = progRect.left;
-        const int origRight = progRect.right;
-
-        progRect.left = std::clamp(origLeft + xOffset, origLeft, origRight);
-        progRect.right = std::clamp(origLeft + xOffset + blockWidth, origLeft, origRight);
-
-        if (progRect.left < progRect.right)
-        {
-            dc.FillSolidRect(progRect, progColor);
-        }
+        const int left = progRect.left, right = progRect.right;
+        const int start = left + xOffset;
+        progRect.left = std::clamp(start, left, right);
+        progRect.right = std::clamp(start + blockWidth, left, right);
+        if (progRect.left < progRect.right) dc.FillSolidRect(progRect, progColor);
     }
     else
     {
         const auto [lower, upper] = GetRange();
-        if (const float percent = upper > lower
-                ? std::clamp(static_cast<float>(GetPos() - lower) / (upper - lower), 0.0f, 1.0f)
-                : 0.0f;
-            percent > 0.0f)
+        const float fraction = upper > lower
+            ? std::clamp(static_cast<float>(GetPos() - lower) / (upper - lower), 0.0f, 1.0f) : 0.0f;
+        if (fraction > 0.0f)
         {
-            progRect.right = std::max(progRect.left, progRect.left + static_cast<int>(progRect.Width() * percent));
+            const int width = static_cast<int>(progRect.Width() * fraction);
+            progRect.right = progRect.left + std::max(0, width);
             dc.FillSolidRect(progRect, progColor);
         }
     }

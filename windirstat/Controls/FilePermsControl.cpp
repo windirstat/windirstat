@@ -155,8 +155,8 @@ bool CFilePermsControl::StartScan()
     });
     progress.ShowModal();
 
-    // Discard results if the user cancelled; the caller hides the tab in that case
-    if (progress.WasCancelled())
+    // A cancelled scan leaves the permissions tab hidden.
+    if (progress.IsCancelled())
     {
         for (const auto* r : rows) delete r;
         return false;

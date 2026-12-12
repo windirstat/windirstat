@@ -11,30 +11,30 @@
 
 struct WdsMessageBoxResult { int nID; bool isChecked; };
 
-//
-// CMessageBoxDlg. Custom message box dialog with dark mode support.
-// Provides consistent light and dark message boxes.
-//
+// The themed message box can show a sorted item list and an optional checkbox.
 class CMessageBoxDlg final : public MessageTarget<CMessageBoxDlg, CLayoutDialog>
 {
 public:
-    CMessageBoxDlg(const std::wstring& message, const std::wstring& title, UINT type, WindowRef pParent = nullptr,
-        const std::vector<std::wstring>& listViewItems = {}, const std::wstring& checkBoxText = {}, bool checkBoxValue = false);
+    CMessageBoxDlg(const std::wstring& message, const std::wstring& title, UINT type,
+        WindowRef pParent = nullptr, std::vector<std::wstring> listViewItems = {},
+        const std::wstring& checkBoxText = {}, bool checkBoxValue = false);
     ~CMessageBoxDlg() override = default;
 
-    static int Show(const std::wstring& message, const UINT type = MB_OK, WindowRef pParent = nullptr, const CSize& initialSize = {}, const std::wstring& title = Localization::LookupNeutral(IDS_APP_TITLE)) { return Show(message, {}, {}, false, type, pParent, initialSize, title).nID; }
-    static WdsMessageBoxResult Show(const std::wstring& message, const std::wstring& checkboxText, const bool checkboxValue = false, const UINT type = MB_YESNO | MB_ICONQUESTION, WindowRef pParent = nullptr, const CSize& initialSize = {}, const std::wstring& title = Localization::LookupNeutral(IDS_APP_TITLE)) { return Show(message, {}, checkboxText, checkboxValue, type, pParent, initialSize, title); }
-    static WdsMessageBoxResult Show(const std::wstring& message, const std::vector<std::wstring>& listViewItems, const std::wstring& checkboxText, bool checkboxValue = false, UINT type = MB_YESNO | MB_ICONWARNING, WindowRef pParent = nullptr, const CSize& initialSize = {}, const std::wstring& title = Localization::LookupNeutral(IDS_APP_TITLE));
+    static int Show(const std::wstring& message, UINT type = MB_OK, WindowRef pParent = nullptr,
+        const CSize& initialSize = {}, const std::wstring& title = Localization::LookupNeutral(IDS_APP_TITLE))
+    { return Show(message, {}, {}, false, type, pParent, initialSize, title).nID; }
+    static WdsMessageBoxResult Show(const std::wstring& message, const std::wstring& checkboxText,
+        bool checkboxValue = false, UINT type = MB_YESNO | MB_ICONQUESTION, WindowRef pParent = nullptr,
+        const CSize& initialSize = {}, const std::wstring& title = Localization::LookupNeutral(IDS_APP_TITLE))
+    { return Show(message, {}, checkboxText, checkboxValue, type, pParent, initialSize, title); }
+    static WdsMessageBoxResult Show(const std::wstring& message, std::vector<std::wstring> listViewItems,
+        const std::wstring& checkboxText, bool checkboxValue = false, UINT type = MB_YESNO | MB_ICONWARNING,
+        WindowRef pParent = nullptr, const CSize& initialSize = {},
+        const std::wstring& title = Localization::LookupNeutral(IDS_APP_TITLE));
 
-    void SetInitialWindowSize(const CSize size) { m_initialSize = size; }
     void SetWidthAuto() { m_autoWidth = true; }
 
-    // Optional checkbox support
-    bool IsCheckboxChecked() const { return m_checkboxChecked; }
-
 protected:
-    enum : std::uint8_t { IDD = IDD_MESSAGEBOX };
-
     bool OnInitDialog() override;
 
 public:
@@ -50,8 +50,8 @@ protected:
     void OnListViewItemChanging(NMHDR* pNMHDR, LRESULT* pResult);
 
     // Helper methods for control layout
-    void ShiftControls(const std::vector<CWnd*>& controls, int shiftAmount);
-    void ShiftControlsIfHidden(const CWnd* pTargetControl, const std::vector<CWnd*>& controlsToShift, int padding = 0);
+    void ShiftControls(std::initializer_list<CWnd*> controls, int shiftAmount);
+    void LayoutFooter(std::initializer_list<CWnd*> controlsToShift);
     void UpdateListViewColumnWidth();
 
 private:

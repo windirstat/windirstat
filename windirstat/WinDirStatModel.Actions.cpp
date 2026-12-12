@@ -611,15 +611,16 @@ void CWinDirStatModel::OnRemoveLocalProfiles()
 
 void CWinDirStatModel::RemoveLocalProfiles(const std::wstring_view whereClause) const
 {
-    const auto paths = QueryWmiStringProperty(L"Win32_UserProfile", L"LocalPath", whereClause.data());
+    auto paths = QueryWmiStringProperty(L"Win32_UserProfile", L"LocalPath", whereClause.data());
     if (paths.empty()) return;
 
-    const auto result = CMessageBoxDlg::Show(Localization::Lookup(IDS_DELETE_WARNING), paths,
+    const auto profileCount = paths.size();
+    const auto result = CMessageBoxDlg::Show(Localization::Lookup(IDS_DELETE_WARNING), std::move(paths),
         {}, false, MB_YESNO | MB_ICONWARNING, GetMainWindow(), { 600, 400 },
         Localization::Lookup(IDS_DELETE_TITLE));
     if (result.nID != IDYES) return;
 
-    CProgressDlg(paths.size(), CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
+    CProgressDlg(profileCount, CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
     {
         RemoveWmiInstances(L"Win32_UserProfile", pdlg, whereClause.data());
     }).ShowModal();
@@ -1600,8 +1601,8 @@ void CWinDirStatModel::OnCreateHardlink()
         }
     }).ShowModal();
     if (!failures.empty())
-        CMessageBoxDlg::Show(GetLocalizedMenuText(IDS_MENU_CREATE_HARDLINK), failures, {}, false,
-            MB_OK | MB_ICONWARNING, GetMainWindow(), { 600, 400 });
+        CMessageBoxDlg::Show(GetLocalizedMenuText(IDS_MENU_CREATE_HARDLINK), std::move(failures),
+            {}, false, MB_OK | MB_ICONWARNING, GetMainWindow(), { 600, 400 });
 
     // Refresh the target item to reflect the change
     RefreshItem(selected);
