@@ -98,10 +98,12 @@ function Test-WatcherRefresh {
     Assert-Equal @($rows | Where-Object Name -IEQ $sentinel).Count 0 'Watcher refresh preserves unrelated branches'
     Assert-True ($deleted -in [NativeListViewHelper]::GetItemTexts($list)) 'Refreshing preserves watcher history'
 
-    # A repeated deleted entry and a new directory must resolve to an existing scanned ancestor.
+    # Navigation requires an exact match, while refresh can use the nearest scanned ancestor.
     $created = New-TestFile (Join-Path $root 'alpha\new-directory\created.txt') 317
     Wait-WatcherEvent $list $created 'Created'
     Select-AppRows $app $list @($deleted)
+    Invoke-AppKeys $app '^t'
+    Wait-AppTab $app 'File Watcher'
     Invoke-AppKeys $app '{F5}'
     Wait-AppIdle $app
     $rows = Save-AppReport $app 'watcher-missing-ancestor'

@@ -414,6 +414,33 @@ void CWinDirStatModel::OnTreeMapZoomReset()
     }
 }
 
+const CItem* CWinDirStatModel::GetTreeSelectionTarget() const
+{
+    auto* source = GetFocusControl();
+    if (source == CFileTreeControl::Get() || !source->IsWindowVisible() || !IsScanSettled()) return nullptr;
+    auto* row = source->GetFirstSelectedItem();
+    if (row == nullptr) return nullptr;
+
+    // Watcher events can refer to paths missing from the scan.
+    const auto* item = source == CFileWatcherControl::Get() ?
+        GetRootItem()->FindItemByPath(static_cast<CWatcherItem*>(row)->GetPath()) : row->GetLinkedItem();
+    return item && item->IsTypeOrFlag(IT_DIRECTORY, IT_FILE) && !item->IsTypeOrFlag(ITF_RESERVED) ? item : nullptr;
+}
+
+void CWinDirStatModel::OnTreeListSelect()
+{
+    const auto* item = GetTreeSelectionTarget();
+    if (item == nullptr) return;
+
+    // Reveal the selected result and start a new navigation path.
+    ClearReselectChildStack();
+    CMainFrame::Get()->MoveFocus(LF_FILETREE);
+    auto* tree = CFileTreeControl::Get();
+    tree->ExpandPathToItem(item);
+    tree->SelectItem(item, true, true, true);
+    NotifyPanes(MODEL_CHANGE_SELECTION_REFRESH);
+}
+
 void CWinDirStatModel::OnExplorerSelect()
 {
     // Group child PIDLs by shell parent so each containing folder opens once.

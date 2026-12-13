@@ -145,10 +145,13 @@ function Test-SameNameNavigation {
     $app = Start-TestApp @($root)
     $list = Get-AppList $app -AllFiles
     foreach ($branch in 'alpha', 'beta') {
-        Expand-AppDirectory $app $list $branch -Child 'same-name.bin'
-        Select-AppRows $app $list @('same-name.bin')
-        Invoke-AppCommand $app 'ID_EDIT_COPY_CLIPBOARD'
         $expected = Join-Path $root "$branch\same-name.bin"
+        Invoke-AppCommand $app 'ID_VIEW_LARGEST_FILES'
+        Select-AppRows $app (Get-AppList $app) @($expected)
+        Invoke-AppKeys $app '^t'
+        Wait-AppTab $app 'All Files'
+        Assert-Equal ([TestDesktop]::Focus($app.Window)) $list 'Select in All Files focuses the tree'
+        Invoke-AppCommand $app 'ID_EDIT_COPY_CLIPBOARD'
         Wait-Until { [System.Windows.Forms.Clipboard]::GetText() -eq $expected } `
             'Copy Path resolves the selected branch identity' |
             Out-Null
