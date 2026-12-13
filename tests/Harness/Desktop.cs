@@ -389,7 +389,7 @@ public static class TestDesktop
     {
         { "BACKSPACE", 0x08 }, { "BS", 0x08 }, { "TAB", 0x09 }, { "ENTER", 0x0D }, { "ESC", 0x1B },
         { "END", 0x23 }, { "HOME", 0x24 }, { "LEFT", 0x25 }, { "UP", 0x26 }, { "RIGHT", 0x27 },
-        { "DOWN", 0x28 }, { "DELETE", 0x2E }, { "DEL", 0x2E },
+        { "DOWN", 0x28 }, { "DELETE", 0x2E }, { "DEL", 0x2E }, { "SPACE", 0x20 }, { "SUBTRACT", 0x6D },
         { "F1", 0x70 }, { "F2", 0x71 }, { "F3", 0x72 }, { "F4", 0x73 }, { "F5", 0x74 }, { "F6", 0x75 },
         { "F7", 0x76 }, { "F8", 0x77 }, { "F9", 0x78 }, { "F10", 0x79 }, { "F11", 0x7A }, { "F12", 0x7B },
     };

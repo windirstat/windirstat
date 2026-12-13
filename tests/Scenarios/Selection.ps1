@@ -124,39 +124,50 @@ function Test-ListDragSelect {
 function Test-ListIncrementalSearch {
     param($Context, $Case)
     $root = $Context.Fixture
-    $names = @('qalpha.bin', 'qbeta.bin', 'qbravo.bin', 'qbrisk.bin')
+    $names = 'qalpha.bin', 'qbeta.bin', 'qbravo.bin', 'qbrisk.bin', '😀.bin',
+        'p alpha\a', 'p beta\b', 'p-b.bin', 'pp.bin'
     for ($i = 0; $i -lt $names.Count; ++$i) {
-        New-TestFile (Join-Path $root $names[$i]) (8192 - $i * 1024) | Out-Null
+        New-TestFile (Join-Path $root $names[$i]) (4096 * ($names.Count - $i)) | Out-Null
     }
     $app = Start-TestApp @($root)
     $list = Get-AppList $app -AllFiles
-    Select-AppRows $app $list @('qalpha.bin')
+    $count = [NativeListViewHelper]::GetItemCount($list)
 
-    function Wait-SelectedRow([string] $Name, [string] $Reason) {
+    function Test-TypedRow([string] $Keys, [string] $Name) {
         $row = Find-AppRow $list $Name
-        Wait-Until {
-            [NativeListViewHelper]::GetSelectedCount($list) -eq 1 -and
-            [TestDesktop]::Message($list, 0x102C, $row, 2).ToInt32() -eq 2
-        } $Reason | Out-Null
-        Assert-Equal ([TestDesktop]::Message($list, 0x102C, $row, 2).ToInt32()) 2 $Reason
+        Invoke-AppKeys $app $Keys
+        Wait-Until { ([NativeListViewHelper]::GetSelectedIndices($list) -join ',') -eq "$row" } `
+            "Typing '$Keys' selects only $Name" -Seconds 5 | Out-Null
+        Assert-Equal ([TestDesktop]::Message($list, 0x100C, -1, 1).ToInt32()) $row "Typing '$Keys' focuses $Name"
     }
 
-    # Case-insensitive multi-character prefix match from the focused row.
-    Invoke-AppKeys $app 'QBR'
-    Wait-SelectedRow 'qbravo.bin' 'Typing a prefix selects the first case-insensitive match'
+    # Start on a focused row with a different file selected.
+    Select-AppRows $app $list @('qalpha.bin')
+    [TestDesktop]::Activate($app.Window, $true)
+    Invoke-AppKeys $app '^{DOWN}'
+    $beta = Find-AppRow $list 'qbeta.bin'
+    Wait-Until { [TestDesktop]::Message($list, 0x100C, -1, 1).ToInt32() -eq $beta } 'Ctrl+Down moves focus' | Out-Null
+    Assert-Sequence ([NativeListViewHelper]::GetSelectedIndices($list)) @((Find-AppRow $list 'qalpha.bin')) `
+        'Ctrl+Down leaves the first file selected'
+    Test-TypedRow 'Q' 'qbeta.bin'
+    Test-TypedRow 'BR' 'qbravo.bin'
+    Test-TypedRow 'i' 'qbrisk.bin'
+    Test-TypedRow '{BACKSPACE}a' 'qbravo.bin'
 
-    # Extending the prefix narrows to the next match; Backspace removes the last character.
-    Invoke-AppKeys $app 'i'
-    Wait-SelectedRow 'qbrisk.bin' 'Extending the prefix narrows selection to the deeper match'
-    Invoke-AppKeys $app '{BACKSPACE}a'
-    Wait-SelectedRow 'qbravo.bin' 'Backspace trims the active query so subsequent characters re-match'
-
-    # Waiting past the 1-second timeout resets the query; repeating a single letter cycles and wraps.
+    # After expiry, cycle through the matches, wrap and narrow the effective prefix.
     Start-Sleep -Milliseconds 1150
-    Invoke-AppKeys $app 'qq'
-    Wait-SelectedRow 'qbrisk.bin' 'Repeating the same letter after timeout cycles to the next match'
-    Invoke-AppKeys $app 'q'
-    Wait-SelectedRow 'qalpha.bin' 'Continuing to repeat the same letter wraps back to the first match'
+    Test-TypedRow 'qq' 'qbrisk.bin'
+    Test-TypedRow 'q' 'qalpha.bin'
+    Test-TypedRow 'br' 'qbravo.bin'
+
+    # Exercise actual keydown handling for Space and minus, including the tree and zoom shortcuts.
+    Start-Sleep -Milliseconds 1150
+    Test-TypedRow '😀' '😀.bin'
+    Test-TypedRow '{BACKSPACE}p' 'p alpha'
+    Test-TypedRow '{SPACE}b' 'p beta'
+    Assert-Equal ([NativeListViewHelper]::GetItemCount($list)) $count 'Typing a space leaves folders collapsed'
+    Test-TypedRow '{BACKSPACE}{BACKSPACE}p' 'pp.bin'
+    Test-TypedRow '{BACKSPACE}{SUBTRACT}b' 'p-b.bin'
 }
 
 function Test-GraphDeselect {

@@ -168,7 +168,7 @@ protected:
     bool m_selectionChangePending = false;
     mutable HFONT m_cachedFont = nullptr;
     std::wstring m_typeAheadQuery;
-    std::chrono::steady_clock::time_point m_typeAheadTime{};
+    ULONGLONG m_typeAheadUntil = 0;
 
 public:
     static std::span<const RouteEntry> Routes();
@@ -182,6 +182,7 @@ protected:
     void OnHdnItemchanging(NMHDR* pNMHDR, LRESULT* pResult);
     void OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult) const;
     void OnLvnGetDispInfo(NMHDR* pNMHDR, LRESULT* pResult) const;
+    bool PreprocessMessage(MSG* message) override;
     void OnChar(UINT nChar, UINT nRepCnt, UINT nFlags);
     void OnHdnItemClick(NMHDR* pNMHDR, LRESULT* pResult);
     void OnDestroy();

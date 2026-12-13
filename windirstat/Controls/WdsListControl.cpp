@@ -966,76 +966,85 @@ void CWdsListControl::OnLvnGetDispInfo(NMHDR* pNMHDR, LRESULT* pResult) const
     }
 }
 
-void CWdsListControl::OnChar(const UINT nChar, const UINT /*nRepCnt*/, const UINT /*nFlags*/)
+bool CWdsListControl::PreprocessMessage(MSG* message)
 {
-    if (IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU)) return;
+    // Translate text before tree expansion or zoom shortcuts consume the key.
+    if (message->message != WM_KEYDOWN || message->hwnd != Handle() || m_typeAheadQuery.empty() ||
+        GetTickCount64() >= m_typeAheadUntil || IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU)) return false;
 
+    const auto key = message->wParam;
+    return (key == VK_SPACE || key == VK_OEM_MINUS || key == VK_OEM_PLUS ||
+        key == VK_SUBTRACT || key == VK_ADD || key == VK_DECIMAL) && TranslateMessage(message);
+}
+
+void CWdsListControl::OnChar(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFlags*/)
+{
     const int count = GetItemCount();
-    if (count <= 0) return;
+    if (!count || IsKeyDown(VK_CONTROL) || IsKeyDown(VK_MENU)) return;
 
-    const auto now = std::chrono::steady_clock::now();
-    if (now - m_typeAheadTime > std::chrono::seconds(1))
-    {
-        m_typeAheadQuery.clear();
-    }
-    m_typeAheadTime = now;
-
+    // Edit the prefix one Unicode character at a time.
+    auto& query = m_typeAheadQuery;
+    const auto now = GetTickCount64();
+    if (now >= m_typeAheadUntil) query.clear();
     if (nChar == VK_BACK)
     {
-        if (m_typeAheadQuery.empty()) return;
-        m_typeAheadQuery.pop_back();
-        if (m_typeAheadQuery.empty()) return;
-    }
-    else if (nChar >= L' ' && (nChar != VK_SPACE || !m_typeAheadQuery.empty()))
-    {
-        m_typeAheadQuery.push_back(static_cast<wchar_t>(nChar));
+        if (query.empty()) return;
+        const bool pair = query.size() >= 2 && IS_SURROGATE_PAIR(query[query.size() - 2], query.back());
+        query.resize(query.size() - (pair ? 2 : 1));
     }
     else
     {
-        return;
+        if (nChar < L' ' || (nChar == VK_SPACE && query.empty())) return;
+        query.push_back(static_cast<wchar_t>(nChar));
     }
+    m_typeAheadUntil = now + 1000;
+    if (query.empty() || IS_HIGH_SURROGATE(nChar)) return;
 
-    const auto findMatch = [&](const std::wstring_view query, const int start)
-    {
-        const int queryLen = static_cast<int>(query.size());
-        for (int offset = 0; offset < count; ++offset)
-        {
-            const int idx = (start + offset) % count;
-            const auto* item = GetItem(idx);
-            if (item == nullptr) continue;
-            const std::wstring text = item->GetText(0);
-            if (text.size() >= query.size() &&
-                CompareStringOrdinal(text.data(), queryLen, query.data(), queryLen, TRUE) == CSTR_EQUAL)
-            {
-                return idx;
-            }
-        }
-        return -1;
-    };
+    // A repeated prefix equals itself shifted by one character.
+    const int length = static_cast<int>(query.size());
+    const int first = IS_HIGH_SURROGATE(query.front()) ? 2 : 1;
+    const int rest = length - first;
+    const bool repeated = rest > 0 &&
+        CompareStringOrdinal(query.data(), rest, query.data() + first, rest, TRUE) == CSTR_EQUAL;
 
+    // Prefer a full match, remembering the next cycling candidate in the same pass.
     const int focused = GetNextItem(-1, LVNI_FOCUSED);
-    int match = findMatch(m_typeAheadQuery, std::max(focused, 0));
-    if (match < 0 && m_typeAheadQuery.size() > 1)
+    int match = -1, fallback = -1;
+    for (int row = std::max(focused, 0), left = count; left > 0; --left, ++row)
     {
-        const wchar_t first = m_typeAheadQuery.front();
-        const bool sameChar = std::ranges::all_of(m_typeAheadQuery, [first](const wchar_t ch)
+        if (row == count) row = 0;
+        const auto text = m_items[row]->GetText(0);
+        const auto matches = [&](const int size)
         {
-            return CompareStringOrdinal(&ch, 1, &first, 1, TRUE) == CSTR_EQUAL;
-        });
-        if (sameChar)
+            return std::ssize(text) >= size &&
+                CompareStringOrdinal(text.data(), size, query.data(), size, TRUE) == CSTR_EQUAL;
+        };
+        if (repeated && (fallback < 0 || fallback == focused))
         {
-            match = findMatch(std::wstring_view(&first, 1), focused >= 0 ? (focused + 1) % count : 0);
+            if (!matches(first)) continue;
+            fallback = row;
+        }
+        if (matches(length))
+        {
+            match = row;
+            break;
         }
     }
-
-    if (match < 0) return;
-
-    if (match != focused || GetSelectedCount() != 1)
+    if (match < 0)
     {
-        SetItemState(-1, 0, LVIS_SELECTED);
-        SetItemState(match, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
-        SetSelectionMark(match);
+        if (fallback < 0) return;
+        match = fallback;
+        query.resize(first);
     }
+
+    // Focus can remain on a deselected row after a Ctrl-click.
+    constexpr UINT selection = LVIS_SELECTED | LVIS_FOCUSED;
+    if (GetSelectedCount() != 1 || GetItemState(match, selection) != selection)
+    {
+        DeselectAll();
+        SetItemState(match, selection, selection);
+    }
+    SetSelectionMark(match);
     EnsureVisible(match, false);
 }
 
