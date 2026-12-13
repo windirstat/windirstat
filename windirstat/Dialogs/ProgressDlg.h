@@ -20,10 +20,7 @@ public:
 
 };
 
-//
-// CProgressDlg - Modal progress dialog for long-running operations
-// Shows progress bar and allows cancellation
-//
+// Run a task with progress feedback in a modal dialog or an owner-accessible modeless window.
 class CProgressDlg final : public MessageTarget<CProgressDlg, CDialog>
 {
 public:
@@ -37,22 +34,16 @@ public:
     ~CProgressDlg() override = default;
 
     INT_PTR ShowModal() override;
-    // Run the task without blocking the owner, starting hidden for the task to show; when it ends, `again` decides on
-    // the UI thread whether to run it once more, and `closed` runs after the dialog closes
+    // The task can show the initially hidden dialog. On completion the UI thread calls again
+    // to check for more work, then calls closed after the window has been destroyed.
     bool ShowModeless(std::function<bool()> again, std::function<void()> closed);
-    bool WasCancelled() const noexcept { return m_cancelRequested.load(); }
 
     // Methods for task lambda to interact with the dialog
     bool IsCancelled() const noexcept { return m_cancelRequested.load(); }
     void Increment() noexcept { ++m_current; }
-    // Queued work joins the total at once; starting the next batch keeps the count of the one before it
+    // Queuing increases the total immediately. Starting a new batch preserves completed work.
     void Queue(ULONGLONG estimate);
     void NextBatch(ULONGLONG estimate);
-    bool HasFlag(const Flags flag) const noexcept
-    {
-        return (std::to_underlying(m_flags) & std::to_underlying(flag)) != 0;
-    }
-
 protected:
     enum : std::uint8_t { IDD = IDD_PROGRESS };
 
@@ -67,6 +58,11 @@ protected:
     void OnCancel() override;
 
 private:
+    bool HasFlag(const Flags flag) const noexcept
+    {
+        return (std::to_underlying(m_flags) & std::to_underlying(flag)) != 0;
+    }
+
     void StartWorkerThread();
     void UpdateDisplay();
     void CloseModeless();
@@ -88,9 +84,10 @@ private:
     std::function<bool()> m_again;
     std::function<void()> m_closed;
 
+    // Destroy the worker before the state accessed by its task.
     std::jthread m_workerThread;
     static constexpr UINT_PTR TIMER_ID = 1;
-    static constexpr UINT TIMER_INTERVAL = 50; // Update every 50ms
+    static constexpr UINT TIMER_INTERVAL_MS = 50;
 };
 
 inline std::span<const RouteEntry> CProgressDlg::Routes()

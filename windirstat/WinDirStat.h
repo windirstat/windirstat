@@ -47,7 +47,7 @@ public:
     void RestartApplication(bool resetPreferences = false);
 
     static void LegacyUninstall();
-    static std::tuple<ULONGLONG, ULONGLONG> GetFreeDiskSpace(const std::wstring& pszRootPath);
+    static std::tuple<ULONGLONG, ULONGLONG> GetFreeDiskSpace(const std::wstring& rootPath);
     static CDirStatApp* Get() { return &s_singleton; }
     std::wstring GetSaveToPath() const { return m_saveToPath; }
     std::wstring GetSaveDupesToPath() const { return m_saveDupesToPath; }
@@ -56,7 +56,7 @@ public:
 protected:
 
     // Get the alternative color from Explorer configuration
-    COLORREF GetAlternativeColor(COLORREF clrDefault, const std::wstring& which) const;
+    COLORREF GetAlternativeColor(COLORREF fallback, const wchar_t* valueName) const;
 
     std::unique_ptr<CWinDirStatModel> m_model;
     std::unique_ptr<CMainFrame> m_mainFrame;

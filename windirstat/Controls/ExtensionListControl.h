@@ -71,8 +71,7 @@ public:
     std::wstring GetSelectedExtension() const;
 
 protected:
-    CListItem* GetListItem(const int i) const { return static_cast<CListItem*>(GetItem(i)); }
-    bool IsSelectedAggregate() const;
+    const CListItem* GetSelectedRow() const;
     void OnItemContextMenu(CPoint point) override;
 
     CBitmap m_searchBitmap;

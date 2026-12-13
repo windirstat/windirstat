@@ -11,9 +11,9 @@
     return $result
 }
 
-function Test-DisposableFileSystem {
-    param($Context, $Case)
-    $image = Assert-OwnedPath (Join-Path $Context.Root 'scratch.vhd')
+function New-DisposableVolume {
+    param([string] $FileSystem)
+    $image = Assert-OwnedPath (Join-Path $script:Context.Root 'scratch.vhd')
     $used = @([IO.Directory]::GetLogicalDrives() | ForEach-Object { $_.Substring(0, 1) })
     $letter = 90..68 | ForEach-Object { [string][char]$_ } | Where-Object { $_ -notin $used } | Select-Object -First 1
     if (-not $letter) { Skip-Scenario 'No unused drive letter is available for the disposable volume.' }
@@ -31,17 +31,32 @@ function Test-DisposableFileSystem {
     Invoke-TestDiskPart @(
         "CREATE VDISK FILE=`"$image`" MAXIMUM=2048 TYPE=EXPANDABLE",
         "SELECT VDISK FILE=`"$image`"", 'ATTACH VDISK', 'CREATE PARTITION PRIMARY',
-        "FORMAT FS=$($Case.FileSystem) QUICK LABEL=WdsTest", "ASSIGN LETTER=$letter"
+        "FORMAT FS=$FileSystem QUICK LABEL=WdsTest", "ASSIGN LETTER=$letter"
     ) 'create' | Out-Null
     $imageState = Get-DiskImage -ImagePath $image -ErrorAction SilentlyContinue
     $partitions = @($imageState | Get-Disk -ErrorAction SilentlyContinue | Get-Partition -ErrorAction SilentlyContinue)
-    $volume = @($partitions | Get-Volume -ErrorAction SilentlyContinue | Where-Object FileSystem -eq $Case.FileSystem)
+    $volume = @($partitions | Get-Volume -ErrorAction SilentlyContinue | Where-Object FileSystem -eq $FileSystem)
     if (-not $imageState -or -not $imageState.Attached -or -not $volume.Count -or
         $volumeRoot -notin @($partitions | ForEach-Object AccessPaths)) {
-        if ($Case.FileSystem -ne 'ReFS') { throw 'Could not create the disposable volume; see create.log.' }
-        Skip-Scenario `
-            "$($Case.FileSystem) could not be created on this Windows installation; see create.log with -KeepArtifacts."
+        if ($FileSystem -ne 'ReFS') { throw 'Could not create the disposable volume; see create.log.' }
+        Skip-Scenario 'ReFS could not be created on this Windows installation; see create.log with -KeepArtifacts.'
     }
+    return $volumeRoot
+}
+
+function Test-VolumeRecovery {
+    param($Context, $Case)
+    $volumeRoot = New-DisposableVolume $Case.FileSystem
+    $runner = [pscustomobject]@{ Exe = Join-Path $PSHOME 'pwsh.exe'; Directory = $Context.Root }
+    $result = Invoke-TestProcess $runner @('-NoProfile', '-NonInteractive', '-File',
+        (Join-Path $PSScriptRoot '..\Test-Recovery.ps1'), '-DisposableVolumeRoot', $volumeRoot,
+        '-OutputFolder', (Join-Path $Context.Root 'recovered'))
+    Assert-Equal $result.ExitCode 0 "Recovery verifies deleted content and metadata on $($Case.FileSystem)"
+}
+
+function Test-DisposableFileSystem {
+    param($Context, $Case)
+    $volumeRoot = New-DisposableVolume $Case.FileSystem
     $root = New-TestTree (Join-Path $volumeRoot 'fixture')
     if ($Case.FileSystem -eq 'NTFS') {
         New-Item -ItemType HardLink -Path (Join-Path $root 'hardlink-alias.bin') `
@@ -140,14 +155,20 @@ function Test-MonitorDpiTransition {
 foreach ($fileSystem in 'NTFS', 'FAT32', 'exFAT', 'ReFS') {
     Register-Scenario "devices.volume.$($fileSystem.ToLowerInvariant())" `
         Devices 'Drive-root scans exercise MFT traversal or filesystem fallback on a disposable image' `
-        Test-DisposableFileSystem -Tags Hardware,Filesystem -Requires Windows,Elevated -Data @{ FileSystem = $fileSystem }
+        Test-DisposableFileSystem -Tags Hardware,Filesystem -Requires Windows,Elevated `
+        -Data @{ FileSystem = $fileSystem }
+    if ($fileSystem -ne 'ReFS') {
+        Register-Scenario "devices.recovery.$($fileSystem.ToLowerInvariant())" Devices `
+            'Deleted files and metadata are recovered from a disposable volume' `
+            Test-VolumeRecovery -Tags Hardware,Filesystem -Requires Windows,Elevated -Data @{ FileSystem = $fileSystem }
+    }
 }
 Register-Scenario devices.unc Devices `
     'Share roots and extended UNC aliases enumerate without a drive-letter assumption' `
     Test-UncShare -Tags Hardware,Filesystem,External -Requires Windows,Elevated
 Register-Scenario devices.mtp Devices `
     'An explicitly selected device scan exports and reloads its virtual item metadata' `
-    Test-MtpRoundTrip -Tags Hardware,Desktop,Persistence -Requires Windows,Desktop,Mtp
+    Test-MtpRoundTrip -Tags Hardware,Persistence -Requires Windows,Desktop,Mtp
 Register-Scenario devices.monitor-dpi Devices `
     'Moving between real DPI configurations invalidates and rebuilds graphics' `
-    Test-MonitorDpiTransition -Tags Hardware,Desktop,Rendering -Requires Windows,Desktop
+    Test-MonitorDpiTransition -Tags Hardware,Rendering -Requires Windows,Desktop

@@ -21,19 +21,14 @@ std::wstring CItemDupe::GetText(const int subitem) const
     static std::wstring duplicates = Localization::Lookup(IDS_DUPLICATE_FILES);
     if (GetParent() == nullptr) return subitem == COL_ITEMDUP_NAME ? duplicates : std::wstring{};
 
-    // Parent hash nodes
-    if (m_item == nullptr)
-    {
-        // Handle top-level hash collection nodes
-        if (subitem == COL_ITEMDUP_NAME) return GetHashAndExtensions();
-        if (subitem == COL_ITEMDUP_SIZE_PHYSICAL) return FormatBytes(m_sizePhysical);
-        if (subitem == COL_ITEMDUP_SIZE_LOGICAL) return FormatBytes(m_sizeLogical);
-        if (subitem == COL_ITEMDUP_ITEMS) return FormatCount(GetChildren().size());
-        return {};
-    }
+    if (m_item != nullptr) return GetLinkedText(subitem, columns);
 
-    // Individual file names
-    return GetLinkedText(subitem, columns);
+    // Hash groups display the combined sizes and file count.
+    if (subitem == COL_ITEMDUP_NAME) return GetHashAndExtensions();
+    if (subitem == COL_ITEMDUP_SIZE_PHYSICAL) return FormatBytes(m_sizePhysical);
+    if (subitem == COL_ITEMDUP_SIZE_LOGICAL) return FormatBytes(m_sizeLogical);
+    if (subitem == COL_ITEMDUP_ITEMS) return FormatCount(GetChildren().size());
+    return {};
 }
 
 int CItemDupe::CompareSibling(const CTreeListItem* tlib, const int subitem) const
@@ -41,28 +36,22 @@ int CItemDupe::CompareSibling(const CTreeListItem* tlib, const int subitem) cons
     // Root node
     if (GetParent() == nullptr) return 0;
 
-    // Parent hash nodes
-    const auto* other = reinterpret_cast<const CItemDupe*>(tlib);
-    if (m_item == nullptr)
-    {
-        // Handle top-level hash collection nodes
-        // Sibling comparisons must return -1/0/1 for sort direction handling
-        if (subitem == COL_ITEMDUP_NAME) return signum(m_hashString.compare(other->m_hashString));
-        if (subitem == COL_ITEMDUP_SIZE_PHYSICAL) return usignum(m_sizePhysical, other->m_sizePhysical);
-        if (subitem == COL_ITEMDUP_SIZE_LOGICAL) return usignum(m_sizeLogical, other->m_sizeLogical);
-        if (subitem == COL_ITEMDUP_ITEMS) return usignum(m_children.size(), other->m_children.size());
-        return 0;
-    }
+    if (m_item != nullptr) return CompareLinked(tlib, subitem, columns);
 
-    // Individual file names
-    return CompareLinked(tlib, subitem, columns);
+    // Hash groups compare their aggregate values. The sort direction expects -1, 0, or 1.
+    const auto* other = static_cast<const CItemDupe*>(tlib);
+    if (subitem == COL_ITEMDUP_NAME) return signum(m_hashString.compare(other->m_hashString));
+    if (subitem == COL_ITEMDUP_SIZE_PHYSICAL) return usignum(m_sizePhysical, other->m_sizePhysical);
+    if (subitem == COL_ITEMDUP_SIZE_LOGICAL) return usignum(m_sizeLogical, other->m_sizeLogical);
+    if (subitem == COL_ITEMDUP_ITEMS) return usignum(m_children.size(), other->m_children.size());
+    return 0;
 }
 
 HICON CItemDupe::GetIcon()
 {
     // Group rows use the duplicate icon even before they become visible.
-    if (m_item == nullptr || GetViewState() == nullptr) return GetIconHandler()->GetDupesImage();
-    return GetWrapperIcon(GetIconHandler()->GetDupesImage());
+    const auto icon = GetIconHandler()->GetDupesImage();
+    return m_item == nullptr || GetViewState() == nullptr ? icon : GetWrapperIcon(icon);
 }
 
 std::wstring CItemDupe::GetHashAndExtensions() const
@@ -73,33 +62,26 @@ std::wstring CItemDupe::GetHashAndExtensions() const
     std::unordered_set<std::wstring> extensionsSet;
     for (const auto& child : m_children)
     {
-        const auto & ext = child->m_item->GetExtension();
-        if (ext.empty()) extensionsSet.emplace(L".???");
-        else extensionsSet.emplace(ext);
+        auto extension = child->m_item->GetExtension();
+        if (extension.empty()) extension = L".???";
+        extensionsSet.insert(std::move(extension));
     }
 
-    // Create list of comma and space delimited extensions
-    std::wstring extensions;
+    // Limit only the comma-separated extension list, leaving the full hash visible.
+    m_caption.clear();
+    if (m_sampled) m_caption.append(Localization::Lookup(IDS_PROBABLE_DUPLICATES)).append(L": ");
+    m_caption.append(m_hashString).append(L" (");
+    constexpr std::wstring_view separator = L", ";
+    const auto start = m_caption.size();
     for (const auto& extension : extensionsSet)
     {
-        // Limit number of characters to reasonable amount
-        if (extension.size() +
-            extensions.size() > 128) break;
-
-        extensions.append(extension);
-        extensions.append(L", ");
+        const size_t length = m_caption.size() - start;
+        const size_t extra = length == 0 ? 0 : separator.size();
+        if (length + extra + extension.size() > 128) break;
+        if (length != 0) m_caption += separator;
+        m_caption += extension;
     }
-
-    // Remove the last two delimiters
-    if (!extensions.empty())
-    {
-        extensions.pop_back();
-        extensions.pop_back();
-    }
-
-    // Format string as Hash (.exta, .extb)
-    m_caption = m_hashString + L" (" + extensions + L")";
-    if (m_sampled) m_caption = Localization::Lookup(IDS_PROBABLE_DUPLICATES) + L": " + m_caption;
+    m_caption += L')';
     m_captionDirty = false;
     return m_caption;
 }
@@ -113,7 +95,7 @@ void CItemDupe::AddDupeItemChildren(std::span<CItemDupe* const> children)
     // Adjust parent item sizes
     for (CItemDupe* child : children)
     {
-        if (const auto childItem = child->GetLinkedItem(); childItem != nullptr)
+        if (const auto* childItem = child->GetLinkedItem())
         {
             m_sizeLogical += childItem->GetSizeLogical();
             m_sizePhysical += childItem->GetSizePhysical();
@@ -137,7 +119,7 @@ void CItemDupe::RemoveDupeItemChildren(const std::unordered_set<const CTreeListI
     std::erase_if(m_children, [&](CItemDupe* child)
     {
         if (!children.contains(child)) return false;
-        if (const auto childItem = child->GetLinkedItem(); childItem != nullptr)
+        if (const auto* childItem = child->GetLinkedItem())
         {
             m_sizeLogical -= childItem->GetSizeLogical();
             m_sizePhysical -= childItem->GetSizePhysical();

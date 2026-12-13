@@ -16,14 +16,6 @@ static int ScaleMetric(const int value, const int rowHeight) noexcept
     return std::max(1, MulDiv(value, rowHeight, CFlameGraph::ROW_HEIGHT));
 }
 
-int CFlameGraph::GetDrawableChildCount(const CItem* item)
-{
-    const auto& children = item->GetChildren();
-    const auto firstEmpty = std::ranges::partition_point(children,
-        [](const CItem* child) { return child->TmiGetSize() != 0; });
-    return static_cast<int>(std::ranges::distance(children.begin(), firstEmpty));
-}
-
 int CFlameGraph::PrepareLayout(const CItem* root, const int width, const int rowHeight)
 {
     if (root == nullptr || width <= 0)
@@ -65,10 +57,9 @@ void CFlameGraph::BuildLayout(const CItem* root, const int width, const int rowH
     }
     LayoutBreadcrumbs(width);
 
-    // Keep a zero-sized root interactive as well. This also makes breadcrumb-
-    // only zoom states valid for hover and navigation while a scan is settling.
+    // Keep the root available for hit testing even when it has no drawable children.
     const int graphTop = GetBreadcrumbHeight();
-    LayoutItem(root, CRect(0, graphTop, width, graphTop + m_rowHeight), 0);
+    LayoutItem(root, CRect(0, graphTop, width, graphTop + m_rowHeight));
 
     if (!m_rows.empty())
     {
@@ -80,25 +71,20 @@ void CFlameGraph::LayoutBreadcrumbs(const int width)
 {
     if (m_breadcrumbs.empty() || width <= 0) return;
 
-    // One compact sticky row replaces the old full-width row per ancestor.
-    // In the pathological case of more ancestors than horizontal pixels, keep
-    // the nearest ancestors because they are the useful drill-up targets.
-    const std::size_t visibleCount = std::min<std::size_t>(m_breadcrumbs.size(),
-        static_cast<std::size_t>(width));
-    const std::size_t firstVisible = m_breadcrumbs.size() - visibleCount;
-
-    const auto visibleBreadcrumbs = std::span(m_breadcrumbs).subspan(firstVisible);
-    const std::size_t totalWeight = std::ranges::fold_left(visibleBreadcrumbs, std::size_t{0},
-        [](const std::size_t sum, const CItem* item) {
-            return sum + std::clamp<std::size_t>(item->GetNameView(true).size() + 2, 4, 32);
-        });
+    // Each ancestor needs at least one pixel. Keep those nearest the zoom root when space runs out.
+    const auto visibleCount = std::min(m_breadcrumbs.size(), static_cast<std::size_t>(width));
+    const auto visibleBreadcrumbs = std::span(m_breadcrumbs).last(visibleCount);
+    const auto weight = [](const CItem* item) {
+        return std::clamp<std::size_t>(item->GetNameView(true).size() + 2, 4, 32);
+    };
+    std::size_t totalWeight = 0;
+    for (const auto* ancestor : visibleBreadcrumbs) totalWeight += weight(ancestor);
 
     LONG left = 0;
     std::size_t cumulativeWeight = 0;
     for (const auto [i, ancestor] : std::views::enumerate(visibleBreadcrumbs))
     {
-        cumulativeWeight += std::clamp<std::size_t>(
-            ancestor->GetNameView(true).size() + 2, 4, 32);
+        cumulativeWeight += weight(ancestor);
 
         const LONG remaining = static_cast<LONG>(visibleCount - i - 1);
         LONG right = width;
@@ -109,8 +95,7 @@ void CFlameGraph::LayoutBreadcrumbs(const int width)
             right = std::clamp<LONG>(right, left + 1, width - remaining);
         }
 
-        AddLayoutEntry(ancestor, CRect(left, 0, right, m_rowHeight),
-            static_cast<int>(firstVisible + i), true);
+        AddLayoutEntry(ancestor, CRect(left, 0, right, m_rowHeight), true);
         left = right;
     }
 }
@@ -134,152 +119,106 @@ void CFlameGraph::TrimMemory()
     decltype(m_breadcrumbs){}.swap(m_breadcrumbs);
 }
 
-bool CFlameGraph::IsBreadcrumb(const CItem* item) const
+const CFlameGraph::LayoutEntry* CFlameGraph::FindLayoutEntry(const CItem* item) const
 {
     const auto found = m_layout.find(item);
-    return found != m_layout.end() && found->second.breadcrumb;
+    return found == m_layout.end() ? nullptr : &found->second;
 }
 
-bool CFlameGraph::TryGetItemRectangle(const CItem* item, CRect& rectangle) const
+void CFlameGraph::AddLayoutEntry(const CItem* item, const CRect rectangle, const bool breadcrumb)
 {
-    const auto found = m_layout.find(item);
-    if (found == m_layout.end()) return false;
-
-    rectangle = found->second.rectangle;
-    return true;
-}
-
-CFlameGraph::LayoutEntry& CFlameGraph::AddLayoutEntry(const CItem* item,
-    const CRect rectangle, const int depth, const bool breadcrumb)
-{
-    const auto [found, inserted] = m_layout.emplace(item,
-        LayoutEntry{ rectangle, depth, breadcrumb });
+    const bool inserted = m_layout.emplace(item, LayoutEntry{ rectangle, breadcrumb }).second;
     assert(inserted);
-    if (!inserted) return found->second;
+    if (!inserted) return;
 
     const LONG relativeTop = rectangle.top - m_renderArea.top;
     assert(relativeTop >= 0);
-    if (relativeTop >= 0)
-    {
-        const auto rowIndex = static_cast<std::size_t>(relativeTop / m_rowHeight);
-        if (m_rows.size() <= rowIndex) m_rows.resize(rowIndex + 1);
+    if (relativeTop < 0) return;
 
-        auto& row = m_rows[rowIndex];
-        assert(row.empty() || row.back().rectangle.right <= rectangle.left);
-        row.push_back({ item, rectangle, depth, breadcrumb });
-    }
-    return found->second;
+    const auto rowIndex = static_cast<std::size_t>(relativeTop / m_rowHeight);
+    if (m_rows.size() <= rowIndex) m_rows.resize(rowIndex + 1);
+
+    auto& row = m_rows[rowIndex];
+    assert(row.empty() || row.back().rectangle.right <= rectangle.left);
+    row.push_back({ item, rectangle, breadcrumb });
 }
 
-void CFlameGraph::ComputeChildSpans(const CItem* item, const LONG left, const LONG right,
-    std::vector<ChildSpan>& spans)
+void CFlameGraph::ComputeChildSpans(const CItem* item, const ULONGLONG totalSize,
+    const LONG left, const LONG right, std::vector<ChildSpan>& spans)
 {
     spans.clear();
-    if (item == nullptr || right <= left || item->TmiIsLeaf() || item->TmiGetSize() == 0)
-    {
-        return;
-    }
-
-    const ULONGLONG totalSize = item->TmiGetSize();
 
     // Child collections are size-sorted, so the first zero-sized child ends
     // the drawable range. The last child absorbs harmless aggregate mismatch.
-    const int childCount = GetDrawableChildCount(item);
+    const auto& children = item->GetChildren();
+    const auto firstEmpty = std::ranges::partition_point(children,
+        [](const CItem* child) { return child->TmiGetSize() != 0; });
+    const auto childCount = static_cast<std::size_t>(firstEmpty - children.begin());
     if (childCount == 0) return;
 
-    spans.reserve(std::min<std::size_t>(static_cast<std::size_t>(right - left),
-        static_cast<std::size_t>(childCount)));
+    const LONG width = right - left;
+    spans.reserve(std::min(static_cast<std::size_t>(width), childCount));
 
     LONG x = left;
     ULONGLONG cumulativeSize = 0;
-    for (const int i : std::views::iota(0, childCount))
+    for (std::size_t i = 0; i < childCount && x < right; ++i)
     {
-        if (x >= right) break;
-        CItem* child = item->TmiGetChild(i);
+        CItem* child = children[i];
         const ULONGLONG childSize = child->TmiGetSize();
 
-        // Saturate at the parent total, both to avoid addition overflow and to
-        // tolerate a transient aggregate mismatch while the model is updating.
-        if (cumulativeSize >= totalSize || childSize >= totalSize - cumulativeSize)
-        {
-            cumulativeSize = totalSize;
-        }
-        else
-        {
-            cumulativeSize += childSize;
-        }
+        // A transient mismatch between parent and child totals must not overflow the running sum.
+        cumulativeSize += std::min(childSize, totalSize - cumulativeSize);
 
         LONG nextX = right;
         if (i + 1 < childCount && cumulativeSize < totalSize)
         {
-            const long double scaledWidth = static_cast<long double>(cumulativeSize)
-                * static_cast<long double>(right - left) / static_cast<long double>(totalSize);
+            const long double scaledWidth = static_cast<long double>(cumulativeSize) * width
+                / static_cast<long double>(totalSize);
             nextX = left + static_cast<LONG>(std::llround(scaledWidth));
         }
         nextX = std::clamp<LONG>(nextX, x, right);
 
-        // A subpixel child can legitimately have no rectangle. Cumulative
-        // boundaries preserve its fraction for later siblings instead of
-        // incorrectly assigning the entire remaining row to that child.
-        if (nextX > x)
-        {
-            spans.push_back({ child, x, nextX });
-        }
+        // Rounding the cumulative width carries subpixel contributions into later siblings.
+        if (nextX > x) spans.push_back({ child, x, nextX });
         x = nextX;
     }
 }
 
-void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc, const int depth)
+void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc)
 {
     struct PendingItem
     {
         const CItem* item;
         CRect rectangle;
-        int depth;
     };
 
     std::vector<PendingItem> pending;
     pending.reserve(128);
-    pending.push_back({ item, rc, depth });
+    pending.push_back({ item, rc });
 
     std::vector<ChildSpan> childSpans;
     while (!pending.empty())
     {
         const auto current = pending.back();
         pending.pop_back();
-        if (current.item == nullptr || current.rectangle.Width() <= 0
-            || current.rectangle.Height() <= 0)
-        {
-            continue;
-        }
+        if (current.item == nullptr || current.rectangle.IsEmpty()) continue;
 
-        AddLayoutEntry(current.item, current.rectangle, current.depth, false);
+        AddLayoutEntry(current.item, current.rectangle, false);
 
-        if (current.item->TmiIsLeaf() || current.item->TmiGetSize() == 0)
-        {
-            continue;
-        }
+        if (current.item->TmiIsLeaf() || current.rectangle.bottom > LONG_MAX - m_rowHeight) continue;
+        const auto totalSize = current.item->TmiGetSize();
+        if (totalSize == 0) continue;
 
-        if (current.rectangle.bottom > LONG_MAX - m_rowHeight)
-        {
-            continue;
-        }
         const LONG childRowTop = current.rectangle.bottom;
         const LONG childRowBottom = childRowTop + m_rowHeight;
 
-        ComputeChildSpans(current.item, current.rectangle.left, current.rectangle.right,
-            childSpans);
-        if (childSpans.empty())
-        {
-            continue;
-        }
+        ComputeChildSpans(current.item, totalSize, current.rectangle.left, current.rectangle.right, childSpans);
 
-        // Reverse insertion preserves the recursive pre-order traversal when
-        // entries are popped from the explicit stack.
+        // Push right to left so the stack visits siblings from left to right.
         for (const auto& [spanitem, left, right] : childSpans | std::views::reverse)
         {
             pending.push_back({ .item = spanitem,
-                .rectangle = CRect(left, childRowTop, right, childRowBottom), .depth = current.depth + 1 });
+                .rectangle = CRect(left, childRowTop, right, childRowBottom) });
         }
     }
 }
@@ -295,21 +234,14 @@ void CFlameGraph::Draw(CDC* pdc, const bool breadcrumbs, const bool details) con
         const CRect& rectangle)
     {
         if (entry.breadcrumb != breadcrumbs) return;
-        if (entry.breadcrumb)
-        {
-            RenderBreadcrumb(pdc, entry.item, rectangle);
-        }
-        else
-        {
-            RenderItem(pdc, entry.item, rectangle, details);
-        }
+        if (breadcrumbs) RenderBreadcrumb(pdc, entry.item, rectangle);
+        else RenderItem(pdc, entry.item, rectangle, details);
     });
 }
 
-void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle, const bool details) const
+void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rc, const bool details) const
 {
-    CRect rc = rectangle;
-    if (rc.Width() <= 0 || rc.Height() <= 0) return;
+    if (rc.IsEmpty()) return;
 
     const COLORREF drawColor = m_folderColors.GetItemColor(item);
     pdc->FillSolidRect(rc, drawColor);
@@ -318,41 +250,30 @@ void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle
 
     // Each item owns its right and bottom separators. Solid strips avoid a GDI
     // pen allocation per tile and remain crisp at every scaled row height.
-    const int separator = std::min({ SEPARATOR_THICKNESS, rc.Width(), rc.Height() });
-    if (separator > 0 && rc.Width() > separator && rc.Height() > separator)
-    {
-        if (details) pdc->FillSolidRect(CRect(rc.right - separator, rc.top,
-            rc.right, rc.bottom), DarkMode::SystemColor(COLOR_WINDOW));
-        pdc->FillSolidRect(CRect(rc.left, rc.bottom - separator,
-            rc.right, rc.bottom), DarkMode::SystemColor(COLOR_WINDOW));
-    }
+    if (rc.Width() <= SEPARATOR_THICKNESS || rc.Height() <= SEPARATOR_THICKNESS) return;
+    const auto separatorColor = DarkMode::SystemColor(COLOR_WINDOW);
+    if (details) pdc->FillSolidRect(CRect(rc.right - SEPARATOR_THICKNESS, rc.top,
+        rc.right, rc.bottom), separatorColor);
+    pdc->FillSolidRect(CRect(rc.left, rc.bottom - SEPARATOR_THICKNESS, rc.right, rc.bottom), separatorColor);
 }
 
-void CFlameGraph::RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rectangle) const
+void CFlameGraph::RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rc) const
 {
-    const CRect rc = rectangle;
-    if (rc.Width() <= 0 || rc.Height() <= 0) return;
+    if (rc.IsEmpty()) return;
 
-    const int separator = std::min({ SEPARATOR_THICKNESS, rc.Width(), rc.Height() });
+    const auto separatorColor = DarkMode::SystemColor(COLOR_WINDOW);
     CRect fillRc = rc;
-    fillRc.right -= separator;
-    fillRc.bottom -= separator;
-    const COLORREF color = CColorSpace::BlendColor(DarkMode::SystemColor(COLOR_WINDOW),
-        DarkMode::SystemColor(COLOR_WINDOWTEXT), 0.08);
+    fillRc.right -= SEPARATOR_THICKNESS;
+    fillRc.bottom -= SEPARATOR_THICKNESS;
     if (!fillRc.IsEmpty())
     {
+        const auto color = CColorSpace::BlendColor(separatorColor, DarkMode::SystemColor(COLOR_WINDOWTEXT), 0.08);
         pdc->FillSolidRect(fillRc, color);
         RenderLabel(pdc, item, fillRc, color);
     }
 
-    if (separator > 0)
-    {
-        const COLORREF separatorColor = DarkMode::SystemColor(COLOR_WINDOW);
-        pdc->FillSolidRect(CRect(rc.right - separator, rc.top,
-            rc.right, rc.bottom), separatorColor);
-        pdc->FillSolidRect(CRect(rc.left, rc.bottom - separator,
-            rc.right, rc.bottom), separatorColor);
-    }
+    pdc->FillSolidRect(CRect(fillRc.right, rc.top, rc.right, rc.bottom), separatorColor);
+    pdc->FillSolidRect(CRect(rc.left, fillRc.bottom, rc.right, rc.bottom), separatorColor);
 }
 
 void CFlameGraph::RenderLabel(CDC* pdc, const CItem* item,
@@ -381,10 +302,7 @@ CItem* CFlameGraph::FindItemByPoint(CItem* item, const CPoint point) const
     if (rowIndex >= m_rows.size()) return nullptr;
 
     const auto& row = m_rows[rowIndex];
-    const auto found = std::ranges::upper_bound(row, point.x,
-        std::ranges::less{}, [](const RowItem& entry) {
-            return entry.rectangle.right;
-        });
+    const auto found = std::ranges::upper_bound(row, point.x, std::ranges::less{}, &RowItem::RightEdge);
     return found != row.end() && found->rectangle.Contains(point)
         ? const_cast<CItem*>(found->item)
         : nullptr;

@@ -62,7 +62,7 @@ void CSunburstView::RenderVisualization(CDC* pDC, const CRect rect, CDC* /*previ
 void CSunburstView::DrawHighlightExtension(CDC* pDC)
 {
     const CWinDirStatModel* model = CWinDirStatModel::Get();
-    const std::wstring extension = model->GetHighlightExtension();
+    const auto& extension = model->GetHighlightExtension();
     if (const bool unregistered = model->IsHighlightUnregistered();
         !m_extensionOutlineItemsValid || extension != m_cachedHighlightExtension ||
         unregistered != m_cachedHighlightUnregistered)
