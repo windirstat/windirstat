@@ -1,6 +1,25 @@
-﻿function Get-ResourceId {
+﻿function Read-CHeaderNumericDefines {
+    param([Parameter(Mandatory)] [string] $Path)
+
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Required header not found: $Path"
+    }
+
+    $defines = [ordered] @{}
+    foreach ($line in [System.IO.File]::ReadLines($Path)) {
+        if ($line -match '^\s*#define\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s+(?<value>(?:0[xX][0-9A-Fa-f]+)|-?\d+)\b') {
+            $defines[$Matches.name] = [int]$Matches.value
+        }
+    }
+    return $defines
+}
+
+function Get-ResourceId {
     param([string] $Name)
-    Get-RequiredMapValue -Map $script:ResourceIds -Name $Name -Source $ResourceHeaderPath
+    if (-not $script:ResourceIds.Contains($Name)) {
+        throw "Required symbol '$Name' was not found in $ResourceHeaderPath"
+    }
+    return $script:ResourceIds[$Name]
 }
 
 function Start-TestApp {
@@ -36,28 +55,25 @@ function Start-TestApp {
 }
 
 function Stop-TestApp {
-    param([object] $App, [switch] $Force)
+    param([object] $App)
+    if ($App.ExpectExit) { return }
     $App.ExpectExit = $true
-    if ($App.Process.HasExited) { return }
-    if (-not $Force) {
-        [void] [TestDesktop]::PostMessage($App.Window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        while (-not $App.Process.WaitForExit(100) -and $watch.Elapsed.TotalSeconds -lt 8) {}
-        if ($App.Process.HasExited) {
-            if ($App.Process.ExitCode -ne 0) { throw "Application shutdown failed: exit=$($App.Process.ExitCode)" }
-            return
-        }
+    if ($App.Process.HasExited) { throw "Application exited before shutdown: exit=$($App.Process.ExitCode)" }
+    [void] [TestDesktop]::PostMessage($App.Window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    if (-not $App.Process.WaitForExit(8000)) {
+        $App.Process.Kill($true)
+        [void] $App.Process.WaitForExit(5000)
+        throw 'Application did not shut down within 8 seconds.'
     }
-    $App.Process.Kill($true)
-    [void] $App.Process.WaitForExit(5000)
-    if (-not $Force) { throw 'Application did not shut down within 8 seconds.' }
+    if ($App.Process.ExitCode -ne 0) { throw "Application shutdown failed: exit=$($App.Process.ExitCode)" }
 }
 
 function Find-MenuCommand {
     param([IntPtr] $Menu, [int] $Id)
-    for ($index = 0; $index -lt [TestDesktop]::GetMenuItemCount($Menu); ++$index) {
+    $count = [TestDesktop]::GetMenuItemCount($Menu)
+    for ($index = 0; $index -lt $count; ++$index) {
         if ([TestDesktop]::GetMenuItemID($Menu, $index) -eq $Id) {
-            return [pscustomobject]@{ Menu = $Menu; Position = $index }
+            return $Menu
         }
         $submenu = [TestDesktop]::GetSubMenu($Menu, $index)
         if ($submenu -eq [IntPtr]::Zero) { continue }
@@ -70,8 +86,8 @@ function Find-MenuCommand {
 function Get-AppCommandState {
     param([object] $App, [string] $Symbol)
     $id = Get-ResourceId $Symbol
-    $item = Find-MenuCommand ([TestDesktop]::GetMenu($App.Window)) $id
-    if (-not $item) {
+    $menu = Find-MenuCommand ([TestDesktop]::GetMenu($App.Window)) $id
+    if (-not $menu) {
         foreach ($toolbar in [TestDesktop]::Children($App.Window)) {
             if ([TestDesktop]::Class($toolbar) -ne 'ToolbarWindow32' -or
                 [TestDesktop]::Message($toolbar, 0x0419, $id).ToInt32() -lt 0) { continue }
@@ -82,30 +98,43 @@ function Get-AppCommandState {
         }
         throw "Command is missing from the application menu and toolbar: $Symbol"
     }
-    [void] [TestDesktop]::Message($App.Window, 0x0117, $item.Menu.ToInt64(), 0)
-    $state = [TestDesktop]::GetMenuState($item.Menu, $id, 0)
+    # Request current enabled and checked states before reading the popup menu.
+    [void] [TestDesktop]::Message($App.Window, 0x0117, $menu.ToInt64(), 0)
+    $state = [TestDesktop]::GetMenuState($menu, $id, 0)
     return [pscustomobject]@{ Enabled = ($state -band 3) -eq 0; Checked = ($state -band 8) -ne 0 }
 }
 
 function Invoke-AppCommand {
     param([object] $App, [string] $Symbol, [switch] $Unchecked, [switch] $Wait)
     $id = Get-ResourceId $Symbol
-    $tabs = @('ID_VIEW_ALL_FILES', 'ID_VIEW_LARGEST_FILES', 'ID_VIEW_DUPLICATE_FILES', 'ID_VIEW_SEARCH_RESULTS')
-    if (-not $Unchecked -and $Symbol -notin $tabs -and -not (Get-AppCommandState $App $Symbol).Enabled) {
-        throw "Cannot invoke a disabled command: $Symbol"
-    }
-    $immediate = $Symbol -like 'ID_VIEW_*' -or $Symbol -eq 'ID_EDIT_COPY_CLIPBOARD'
-    if ($immediate) { [void] [TestDesktop]::Message($App.Window, 0x0111, $id) }
-    elseif (-not [TestDesktop]::PostMessage($App.Window, 0x0111, [IntPtr]$id, [IntPtr]::Zero)) {
-        throw "Could not post command: $Symbol"
-    }
     $tabName = switch ($Symbol) {
         ID_VIEW_ALL_FILES { 'All Files' }
         ID_VIEW_LARGEST_FILES { 'Largest Files' }
         ID_VIEW_DUPLICATE_FILES { 'Duplicate Files' }
         ID_VIEW_SEARCH_RESULTS { 'Search Results' }
     }
+    if (-not $Unchecked -and -not $tabName -and -not (Get-AppCommandState $App $Symbol).Enabled) {
+        throw "Cannot invoke a disabled command: $Symbol"
+    }
+    # Finish selection changes before a synchronous Copy command can read the previous selection.
+    $immediate = $Symbol -like 'ID_VIEW_*' -or $Symbol -in 'ID_EDIT_COPY_CLIPBOARD',
+        'ID_TREEMAP_SELECT_PARENT', 'ID_TREEMAP_RESELECT_CHILD'
+    if ($immediate) { [void] [TestDesktop]::Message($App.Window, 0x0111, $id) }
+    elseif (-not [TestDesktop]::PostMessage($App.Window, 0x0111, [IntPtr]$id, [IntPtr]::Zero)) {
+        throw "Could not post command: $Symbol"
+    }
     if ($tabName) { Wait-AppTab $App $tabName }
+    if ($Symbol -like 'ID_VIEW_TREEMAP_*' -or $Symbol -in 'ID_VIEW_FLAMEGRAPH', 'ID_VIEW_SUNBURST') {
+        Assert-True (Get-AppCommandState $App $Symbol).Checked "The requested renderer is active ($Symbol)"
+        if ([TestDesktop]::IsWindowVisible($App.Window)) {
+            $class = switch ($Symbol) {
+                ID_VIEW_FLAMEGRAPH { 'WinDirStatFlameGraphClass' }
+                ID_VIEW_SUNBURST { 'WinDirStatSunburstClass' }
+                default { 'WinDirStatTreeMapClass' }
+            }
+            Assert-Equal ([TestDesktop]::Class((Get-GraphWindow $App))) $class "The visible pane matches $Symbol"
+        }
+    }
     if ($Wait) { Wait-AppIdle $App }
 }
 
@@ -114,7 +143,7 @@ function Wait-AppIdle {
     Wait-Until {
         # Deletions keep a progress window open, hidden while Microsoft's dialogs show their progress
         [TestDesktop]::IsWindowEnabled($App.Window) -and
-        [TestDesktop]::Text($App.Window) -notmatch '(?:^| - )(Scanning|\d+([.,]\d+)?%)(?: |$)|\(Suspended\)' -and
+        [TestDesktop]::Text($App.Window) -notmatch '(?:^| - )(?:Scanning|\d+(?:[.,]\d+)?%)(?: |$)|\(Suspended\)' -and
         -not (Get-AppDialog $App 'IDC_PROGRESS_BAR' -IncludeHidden)
     } 'Scan, deletion, and modal operations finish' -Seconds $Seconds -StableMilliseconds 450 | Out-Null
 }
@@ -127,10 +156,11 @@ function Wait-AppScanning {
 function Get-AppDialog {
     param([object] $App, [string] $Control, [switch] $IncludeHidden)
     $id = if ($Control) { Get-ResourceId $Control } else { 0 }
-    return @([TestDesktop]::Windows($App.Process.Id) | Where-Object {
-        [TestDesktop]::Class($_) -eq '#32770' -and ($IncludeHidden -or [TestDesktop]::IsWindowVisible($_)) -and
-        (-not $id -or [TestDesktop]::GetDlgItem($_, $id) -ne [IntPtr]::Zero)
-    } | Select-Object -First 1)
+    foreach ($window in [TestDesktop]::Windows($App.Process.Id)) {
+        if ([TestDesktop]::Class($window) -ne '#32770') { continue }
+        if (-not $IncludeHidden -and -not [TestDesktop]::IsWindowVisible($window)) { continue }
+        if (-not $id -or [TestDesktop]::GetDlgItem($window, $id) -ne [IntPtr]::Zero) { return $window }
+    }
 }
 
 function Open-AppDialog {
@@ -147,8 +177,7 @@ function Close-AppDialog {
             [TestDesktop]::ControlText($_).Replace('&', '').Trim() -eq $ButtonName
         } | Select-Object -First 1)
     } else { [TestDesktop]::GetDlgItem($Dialog, $Button) }
-    if (-not $buttonWindow) { $buttonWindow = [IntPtr]::Zero }
-    if ($buttonWindow -eq [IntPtr]::Zero) { throw "Dialog does not expose button $Button" }
+    if (-not $buttonWindow -or $buttonWindow -eq [IntPtr]::Zero) { throw "Dialog does not expose button $Button" }
     [void] [TestDesktop]::PostMessage($buttonWindow, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Wait-Until { -not [TestDesktop]::IsWindow($Dialog) } 'The dialog closes after the requested action' -Seconds 20 |
         Out-Null
@@ -158,11 +187,9 @@ function Wait-AppTab {
     param([object] $App, [string] $Name)
     Wait-Until {
         foreach ($tab in [TestDesktop]::Children($App.Window)) {
-            if ([TestDesktop]::Class($tab) -ne 'SysTabControl32' -or
-                -not @([TestDesktop]::Children($tab) |
-                    Where-Object { [TestDesktop]::Class($_) -eq 'SysListView32' }).Count) {
-                continue
-            }
+            if ([TestDesktop]::Class($tab) -ne 'SysTabControl32') { continue }
+            $lists = [TestDesktop]::Children($tab).Where({ [TestDesktop]::Class($_) -eq 'SysListView32' }, 'First')
+            if (-not $lists.Count) { continue }
             $names = [NativeListViewHelper]::GetTabTexts($tab)
             $index = [TestDesktop]::Message($tab, 0x130B).ToInt32()
             if ($index -ge 0 -and $index -lt $names.Count -and $names[$index].Trim() -eq $Name) { return $true }
@@ -196,7 +223,7 @@ function Measure-AppRefresh {
         $responseTimer.Restart()
         [void][TestDesktop]::Message($targetWindow, 0)
         $done = (& $Complete) -and
-            [TestDesktop]::Text($targetWindow) -notmatch '(?:^| - )(Scanning|\d+([.,]\d+)?%)(?: |$)'
+            [TestDesktop]::Text($targetWindow) -notmatch '(?:^| - )(?:Scanning|\d+(?:[.,]\d+)?%)(?: |$)'
         $timing.Longest = [Math]::Max($timing.Longest, $responseTimer.ElapsedMilliseconds)
         $done
     } $Because -StableMilliseconds 500 | Out-Null
@@ -209,7 +236,7 @@ function Get-AppListWithRow {
     Wait-Until {
         foreach ($control in [TestDesktop]::Children($App.Window)) {
             if ([TestDesktop]::Class($control) -eq 'SysListView32' -and
-                $Row -cin [NativeListViewHelper]::GetItemTexts($control)) { return $control }
+                [Array]::IndexOf([NativeListViewHelper]::GetItemTexts($control), $Row) -ge 0) { return $control }
         }
     } $Because
 }
@@ -224,13 +251,14 @@ function Get-AppList {
     if ($TabName) { Wait-AppTab $App $TabName }
     if ($AllFiles) {
         Invoke-AppCommand $App 'ID_VIEW_ALL_FILES'
-        Wait-Until {
-            $rootNames = @($App.Roots | ForEach-Object { [IO.Path]::GetFileName($_.TrimEnd('\')) })
+        $rootNames = @($App.Roots | ForEach-Object { [IO.Path]::GetFileName($_.TrimEnd('\')) })
+        $tree = Wait-Until {
             foreach ($list in [NativeListViewHelper]::GetVisibleListViews($App.Window)) {
                 $texts = [NativeListViewHelper]::GetItemTexts($list)
-                if (@($texts | Where-Object { $_ -in $rootNames -or $_ -in $App.Roots }).Count) { return $list }
+                if ($texts.Where({ $_ -in $rootNames -or $_ -in $App.Roots }, 'First').Count) { return $list }
             }
-        } 'The All Files list exposes its scanned root' | ForEach-Object { $App.TreeList = [IntPtr]$_ }
+        } 'The All Files list exposes its scanned root'
+        $App.TreeList = [IntPtr]$tree
         $extension = [NativeListViewHelper]::GetVisibleListViewsIncludingEmpty($App.Window) |
             Where-Object { $_ -ne $App.TreeList } | Select-Object -First 1
         $App.ExtensionList = if ($null -eq $extension) { [IntPtr]::Zero } else { [IntPtr]$extension }
@@ -244,11 +272,12 @@ function Get-AppList {
 }
 
 function Find-AppRow {
-    param([IntPtr] $List, [string] $Name, [switch] $Optional)
-    $texts = [NativeListViewHelper]::GetItemTexts($List)
+    param([IntPtr] $List, [string] $Name, [switch] $Optional,
+        [string[]] $Texts = [NativeListViewHelper]::GetItemTexts($List))
+    $leaf = if ($Name.Contains('\')) { [IO.Path]::GetFileName($Name.TrimEnd('\')) }
     $matches = @(for ($index = 0; $index -lt $texts.Length; ++$index) {
-        if ($texts[$index] -ieq $Name -or
-            ($Name.Contains('\') -and $texts[$index] -ieq [IO.Path]::GetFileName($Name.TrimEnd('\')))) { $index }
+        if ([string]::Equals($texts[$index], $Name, [StringComparison]::OrdinalIgnoreCase) -or
+            ($leaf -and [string]::Equals($texts[$index], $leaf, [StringComparison]::OrdinalIgnoreCase))) { $index }
     })
     if ($matches.Count -eq 1) { return [int]$matches[0] }
     if ($Optional -and -not $matches.Count) { return -1 }
@@ -257,23 +286,40 @@ function Find-AppRow {
 
 function Select-AppRows {
     param([object] $App, [IntPtr] $List, [string[]] $Names)
-    $indices = @(foreach ($name in $Names) { Find-AppRow $List $name })
-    if ([TestDesktop]::IsWindowVisible($App.Window)) { [TestDesktop]::Activate($App.Window) }
-    if (-not [NativeListViewHelper]::FocusListView($List) -or
-        -not [NativeListViewHelper]::SelectItems($List, [int[]]$indices)) {
-        throw "Could not select the requested rows: $($Names -join '; ')"
-    }
+    $visible = [TestDesktop]::IsWindowVisible($App.Window)
     Wait-Until {
+        if ($visible) { [TestDesktop]::Activate($App.Window) }
+        if ([TestDesktop]::Focus($App.Window) -eq $List) { return $true }
+        [NativeListViewHelper]::FocusListView($List) -and
+            (-not $visible -or [TestDesktop]::Focus($App.Window) -eq $List)
+    } "Focus list $List before selecting '$($Names[0])'" -Seconds 5 | Out-Null
+    $texts = [NativeListViewHelper]::GetItemTexts($List)
+    $indices = @(foreach ($name in $Names) { Find-AppRow $List $name -Texts $texts })
+    if (-not [NativeListViewHelper]::SelectItems($List, [int[]]$indices)) {
+        throw "Could not select rows $($indices -join ', ') in list $List for $($Names -join '; ')"
+    }
+    # Hidden lists receive logical focus but can lose keyboard focus when the input queues detach.
+    Wait-Until {
+        if ($visible -and [TestDesktop]::Focus($App.Window) -ne $List -and
+            [TestDesktop]::GetForegroundWindow() -ne $App.Window) {
+            [TestDesktop]::Activate($App.Window)
+        }
         [NativeListViewHelper]::GetSelectedCount($List) -eq $Names.Count -and
-        [TestDesktop]::Focus($App.Window) -eq $List
-    } 'Selection and keyboard focus reach the requested list' -StableMilliseconds 150 | Out-Null
+        (-not $visible -or [TestDesktop]::Focus($App.Window) -eq $List)
+    } "Select $($Names.Count) rows starting with '$($Names[0])' in list $List (visible=$visible)" `
+        -StableMilliseconds 150 | Out-Null
 }
 
 function Expand-AppDirectory {
     param([object] $App, [IntPtr] $List, [string] $Name, [string] $Child)
     if ($Child -and (Find-AppRow $List $Child -Optional) -ge 0) { return }
     Select-AppRows $App $List @($Name)
-    [void] [NativeListViewHelper]::PostRight($List)
+    if ([TestDesktop]::IsWindowVisible($App.Window)) {
+        [void] [NativeListViewHelper]::PostRight($List)
+    } else {
+        # Dispatch directly to the hidden tree without relying on keyboard routing.
+        [void] [TestDesktop]::Message($List, 0x0100, 0x27)
+    }
     Wait-Until { (Find-AppRow $List $Child -Optional) -ge 0 } "Expanding '$Name' reveals '$Child'" |
         Out-Null
 }
@@ -283,7 +329,7 @@ function Expand-AppGroups {
     $expanded = [System.Collections.Generic.HashSet[string]]::new()
     Wait-Until {
         $texts = [NativeListViewHelper]::GetItemTexts($List)
-        if (@($Paths | Where-Object { $_ -notin $texts }).Count -eq 0) { return $true }
+        if (-not $Paths.Where({ $_ -notin $texts }, 'First').Count) { return $true }
         foreach ($name in $texts) {
             if ($name -in $Paths -or -not $expanded.Add($name)) { continue }
             Select-AppRows $App $List @($name)
@@ -321,7 +367,7 @@ function Assert-CloudConnectionFields {
     }
     Assert-True ([TestDesktop]::IsWindowEnabled([TestDesktop]::GetDlgItem($Dialog, 1))) `
         'Connections accept supplied settings and credentials'
-    Select-CloudProvider $Dialog $(if ($Provider -eq 'S3') { 'WebDAV' } else { 'S3' })
+    Select-CloudProvider $Dialog ($Provider -eq 'S3' ? 'WebDAV' : 'S3')
     Assert-True (-not [TestDesktop]::IsWindowEnabled([TestDesktop]::GetDlgItem($Dialog, 1))) `
         'An incomplete provider cannot confirm another provider connection'
     Select-CloudProvider $Dialog $Provider
@@ -448,30 +494,31 @@ function Save-Frame {
 
 function Get-StableFrame {
     param([IntPtr] $Window, [string] $Name = 'render', [switch] $AllowOcclusion)
-    $state = @{ Previous = $null; Latest = $null }
+    $state = @{ Previous = $null }
     Wait-Until {
         if (-not $AllowOcclusion) { [TestDesktop]::Expose($Window) }
-        $state.Latest = [TestDesktop]::Capture($Window)
-        $stable = $state.Previous -and [TestDesktop]::Difference($state.Previous, $state.Latest) -eq 0
-        $state.Previous = $state.Latest
+        $frame = [TestDesktop]::Capture($Window)
+        $stable = $state.Previous -and [TestDesktop]::Difference($state.Previous, $frame) -eq 0
+        $state.Previous = $frame
         return $stable
     } "$Name pixels become stable" -StableMilliseconds 300 | Out-Null
-    return $state.Latest
+    return $state.Previous
 }
 
 function Assert-FrameEqual {
     param([TestFrame] $Expected, [TestFrame] $Actual, [string] $Because, [string] $Name = 'repaint')
     $fraction = [TestDesktop]::Difference($Expected, $Actual)
-    if ($fraction -gt 0.001) {
+    $equal = $fraction -le 0.001
+    if (-not $equal) {
         Save-Frame $Expected (Join-Path $script:Context.Root "$Name-expected.png")
         Save-Frame $Actual (Join-Path $script:Context.Root "$Name-actual.png")
     }
-    Assert-True ($fraction -le 0.001) "$Because (changed pixels=$($fraction.ToString('P3')))"
+    Assert-True $equal "$Because (changed pixels=$($fraction.ToString('P3')))"
 }
 
 function Assert-GraphRendered {
     param([object] $App)
     $frame = Get-StableFrame (Get-GraphWindow $App)
-    Assert-True ([TestDesktop]::ColorCount($frame) -gt 24) 'The graph contains painted data rather than a blank surface'
+    Assert-True ([TestDesktop]::ColorCount($frame) -gt 24) 'The graph contains more than 24 distinct colors'
     return $frame
 }

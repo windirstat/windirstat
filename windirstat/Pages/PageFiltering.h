@@ -43,6 +43,7 @@ protected:
     CEdit m_ctrlFilteringIncludeFiles;
     CEdit m_ctrlFilteringIncludeDirs;
     CToolTipCtrl m_toolTip;
+    bool m_toolTipsUseRegex = false;
     bool m_refreshOnFilteringChange = true;
     bool m_filtersChanged = false;
 

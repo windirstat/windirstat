@@ -79,22 +79,19 @@ public:
     ~CWinDirStatModel() override;
 
     void ClearScanState();
-    bool ResetScan();
+    void ResetScan();
     bool StartScan(const std::wstring& pathSpec);
     bool OpenLoadedScan(CItem* loadedRoot);
-    void SetScanPathSpec(const std::wstring& pathSpec);
     const std::wstring& GetScanPathSpec() const { return m_scanPathSpec; }
-    const std::wstring& GetScanTitle() const { return m_scanTitle; }
-    void SetScanTitle(const std::wstring& title) { m_scanTitle = title; }
     void SetScanTitlePrefix(const std::wstring& prefix) const;
 
-    COLORREF GetCushionColor(const std::wstring& ext);
+    COLORREF GetCushionColor(const std::wstring& ext) const;
     COLORREF GetZoomColor() const { return RGB(0, 0, 255); }
 
     CExtensionData* GetExtensionData() { return &m_extensionData; }
     SExtensionRecord* GetExtensionDataRecord(const std::wstring& ext);
     bool IsExtensionRegistered(const std::wstring& ext) const { return m_registeredExtensions.contains(ext); }
-    ULONGLONG GetRootSize() const;
+    ULONGLONG GetRootLogicalSize() const;
 
     void RefreshReparsePointItems() const;
 
@@ -108,22 +105,21 @@ public:
     bool IsZoomed() const { return GetZoomItem() != GetRootItem(); }
 
     void SetHighlightExtension(const std::wstring& ext, bool unregistered = false);
-    std::wstring GetHighlightExtension() const { return m_highlightExtension; }
+    const std::wstring& GetHighlightExtension() const noexcept { return m_highlightExtension; }
     bool IsHighlightUnregistered() const { return m_highlightUnregistered; }
     const std::unordered_set<std::wstring>& GetHighlightExtensions() const { return m_highlightExtensions; }
 
     void UnlinkRoot();
-    bool UserDefinedCleanupWorksForItem(USERDEFINEDCLEANUP* udc, const CItem* item) const;
+    bool UserDefinedCleanupWorksForItem(const USERDEFINEDCLEANUP* udc, const CItem* item) const;
     void RunUserDefinedCleanup(size_t index);
     void StartScanningEngine(std::vector<CItem*> items);
     enum StopReason : uint8_t { Default, Stop, Abort };
     void StopScanningEngine(StopReason stopReason = Stop);
-    void RefreshItem(const std::vector<CItem*>& item) const;
+    void RefreshItem(std::vector<CItem*> items) const;
     void RefreshItem(CItem* item) const { RefreshItem(std::vector{ item }); }
 
     static void OpenItem(const CItem* item, const std::wstring& verb = {});
 
-    void RecurseRefreshReparsePoints(CItem* items) const;
     void RebuildExtensionData();
     void RebuildRegisteredExtensions();
     bool IsDeleting() const noexcept { return m_deleting; }
@@ -143,8 +139,6 @@ public:
     static bool DupeListHasFocus();
     static bool TopListHasFocus();
     static bool SearchListHasFocus();
-    static bool WatcherListHasFocus();
-    static bool PermsListHasFocus();
     std::span<CItem* const> GetSelectedItemsView();
     std::vector<CItem*> GetAllSelected();
     void InvalidateSelectionCache() { m_selectionCacheValid = false; }
@@ -186,8 +180,7 @@ private:
 
     static CWinDirStatModel* s_singleton;
 
-    std::wstring m_scanPathSpec;
-    std::wstring m_scanTitle;
+    std::wstring m_scanPathSpec; // A single scan target or a pipe-separated list of roots
 
     CItem* m_rootItem = nullptr; // The very root item
     CItem* m_zoomItem = nullptr;   // Current "zoom root"

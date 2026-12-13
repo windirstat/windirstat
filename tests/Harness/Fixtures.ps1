@@ -1,8 +1,8 @@
 ﻿function New-TestFile {
     param([string] $Path, [int] $Size = 4096, [int] $Seed = 1, [switch] $Zeros)
-    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path)) | Out-Null
+    [void] [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
     $bytes = [byte[]]::new($Size)
-    if (-not $Zeros) { [Random]::new($Seed).NextBytes($bytes) }
+    if ($Size -and -not $Zeros) { [Random]::new($Seed).NextBytes($bytes) }
     [IO.File]::WriteAllBytes($Path, $bytes)
     [IO.File]::SetLastWriteTimeUtc($Path, [datetime]::new(2024, 2, 3, 12, 34, 10, [DateTimeKind]::Utc))
     return $Path
@@ -62,11 +62,15 @@ function New-StressTree {
     $root = Join-Path $script:Context.Fixture 'stress'
     $payload = [byte[]]::new(65536)
     [Random]::new($Seed).NextBytes($payload)
+    $branches = @(for ($i = 0; $i -lt [Math]::Min($Count, 64); ++$i) {
+        $path = [IO.Path]::Combine($root, ('branch-{0:d3}' -f $i))
+        [void] [IO.Directory]::CreateDirectory($path)
+        $path
+    })
     for ($index = 0; $index -lt $Count; ++$index) {
-        $directory = Join-Path $root ('branch-{0:d3}' -f [int]($index % 64))
-        [IO.Directory]::CreateDirectory($directory) | Out-Null
+        $directory = $branches[$index % 64]
         [BitConverter]::GetBytes($index).CopyTo($payload, 0)
-        [IO.File]::WriteAllBytes((Join-Path $directory ('file-{0:d6}.bin' -f $index)), $payload)
+        [IO.File]::WriteAllBytes([IO.Path]::Combine($directory, ('file-{0:d6}.bin' -f $index)), $payload)
     }
     Write-TestNote "Stress corpus: $Count files, $([Math]::Round($Count * $payload.Length / 1MB)) MiB; seed=$Seed"
     return $root
@@ -75,7 +79,7 @@ function New-StressTree {
 function Get-NormalPath {
     param([string] $Path)
     if ($Path.StartsWith('\\?\UNC\', [StringComparison]::OrdinalIgnoreCase)) { $Path = '\\' + $Path.Substring(8) }
-    elseif ($Path.StartsWith('\\?\')) { $Path = $Path.Substring(4) }
+    elseif ($Path.StartsWith('\\?\', [StringComparison]::Ordinal)) { $Path = $Path.Substring(4) }
     return [IO.Path]::GetFullPath($Path).TrimEnd('\').ToLowerInvariant()
 }
 
@@ -98,14 +102,15 @@ function Get-DiskSnapshot {
         foreach ($item in $directory.EnumerateFileSystemInfos()) {
             $isDirectory = $item -is [IO.DirectoryInfo]
             $isLink = ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0
-            $allocation = if ($isDirectory -or $isLink) { 0L } else { [WdsNativeFs]::GetAllocationSize($item.FullName) }
+            $regularFile = -not ($isDirectory -or $isLink)
+            $allocation = $regularFile ? [WdsNativeFs]::GetAllocationSize($item.FullName) : 0L
             if ($allocation -lt 0) { throw "Cannot inspect allocation: $($item.FullName)" }
             $items.Add([pscustomobject]@{
                 Path = Get-NormalPath $item.FullName; Relative = [IO.Path]::GetRelativePath($Root, $item.FullName)
                 Directory = $isDirectory; Link = $isLink; Attributes = [uint32]$item.Attributes
-                Logical = $(if ($isDirectory -or $isLink) { 0L } else { [long]$item.Length }); Physical = $allocation
-                LastChange = $(if ($isDirectory -or $isLink) { $item.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ') }
-                    else { (Get-FileIdentity $item.FullName).LastChange })
+                Logical = $regularFile ? [long]$item.Length : 0L; Physical = $allocation
+                LastChange = $regularFile ? (Get-FileIdentity $item.FullName).LastChange :
+                    $item.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
             })
             if ($isDirectory -and -not $isLink) { $pending.Push($item) }
         }
@@ -162,23 +167,6 @@ function New-TestRunner {
     return $runner
 }
 
-function Set-StorageTestCredential {
-    param([string] $Target, [string] $User, [string] $Secret, [string] $Token = '')
-    $endpoint = $Target
-    if ($Target -match '^(s3://windirstat-[a-z-]+/\?region=us-east-1&|azure://windirstat/[^/?]+/\?)endpoint=') {
-        $endpoint = [Uri]::UnescapeDataString(($Target -split 'endpoint=', 2)[1])
-    }
-    if ($endpoint -notmatch '^http://127\.0\.0\.1:\d+(?:/|$)' -or -not $User -or -not $Secret) {
-        throw 'Only loopback fixture credentials can be saved.'
-    }
-    $name = 'WinDirStat/' + $Target
-    Add-Cleanup 'Remove fixture-only storage credential' {
-        param($name); [WdsNativeCredentials]::Remove($name)
-    } @($name)
-    if ($Token) { $Secret += "`n$Token" }
-    [WdsNativeCredentials]::Save($name, $User, $Secret)
-}
-
 function Set-TestSettings {
     param([object] $Runner, [System.Collections.IDictionary] $Settings = @{})
     $sections = [ordered]@{
@@ -202,7 +190,7 @@ function Set-TestSettings {
         foreach ($entry in $section.Value.GetEnumerator()) { "$($entry.Key)=$($entry.Value)" }
         ''
     }
-    [IO.File]::WriteAllText($Runner.Ini, ($lines -join "`r`n") + "`r`n", [Text.Encoding]::Unicode)
+    [IO.File]::WriteAllLines($Runner.Ini, [string[]]$lines, [Text.Encoding]::Unicode)
 }
 
 function Start-TestProcess {
@@ -231,6 +219,8 @@ function Start-TestProcess {
 function Invoke-TestProcess {
     param([object] $Runner, [string[]] $Arguments, [int] $Seconds = $TimeoutSeconds)
     $process = Start-TestProcess $Runner $Arguments -Redirect
+    $command = $script:Context.Commands[-1]
+    # Drain both pipes before waiting so a full output buffer cannot stall the child.
     $output = $process.StandardOutput.ReadToEndAsync()
     $errors = $process.StandardError.ReadToEndAsync()
     $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -242,14 +232,12 @@ function Invoke-TestProcess {
                 throw "Process exceeded ${Seconds}s; arguments=$($Arguments -join ' ')"
             }
         }
-        $result = [pscustomobject]@{
+        return [pscustomobject]@{
             ExitCode = $process.ExitCode; Stdout = $output.GetAwaiter().GetResult()
             Stderr = $errors.GetAwaiter().GetResult(); Seconds = $watch.Elapsed.TotalSeconds
         }
-        return $result
     } finally {
         $watch.Stop()
-        $command = $script:Context.Commands | Where-Object ProcessId -eq $process.Id | Select-Object -Last 1
         $command.Seconds = [Math]::Round($watch.Elapsed.TotalSeconds, 3)
         if ($process.HasExited) {
             $command.ExitCode = $process.ExitCode
@@ -311,11 +299,13 @@ function Assert-ScanSnapshot {
     })
     $byPath = @{}
     foreach ($entry in $Snapshot) { $byPath.Add($entry.Path, $entry) }
-    $paths = @($realRows | ForEach-Object { Get-NormalPath $_.Name } | Sort-Object)
+    $paths = @(foreach ($row in $realRows) { Get-NormalPath $row.Name })
     $expectedPaths = @(@($rootPath) + @($byPath.Keys) | Sort-Object)
-    Assert-Sequence $paths $expectedPaths 'Every physical path is represented exactly once, including empty directories'
-    foreach ($row in $realRows) {
-        $path = Get-NormalPath $row.Name
+    Assert-Sequence @($paths | Sort-Object) $expectedPaths `
+        'Every physical path is represented exactly once, including empty directories'
+    for ($index = 0; $index -lt $realRows.Count; ++$index) {
+        $row = $realRows[$index]
+        $path = $paths[$index]
         $disk = $byPath[$path]
         Assert-True ("$($row.Files)" -ne '' -and "$($row.Folders)" -ne '' -and "$($row.'Logical Size')" -ne '') `
             "Local counts and logical bytes are present, including zero values, for $path"
@@ -328,16 +318,18 @@ function Assert-ScanSnapshot {
                 Assert-Equal ([Convert]::ToUInt32($row.'WinDirStat Attributes', 16) -band 15) 4 `
                     "A directory retains its item type for $path"
             }
-            $descendants = @($Snapshot | Where-Object {
-                $_.Path.StartsWith($path + '\', [StringComparison]::OrdinalIgnoreCase)
-            })
-            $files = @($descendants | Where-Object { -not $_.Directory })
-            $folders = @($descendants | Where-Object Directory).Count
-            $logical = [long]0
-            $allocated = [long]0
-            foreach ($file in $files) { $logical += $file.Logical; $allocated += $file.Physical }
-            Assert-Equal ([long]$row.Files) ([long]$files.Count) "Recursive file count is correct for $path"
-            Assert-Equal ([long]$row.Folders) ([long]$folders) "Recursive folder count is correct for $path"
+            $prefix = $path + '\'
+            $files = $folders = 0L
+            $logical = $allocated = 0L
+            foreach ($entry in $Snapshot) {
+                if (-not $entry.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                if ($entry.Directory) { ++$folders; continue }
+                ++$files
+                $logical += $entry.Logical
+                $allocated += $entry.Physical
+            }
+            Assert-Equal ([long]$row.Files) $files "Recursive file count is correct for $path"
+            Assert-Equal ([long]$row.Folders) $folders "Recursive folder count is correct for $path"
             Assert-Equal ([long]$row.'Logical Size') $logical "Recursive logical size is correct for $path"
             if ($Physical) {
                 Assert-Equal ([long]$row.'Physical Size') $allocated "Recursive allocated size is correct for $path"
@@ -347,12 +339,10 @@ function Assert-ScanSnapshot {
         Assert-Equal ([Convert]::ToUInt32($row.'WinDirStat Attributes', 16) -band 15) 8 `
             "A file retains its item type for $path"
         Assert-Equal ([long]$row.'Logical Size') $disk.Logical "Logical bytes match disk for $path"
-        if (-not $disk.Link) {
-            Assert-Equal $row.'Last Change' $disk.LastChange "File modification time matches disk for $path"
-        }
-        if ($Physical -and -not $disk.Link) {
-            Assert-Equal ([long]$row.'Physical Size') $disk.Physical `
-                "Allocated bytes match the file handle for $path"
+        if ($disk.Link) { continue }
+        Assert-Equal $row.'Last Change' $disk.LastChange "File modification time matches disk for $path"
+        if ($Physical) {
+            Assert-Equal ([long]$row.'Physical Size') $disk.Physical "Allocated bytes match the file handle for $path"
         }
     }
 }

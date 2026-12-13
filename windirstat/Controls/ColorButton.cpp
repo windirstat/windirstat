@@ -13,10 +13,7 @@
 void CColorButton::CPreview::SetColor(const COLORREF color)
 {
     m_color = color;
-    if (m_hWnd != nullptr)
-    {
-        Invalidate();
-    }
+    if (m_hWnd != nullptr) Invalidate();
 }
 
 void CColorButton::CPreview::OnPaint()
@@ -32,11 +29,12 @@ void CColorButton::CPreview::OnPaint()
 
 void CColorButton::CPreview::OnLButtonDown(const UINT nFlags, CPoint point) const
 {
-    point = GetParent().ToClient(ToScreen(point));
-    GetParent().SendMessage(WM_LBUTTONDOWN, nFlags, MAKELPARAM(point.x, point.y));
+    const auto parent = GetParent();
+    point = parent.ToClient(ToScreen(point));
+    parent.SendMessage(WM_LBUTTONDOWN, nFlags, MAKELPARAM(point.x, point.y));
 }
 
-/////////////////////////////////////////////////////////////////////////////
+// Create the preview on first paint so the button has its final size.
 
 void CColorButton::OnPaint()
 {
@@ -67,24 +65,20 @@ void CColorButton::OnDestroy()
 
 void CColorButton::OnBnClicked()
 {
-    if (const auto color = CDialog::PickColor(GetColor()))
-    {
-        SetColor(*color);
-        NMHDR hdr{
-            .hwndFrom = m_hWnd,
-            .idFrom   = static_cast<UINT_PTR>(GetDlgCtrlID()),
-            .code     = COLBN_CHANGED
-        };
+    const auto color = CDialog::PickColor(GetColor());
+    if (!color) return;
 
-        GetParent().SendMessage(WM_NOTIFY, GetDlgCtrlID(), &hdr);
-    }
+    SetColor(*color);
+    NMHDR hdr{
+        .hwndFrom = m_hWnd,
+        .idFrom   = static_cast<UINT_PTR>(GetDlgCtrlID()),
+        .code     = COLBN_CHANGED
+    };
+    GetParent().SendMessage(WM_NOTIFY, hdr.idFrom, &hdr);
 }
 
 void CColorButton::OnEnable(bool /*bEnable*/)
 {
-    if (m_preview != nullptr)
-    {
-        m_preview.Invalidate();
-    }
+    if (m_preview != nullptr) m_preview.Invalidate();
     CallDefaultHandler();
 }

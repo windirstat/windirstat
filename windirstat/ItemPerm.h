@@ -64,25 +64,23 @@ public:
     const std::wstring& GetPath() const { return m_snapshot->path; }
     const std::wstring& GetAccount() const { return m_account; }
     ACCESS_MASK GetAccessMask() const { return m_mask; }
+    PERMSLEVEL GetRightsLevel() const { return m_level; }
     bool IsDeny() const { return m_deny; }
     bool IsInheritanceDisabled() const { return m_inheritanceDisabled; }
-    std::wstring GetAppliesText() const { return GetAppliesName(m_applies, m_isContainer); }
+    const std::wstring& GetAppliesText() const;
 
-    // Rights summarization and inheritance-scope helpers
-    static PERMSLEVEL ComputeRightsLevel(ACCESS_MASK mask);
-    static bool LevelSatisfied(ACCESS_MASK mask, PERMSLEVEL level);
-    static std::wstring GetRightsLevelName(PERMSLEVEL level);
-    static std::wstring GetAccessTypeName(bool deny);
-    static PERMSAPPLIES ComputeApplies(BYTE aceFlags, bool isContainer);
-    static std::wstring GetAppliesName(PERMSAPPLIES applies, bool isContainer);
-    static std::wstring GetInheritedName(bool disabled);
+    // Localized labels shared by the list, settings and report writers.
+    static const std::wstring& GetRightsLevelName(PERMSLEVEL level);
+    static const std::wstring& GetAccessTypeName(bool deny);
+    static const std::wstring& GetInheritedName(bool disabled);
 
-    // Colorize rule helpers; bump the version to force a recompute and repaint
-    static COLORREF GetRuleColor(const std::wstring& account, ACCESS_MASK mask);
-    static int GetRuleVersion() { return m_ruleVersion.load(); }
     static void InvalidateRuleColors() { ++m_ruleVersion; }
 
 private:
+    static PERMSLEVEL ComputeRightsLevel(ACCESS_MASK mask);
+    bool LevelSatisfied(PERMSLEVEL level) const;
+    static PERMSAPPLIES ComputeApplies(BYTE aceFlags, bool isContainer);
+    COLORREF GetRuleColor(int version) const;
     static std::atomic<int> m_ruleVersion;
 
     std::shared_ptr<const Snapshot> m_snapshot;

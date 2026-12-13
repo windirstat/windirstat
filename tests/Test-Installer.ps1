@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (-not $OutputFolder) {
-    $OutputFolder = Join-Path $PSScriptRoot ('..\intermediate\installer-tests\run-' + [guid]::NewGuid().ToString('N'))
+    $OutputFolder = Join-Path $PSScriptRoot ('..\Build\Temp\installer-tests\run-' + [guid]::NewGuid().ToString('N'))
 }
 $OutputFolder = [IO.Path]::GetFullPath($OutputFolder)
 New-Item -ItemType Directory -Path $OutputFolder -Force | Out-Null
@@ -94,7 +94,16 @@ try {
             } finally {
                 [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary) | Out-Null
             }
-            $languages = @($template.Split(';')[1].Split(',') | ForEach-Object { [int] $_ })
+            $platform, $languageList = $template.Split(';')
+            $platforms = @{ x86 = 'Intel'; x64 = 'x64'; arm64 = 'Arm64'; arm = 'Arm' }
+            if ([IO.Path]::GetFileName($path) -notmatch '^WinDirStat-(?:[\d.]+-)?(x86|x64|arm64|arm)\.msi$') {
+                throw "Cannot determine the expected architecture from the package name: $path"
+            }
+            $expectedPlatform = $platforms[$Matches[1]]
+            if ($platform -ne $expectedPlatform) {
+                throw "Expected MSI platform '$expectedPlatform', found '$platform' in $path"
+            }
+            $languages = @($languageList.Split(',') | ForEach-Object { [int] $_ })
             $transforms = @(Read-MsiTable $database 'SELECT `Name` FROM `_Storages`')
             $baseProperties = Get-MsiProperties $database
             if ($RequireDownloadSources) {
@@ -213,7 +222,8 @@ try {
         }
         Write-Host "Passed $($languages.Count) language variants: $path"
     }
-    $results | Export-Csv -LiteralPath (Join-Path $OutputFolder 'results.csv') -NoTypeInformation
+    $csvOptions = if ($PSVersionTable.PSVersion.Major -lt 6) { @{ NoTypeInformation = $true } } else { @{} }
+    $results | Export-Csv -LiteralPath (Join-Path $OutputFolder 'results.csv') @csvOptions
     Write-Host "Passed $($results.Count) package/language checks. Results: $OutputFolder"
 } finally {
     [Runtime.InteropServices.Marshal]::FinalReleaseComObject($installer) | Out-Null
