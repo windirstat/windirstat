@@ -33,6 +33,8 @@ public:
     }
     ~ScanBatch() { Flush(); }
 
+    CItem* GetParent() const { return m_parent; }
+
     void Add(CItem* child)
     {
         if (m_parent->IsTypeOrFlag(ITF_MTP, ITF_REMOTE, ITF_WSL))
@@ -998,7 +1000,7 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
     if (current == nullptr) return nullptr;
 
     // Split the path into components, filtering out empty strings
-    for (const auto part : std::views::split(std::wstring_view(lookupPath).substr(rootLength), wds::chrBackslash))
+    for (const auto& part : std::views::split(std::wstring_view(lookupPath).substr(rootLength), wds::chrBackslash))
     {
         const std::wstring_view component(part);
         if (component.empty()) continue;
@@ -1227,7 +1229,6 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
     // Build the hierarchy directly from flat pages without scheduling synthetic prefixes for network reads.
     std::unordered_map<std::wstring, CItem*, string_hash, std::equal_to<>> directories{ { L"", this } };
     std::optional<ScanBatch> batch;
-    CItem* batchParent = nullptr;
     const auto addDirectory = [queue](CItem* parent, const std::wstring_view name)
     {
         auto* child = CItem::Create(IT_DIRECTORY, StorageSource::EscapeName(name));
@@ -1270,11 +1271,7 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
         }
         if (CFiltering::IsFilterActive() && CFiltering::IsFilteredOut(finder.GetFileName(), {},
             finder.GetFileSizeLogical(), finder.GetLastWriteTime())) continue;
-        if (batchParent != parent)
-        {
-            batch.emplace(parent, queue);
-            batchParent = parent;
-        }
+        if (!batch || batch->GetParent() != parent) batch.emplace(parent, queue);
         parent->AddFile(finder, *batch);
         batch->FlushIfNeeded();
     }

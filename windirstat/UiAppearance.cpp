@@ -133,6 +133,7 @@ static void PrepareScaledMenu(const HWND owner, const HMENU menu, const bool men
 
 static CRect RenderScaledMenuItem(const ScaledMenuItem& item, MEASUREITEMSTRUCT* measure, DRAWITEMSTRUCT* draw)
 {
+    if (measure == nullptr && draw == nullptr) return {};
     MENUITEMINFOW info{ .cbSize = sizeof(info), .fMask = MIIM_FTYPE | MIIM_STATE | MIIM_SUBMENU };
     if (!GetMenuItemInfoW(item.menu, item.position, true, &info)) return {};
     const bool separator = (info.fType & MFT_SEPARATOR) != 0;
@@ -314,7 +315,7 @@ static LRESULT CALLBACK ScaledMenuSubclass(const HWND window, const UINT message
             if (const auto* item = FindScaledMenuItem(measure != nullptr ? measure->itemData : draw->itemData))
             {
                 const CRect arrow = RenderScaledMenuItem(*item, measure, draw);
-                if (!arrow.IsEmpty())
+                if (draw != nullptr && !arrow.IsEmpty())
                 {
                     // User32 draws its own unscaled arrow after WM_DRAWITEM, so exclude only that gutter.
                     const DWORD layout = SetLayout(draw->hDC, 0);

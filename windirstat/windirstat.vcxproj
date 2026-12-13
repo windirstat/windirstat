@@ -298,6 +298,10 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     </ClCompile>
     <ClCompile Include="..\contrib\xxhash\xxhash.c">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <!-- XXH3_len_4to8_128b only shifts lengths from 4 to 8 by two bits, even with 32-bit size_t. -->
+      <DisableSpecificWarnings Condition="'$(Platform)'=='Win32'">
+        6297;%(DisableSpecificWarnings)
+      </DisableSpecificWarnings>
     </ClCompile>
     <ClCompile Include="LegacyOsCompat.cpp">
       <ExcludedFromBuild Condition="'$(Platform)'=='ARM64'">true</ExcludedFromBuild>

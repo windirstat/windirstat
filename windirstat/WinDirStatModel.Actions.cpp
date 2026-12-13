@@ -177,7 +177,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
     }
 
     const auto& [allowNone, allowMany, allowEarly, focus, typesAllow, extra] = it->second;
-    bool allow = focus == LF_NONE || (CMainFrame::Get()->GetLogicalFocus() & focus) > 0;
+    bool allow = focus == LF_NONE || CMainFrame::Get()->GetLogicalFocus() == focus;
     allow &= allowEarly || IsScanSettled();
     if (!allow) { pCmdUI->Enable(false); return; }
 

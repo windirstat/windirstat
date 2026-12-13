@@ -746,7 +746,8 @@ void CWinDirStatModel::RunDeletions(CProgressDlg& progress)
         {
             const bool parent = batch.kind == DeletionKind::Remote ? !batch.emptyOnly :
                 item->IsTypeOrFlag(ITF_MTP) && item->IsTypeOrFlag(IT_FILE);
-            if (CItem* target = parent ? item->GetParent() : item) refresh.push_back(target);
+            if (!parent) refresh.push_back(item);
+            else if (CItem* folder = item->GetParent()) refresh.push_back(folder);
             if (CItem* recycler = batch.toTrashBin ? item->FindRecyclerItem() : nullptr) refresh.push_back(recycler);
         }
         const std::scoped_lock lock(m_deletionMutex);

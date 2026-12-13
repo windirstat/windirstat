@@ -12,6 +12,7 @@
 struct RemoteFailure { std::wstring message; bool retry = false; bool missing = false; };
 
 // Encoding and transport primitives shared by the source boundary and its remote enumerator.
+_When_(!success, _Analysis_noreturn_)
 void RemoteCheck(bool success, DWORD error = ERROR_INVALID_DATA);
 std::string RemoteUtf8(std::wstring_view value);
 std::wstring RemoteWide(std::string_view value);

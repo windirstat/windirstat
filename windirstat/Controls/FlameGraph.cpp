@@ -199,7 +199,7 @@ void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc)
     std::vector<ChildSpan> childSpans;
     while (!pending.empty())
     {
-        const auto current = pending.back();
+        const PendingItem current = pending.back();
         pending.pop_back();
         if (current.item == nullptr || current.rectangle.IsEmpty()) continue;
 

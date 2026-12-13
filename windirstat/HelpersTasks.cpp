@@ -66,9 +66,9 @@ void QueryShadowCopies(ULONGLONG& count, ULONGLONG& bytesUsed)
     // Sum storage and count snapshots on the same connection.
     if (!ForEachWmiObject(service, L"SELECT UsedSpace FROM Win32_ShadowStorage", [&](IWbemClassObject* row)
     {
-        CComVariant used, bytes;
+        CComVariant used;
         if (SUCCEEDED(row->Get(L"UsedSpace", 0, &used, nullptr, nullptr)) &&
-            SUCCEEDED(VariantChangeType(&bytes, &used, 0, VT_UI8))) bytesUsed += bytes.ullVal;
+            SUCCEEDED(used.ChangeType(VT_UI8))) bytesUsed += used.ullVal;
     })) return;
     ForEachWmiObject(service, L"SELECT ID FROM Win32_ShadowCopy", [&](IWbemClassObject*) { ++count; });
 }

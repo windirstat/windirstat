@@ -354,7 +354,7 @@ std::wstring QuoteArgument(const std::wstring_view argument)
 std::vector<std::wstring> SplitString(const std::wstring_view text, const WCHAR delim)
 {
     std::vector<std::wstring> selections;
-    for (const auto part : std::views::split(text, delim))
+    for (const auto& part : std::views::split(text, delim))
     {
         TrimString(selections.emplace_back(std::from_range, part));
     }

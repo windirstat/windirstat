@@ -9,6 +9,7 @@
 #include "RemoteStorage.h"
 #include <wincred.h>
 
+_Use_decl_annotations_
 void RemoteCheck(const bool success, const DWORD error)
 {
     if (!success) throw RemoteFailure{ TranslateError(error),
@@ -201,7 +202,7 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
         // S3 counts UTF-8 bytes. Azure checks the wide name length.
         const size_t prefixLength = azure ? target.prefix.size() : RemoteUtf8(target.prefix).size();
         if (prefixLength > 1024) return {};
-        for (const auto part : std::views::split(options.substr(1), L'&'))
+        for (const auto& part : std::views::split(options.substr(1), L'&'))
         {
             const std::wstring_view field(part);
             const auto equal = field.find(L'=');

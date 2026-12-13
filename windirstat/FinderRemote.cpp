@@ -152,7 +152,8 @@ static RemoteResponse RemoteRequest(StorageSource& source, const std::wstring& e
     const auto connection = source.transport->Connect(url);
     RemoteHttpState state;
     RemoteCheck(state.ready != nullptr && state.closed != nullptr, GetLastError());
-    std::array<char, 16384> buffer;
+    constexpr DWORD bufferSize = 16 * wds::Ki;
+    const auto buffer = std::make_unique_for_overwrite<char[]>(bufferSize);
     const auto closeRequest = [&state](HINTERNET handle)
     {
         WinHttpCloseHandle(handle);
@@ -220,11 +221,11 @@ static RemoteResponse RemoteRequest(StorageSource& source, const std::wstring& e
     for (;;)
     {
         if (RemoteIsInterrupted(queue, progress)) throw RemoteInterrupted{};
-        state.Wait(WinHttpReadData(active, buffer.data(), static_cast<DWORD>(buffer.size()), nullptr), queue, progress);
+        state.Wait(WinHttpReadData(active, buffer.get(), bufferSize, nullptr), queue, progress);
         if (state.count == 0) break;
         if (response.status >= 400 && response.body.size() + state.count > limit) break;
         RemoteCheck(response.body.size() + state.count <= limit, ERROR_DS_SIZELIMIT_EXCEEDED);
-        response.body.append(buffer.data(), state.count);
+        response.body.append(buffer.get(), state.count);
     }
     return response;
 }
@@ -493,7 +494,7 @@ static std::wstring RemoteEncodePath(const std::wstring_view path)
     std::string encoded;
     encoded.reserve(path.size());
     bool first = true;
-    for (const auto part : std::views::split(path, L'/'))
+    for (const auto& part : std::views::split(path, L'/'))
     {
         if (!first) encoded += '/';
         first = false;
@@ -564,7 +565,7 @@ static RemoteAzureSpec RemoteAzureAuthorize(StorageSource& source, const RemoteT
     if (const auto sas = RemoteSasToken(secret); !sas.empty())
     {
         std::set<std::wstring> fields;
-        for (const auto part : std::views::split(sas, L'&'))
+        for (const auto& part : std::views::split(sas, L'&'))
         {
             const std::wstring_view field(part);
             const auto equal = field.find(L'=');
@@ -678,6 +679,15 @@ static DWORD RemoteDavStatus(const RemoteXml* element)
     return code;
 }
 
+// A listing or deletion must stay on the connection that supplied its credentials.
+static RemoteTarget RemoteParseTarget(const std::wstring_view path, const RemoteTarget& connection,
+    const DWORD error = ERROR_INVALID_NAME)
+{
+    auto target = StorageSource::Parse(path);
+    if (!target || !target->SameConnection(connection)) throw RemoteFailure{ TranslateError(error) };
+    return std::move(*target);
+}
+
 FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
 {
     // Entity tags let a deletion require the version that was listed.
@@ -699,12 +709,12 @@ FinderRemote::Page FinderRemote::ReadWebDavPage(const bool selfOnly)
         if (item.name != L"response" || item.space != L"DAV:") return;
         const auto* href = item.Child(L"href", L"DAV:");
         RemoteCheck(href != nullptr);
-        auto identity = href->text.starts_with(L'/') ? StorageSource::Parse(m_target.endpoint + href->text) :
-            StorageSource::Parse(href->text);
-        RemoteCheck(identity && identity->SameConnection(m_target) && seen.insert(identity->prefix).second);
+        auto identity = RemoteParseTarget(href->text.starts_with(L'/') ? m_target.endpoint + href->text : href->text,
+            m_target, ERROR_INVALID_DATA);
+        RemoteCheck(seen.insert(identity.prefix).second);
         if (const auto* status = item.Child(L"status", L"DAV:")) RemoteStatus(RemoteDavStatus(status), 200);
         Entry entry;
-        entry.key = std::move(identity->prefix);
+        entry.key = std::move(identity.prefix);
         bool hasType = false, hasSize = false;
         for (const auto& propstat : item.children)
         {
@@ -1012,7 +1022,7 @@ static bool RemoteAzureDeleteBatch(StorageSource& source, const RemoteTarget& ta
     if (const auto sas = RemoteSasToken(source.credentials.secret); !sas.empty())
     {
         bool writable = false;
-        for (const auto part : std::views::split(sas, L'&'))
+        for (const auto& part : std::views::split(sas, L'&'))
         {
             const std::wstring_view field(part);
             if (field.starts_with(L"sp=")) writable = RemoteDecode(field.substr(3)).contains(L'w');
@@ -1158,10 +1168,10 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
             failingPath = group.selected.front()->GetPath();
             const auto keyOf = [&group](const CItem* item)
             {
-                auto target = StorageSource::Parse(item->GetPath());
-                RemoteCheck(target && target->SameConnection(group.target) && !target->prefix.empty() &&
-                    target->prefix.starts_with(group.target.prefix), ERROR_INVALID_NAME);
-                return std::move(target->prefix);
+                auto target = RemoteParseTarget(item->GetPath(), group.target);
+                RemoteCheck(!target.prefix.empty() && target.prefix.starts_with(group.target.prefix),
+                    ERROR_INVALID_NAME);
+                return std::move(target.prefix);
             };
 
             if (group.target.protocol == RemoteProtocol::WebDav)
@@ -1170,10 +1180,8 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
                 // size and date, and each deletion requires the listed version.
                 const auto list = [&](const CItem* folder) -> std::optional<Page>
                 {
-                    const auto target = StorageSource::Parse(folder->GetPath());
-                    RemoteCheck(target && target->SameConnection(group.target), ERROR_INVALID_NAME);
                     FinderRemote finder(group.source, nullptr);
-                    finder.m_target = *target;
+                    finder.m_target = RemoteParseTarget(folder->GetPath(), group.target);
                     finder.m_progress = progress;
                     try { return finder.ReadWebDavPage(); }
                     catch (const RemoteFailure& failure) { if (!failure.missing) throw; }

@@ -60,7 +60,7 @@ private:
     {
         std::array<BYTE, 3> ids{};
         std::array<std::wstring_view, 3> labels;
-        size_t focus;
+        size_t focus = 0;
     };
 
     std::wstring m_message;

@@ -88,9 +88,16 @@ void CFileDupeControl::ProcessDuplicate(CItem* item, BlockingQueue<CItem*>* queu
 
         // Only a new group takes the digest, so a matching key stays available for publishing duplicates.
         HashKey key{ size, std::move(hash) };
-        auto& entry = m_hashTrackers[level].try_emplace(std::move(key)).first->second;
+        auto& tracker = m_hashTrackers[level];
+        const auto match = tracker.lower_bound(key);
+        if (match == tracker.end() || match->first != key)
+        {
+            tracker.emplace_hint(match, std::move(key), std::vector{ itemToHash });
+            continue;
+        }
+
+        auto& entry = match->second;
         entry.emplace_back(itemToHash);
-        if (entry.size() < 2) continue;
 
         // Promote the first matching pair once, then only each new arrival.
         if (level != maxHashLevel)

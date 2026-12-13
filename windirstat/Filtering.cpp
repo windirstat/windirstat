@@ -45,7 +45,7 @@ static std::vector<std::wstring_view> FilterPatterns(const std::wstring_view tex
 {
     if (text.empty()) return {};
     std::vector<std::wstring_view> patterns;
-    for (const auto line : std::views::split(text, L'\n'))
+    for (const auto& line : std::views::split(text, L'\n'))
     {
         std::wstring_view pattern(line);
         while (pattern.starts_with(L' ')) pattern.remove_prefix(1);
@@ -200,7 +200,8 @@ void CFiltering::CompileFilters()
             }
             if (target != Target::IncludedDirectory) continue;
 
-            IncludeDirsAnchors.push_back(ExtractIncludeAnchor(useRegex ? NormalizePathRegex(token) : token, useRegex));
+            IncludeDirsAnchors.push_back(useRegex ? ExtractIncludeAnchor(NormalizePathRegex(token), true) :
+                ExtractIncludeAnchor(token, false));
             if (!useRegex || !IncludeDirsMatchDescendants) continue;
 
             // Remote separators and end or lookahead assertions can depend on the appended filename.

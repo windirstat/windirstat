@@ -86,7 +86,7 @@ std::optional<CPropertyPage::ValidationError> CSettingsPage::ValidateRegex(
     const UINT control, const std::wstring& pattern) const
 {
     if (pattern.empty()) return {};
-    try { std::wregex{ pattern, std::regex::icase | std::regex::optimize }; }
+    try { const std::wregex expression(pattern, std::regex::icase | std::regex::optimize); }
     catch (const std::regex_error&)
     {
         return ValidationError{ ::GetDlgItem(Handle(), control),
