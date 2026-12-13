@@ -167,6 +167,8 @@ protected:
     static constexpr DWORD WM_SELECTION_CHANGED = WM_APP + 1;
     bool m_selectionChangePending = false;
     mutable HFONT m_cachedFont = nullptr;
+    std::wstring m_typeAheadQuery;
+    ULONGLONG m_typeAheadUntil = 0;
 
 public:
     static std::span<const RouteEntry> Routes();
@@ -180,6 +182,8 @@ protected:
     void OnHdnItemchanging(NMHDR* pNMHDR, LRESULT* pResult);
     void OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult) const;
     void OnLvnGetDispInfo(NMHDR* pNMHDR, LRESULT* pResult) const;
+    bool PreprocessMessage(MSG* message) override;
+    void OnChar(UINT nChar, UINT nRepCnt, UINT nFlags);
     void OnHdnItemClick(NMHDR* pNMHDR, LRESULT* pResult);
     void OnDestroy();
     void OnSettingChange(UINT uFlags, LPCTSTR lpszSection);
@@ -199,6 +203,7 @@ inline std::span<const RouteEntry> CWdsListControl::Routes()
         Route::Notify<&OnHdnItemClick>(HDN_ITEMDBLCLICK, 0),
         Route::Notify<&OnCustomDraw>(NM_CUSTOMDRAW, 0),
         Route::ReflectNotify<&OnLvnGetDispInfo>(LVN_GETDISPINFO),
+        Route::Window<&OnChar>(WM_CHAR),
         Route::Window<&OnContextMenu>(WM_CONTEXTMENU),
         Route::Window<&OnDestroy>(WM_DESTROY),
         Route::Window<&OnPaint>(WM_PAINT),

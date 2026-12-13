@@ -121,6 +121,55 @@ function Test-ListDragSelect {
         'Single-select list views ignore click-and-drag multi-selection' | Out-Null
 }
 
+function Test-ListIncrementalSearch {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    $names = 'qalpha.bin', 'qbeta.bin', 'qbravo.bin', 'qbrisk.bin', '😀.bin',
+        'p alpha\a', 'p beta\b', 'p-b.bin', 'pp.bin'
+    for ($i = 0; $i -lt $names.Count; ++$i) {
+        New-TestFile (Join-Path $root $names[$i]) (4096 * ($names.Count - $i)) | Out-Null
+    }
+    $app = Start-TestApp @($root)
+    $list = Get-AppList $app -AllFiles
+    $count = [NativeListViewHelper]::GetItemCount($list)
+
+    function Test-TypedRow([string] $Keys, [string] $Name) {
+        $row = Find-AppRow $list $Name
+        Invoke-AppKeys $app $Keys
+        Wait-Until { ([NativeListViewHelper]::GetSelectedIndices($list) -join ',') -eq "$row" } `
+            "Typing '$Keys' selects only $Name" -Seconds 5 | Out-Null
+        Assert-Equal ([TestDesktop]::Message($list, 0x100C, -1, 1).ToInt32()) $row "Typing '$Keys' focuses $Name"
+    }
+
+    # Start on a focused row with a different file selected.
+    Select-AppRows $app $list @('qalpha.bin')
+    [TestDesktop]::Activate($app.Window, $true)
+    Invoke-AppKeys $app '^{DOWN}'
+    $beta = Find-AppRow $list 'qbeta.bin'
+    Wait-Until { [TestDesktop]::Message($list, 0x100C, -1, 1).ToInt32() -eq $beta } 'Ctrl+Down moves focus' | Out-Null
+    Assert-Sequence ([NativeListViewHelper]::GetSelectedIndices($list)) @((Find-AppRow $list 'qalpha.bin')) `
+        'Ctrl+Down leaves the first file selected'
+    Test-TypedRow 'Q' 'qbeta.bin'
+    Test-TypedRow 'BR' 'qbravo.bin'
+    Test-TypedRow 'i' 'qbrisk.bin'
+    Test-TypedRow '{BACKSPACE}a' 'qbravo.bin'
+
+    # After expiry, cycle through the matches, wrap and narrow the effective prefix.
+    Start-Sleep -Milliseconds 1150
+    Test-TypedRow 'qq' 'qbrisk.bin'
+    Test-TypedRow 'q' 'qalpha.bin'
+    Test-TypedRow 'br' 'qbravo.bin'
+
+    # Exercise actual keydown handling for Space and minus, including the tree and zoom shortcuts.
+    Start-Sleep -Milliseconds 1150
+    Test-TypedRow '😀' '😀.bin'
+    Test-TypedRow '{BACKSPACE}p' 'p alpha'
+    Test-TypedRow '{SPACE}b' 'p beta'
+    Assert-Equal ([NativeListViewHelper]::GetItemCount($list)) $count 'Typing a space leaves folders collapsed'
+    Test-TypedRow '{BACKSPACE}{BACKSPACE}p' 'pp.bin'
+    Test-TypedRow '{BACKSPACE}{SUBTRACT}b' 'p-b.bin'
+}
+
 function Test-GraphDeselect {
     param($Context, $Case)
     New-TestFile (Join-Path $Context.Fixture 'large.bin') 1MB | Out-Null
@@ -268,6 +317,9 @@ Register-Scenario interaction.context-selection Interaction `
 Register-Scenario interaction.list-drag-select Interaction `
     'Click-and-drag multi-selection sweeps, backtracks, and respects LVS_SINGLESEL' `
     Test-ListDragSelect -Requires Windows,Desktop
+Register-Scenario interaction.list-incremental-search Interaction `
+    'Incremental keyboard search matches prefixes, handles Backspace, and cycles on repeat' `
+    Test-ListIncrementalSearch -Requires Windows,Desktop
 Register-Scenario interaction.graph-deselect Interaction `
     'Ctrl-clicking a selected treemap tile preserves its siblings' `
     Test-GraphDeselect -Tags Rendering -Requires Windows,Desktop

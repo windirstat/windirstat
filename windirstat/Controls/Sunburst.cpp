@@ -712,17 +712,16 @@ void CSunburst::DrawOutlineItems(CDC* pdc, const std::span<const CItem* const> i
     graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
     std::unordered_set<const LayoutEntry*> drawnEntries;
     drawnEntries.reserve(items.size() * 2);
-    const auto drawEntry = [&](const LayoutEntry* entry)
+    const auto drawEntry = [&](const LayoutEntry& entry)
     {
-        if (entry == nullptr || !drawnEntries.emplace(entry).second) return;
-        DrawOutlineEntry(graphics, *entry, color, width);
+        if (drawnEntries.emplace(&entry).second) DrawOutlineEntry(graphics, entry, color, width);
     };
 
     for (const CItem* item : items)
     {
-        drawEntry(FindLayoutEntry(item));
+        if (const auto* entry = FindLayoutEntry(item)) drawEntry(*entry);
         const auto remainder = m_remainderEntries.find(item);
-        if (remainder != m_remainderEntries.end()) drawEntry(&m_entries[remainder->second]);
+        if (remainder != m_remainderEntries.end()) drawEntry(m_entries[remainder->second]);
     }
 }
 
