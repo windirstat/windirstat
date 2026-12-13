@@ -21,15 +21,17 @@ class Localization final
     static void UpdateWindowText(WindowRef wnd);
     static std::wstring FormatImpl(std::wstring_view format, std::wformat_args args);
 
-public:
     static std::unordered_map<std::wstring, std::wstring, string_hash, std::equal_to<>> m_map;
 
-    static bool Contains(const std::wstring_view name)
+    static const std::wstring* FindLabel(const std::wstring_view name)
     {
-        assert(m_map.contains(name));
-        return m_map.contains(name);
+        if (!name.starts_with(L"ID")) return nullptr;
+        const auto it = m_map.find(name);
+        assert(it != m_map.end());
+        return it == m_map.end() ? nullptr : &it->second;
     }
 
+public:
     static const std::wstring& Lookup(const std::wstring_view name)
     {
         static const std::wstring empty;
@@ -52,9 +54,8 @@ public:
     static void UpdateMenu(MenuRef menu);
     static void UpdateTabControl(CTabControl& tab);
     static void UpdateDialogs(WindowRef wnd);
-    static bool LoadExternalLanguage(LCTYPE lcttype, LCID lcid);
     static bool LoadFile(const std::wstring& file);
     static bool LoadResource(LANGID language);
-    static std::wstring ConvertToWideString(const std::string_view& sv);
+    static std::wstring ConvertToWideString(std::string_view text);
     static std::set<LANGID> GetLanguageList();
 };

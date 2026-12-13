@@ -22,19 +22,15 @@ public:
         return instance;
     }
 
-    // Main drawing function - replacement for DrawText
+    // Measurement updates rect. Drawing may bypass the bitmap cache to preserve selection highlights.
     void DrawTextCached(CDC* pDC, const std::wstring& text, CRect& rect,
         bool leftAlign = true, bool calcRect = false, bool cacheBitmap = true);
 
-    // Clears all cached entries
     void ClearCache();
 
-    // Constructor
+private:
     DrawTextCache() { m_cache.reserve(MAX_CACHE_SIZE); }
 
-private:
-
-    // Cache key structure
     struct CacheKey
     {
         std::wstring text;
@@ -66,7 +62,7 @@ private:
         }
     };
 
-    // Cached bitmap entry - stored via unique_ptr to avoid copy issues with CBitmap
+    // Measurement entries have a size but no bitmap and consume no pixel budget.
     struct CacheEntry
     {
         CBitmap bmp;
@@ -82,16 +78,7 @@ private:
         std::pair<std::unique_ptr<CacheEntry>, LRUList::iterator>,
         CacheKeyHash>;
 
-    // Create cache key from current DC state
-    static CacheKey CreateCacheKey(const CDC* pDC, const std::wstring& text,
-        const CRect& rect, UINT format) noexcept;
-
-    // Create cached bitmap for the text
-    static std::unique_ptr<CacheEntry> CreateCachedBitmap(CDC* pDC, const std::wstring& text,
-        const CRect& rect, UINT format) noexcept;
-
-    // Move key to front of LRU list
-    void TouchEntry(const CacheMap::iterator& it);
+    static std::unique_ptr<CacheEntry> CreateCachedBitmap(CDC* pDC, const CacheKey& key);
 
     // Paint cached entry to DC
     static void PaintCachedEntry(CDC* pDC, const CRect& rect, const CacheEntry& entry) noexcept;

@@ -8,9 +8,7 @@
 
 #include "pch.h"
 
-//
-// CSettingsPage. Shared lifecycle and option bindings for settings pages.
-//
+// Pages validate drafts first, commit settings together, then apply effects against the new values.
 class CSettingsPage : public MessageTarget<CSettingsPage, CPropertyPage>
 {
 protected:
@@ -27,14 +25,14 @@ protected:
             if constexpr (std::same_as<T, bool>) SetChecked(binding.controlId, value);
             else if constexpr (std::same_as<T, std::wstring>) SetText(binding.controlId, value);
             else if (binding.selectionOffset) SetComboSelection(binding.controlId, value - *binding.selectionOffset);
-            else SetText(binding.controlId, std::to_wstring(value));
+            else SetText(binding.controlId, value);
         }
     }
 
     template<typename Target, size_t Count, typename... Owner>
     auto ReadBinds(const std::array<Target, Count>& settings, Owner&... owner) const
     {
-        auto drafts = std::apply([&](auto... setting)
+        auto drafts = std::apply([&](const auto&... setting)
         {
             return std::array{ SettingEdit{ ResolveBind(setting, owner...) }... };
         }, settings);
@@ -49,6 +47,7 @@ protected:
             else if constexpr (std::same_as<T, std::wstring>) value = GetText(binding.controlId);
             else
             {
+                // Stored values may start above zero even though combo indices start at zero.
                 const int offset = binding.selectionOffset.value_or(0);
                 auto error = binding.selectionOffset
                     ? ReadSelection(binding.controlId, value, setting.Min() - offset, setting.Max() - offset)
@@ -71,7 +70,7 @@ protected:
     {
         return std::ranges::any_of(bindings, [&](const auto& binding)
         {
-            return std::ranges::find(settings, &binding.setting) != settings.end() && binding.Changed();
+            return std::ranges::contains(settings, &binding.setting) && binding.Changed();
         });
     }
 
@@ -88,8 +87,8 @@ protected:
     {
         Stage([&setting, value = std::move(value)] mutable { setting.Obj() = std::move(value); });
     }
-    void Stage(std::function<void()> commit) { m_pending.push_back(std::move(commit)); }
-    void StageEffect(std::function<void()> effect) { m_effects.push_back(std::move(effect)); }
+    void Stage(std::move_only_function<void()> commit) { m_pending.push_back(std::move(commit)); }
+    void StageEffect(std::move_only_function<void()> effect) { m_effects.push_back(std::move(effect)); }
     virtual std::optional<ValidationError> PrepareSettings() = 0;
     std::optional<ValidationError> PrepareApply() final;
     void CommitApply() final;
@@ -104,8 +103,8 @@ protected:
 
 private:
     bool m_initialized = false;
-    std::vector<std::function<void()>> m_pending;
-    std::vector<std::function<void()>> m_effects;
+    std::vector<std::move_only_function<void()>> m_pending;
+    std::vector<std::move_only_function<void()>> m_effects;
 
 public:
     static std::span<const RouteEntry> Routes();

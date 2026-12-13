@@ -9,8 +9,7 @@
 #include "pch.h"
 
 //
-// CLayout. A poor man's dialog layout mechanism.
-// Simple, flat, and sufficient for our purposes.
+// Control movement and stretching are fractions of the dialog's change in size.
 //
 class CLayout final
 {
@@ -28,9 +27,6 @@ class CLayout final
 
         CSizeGripper() = default;
         void Create(CWnd* parent, CRect rc);
-
-    private:
-        static void DrawShadowLine(CDC* pdc, CPoint start, CPoint end);
 
     public:
         static std::span<const RouteEntry> Routes();
@@ -50,7 +46,7 @@ public:
     void OnDestroy() const;
 
 protected:
-    RECT* m_wp;
+    RECT* m_placement;
     CWnd* m_dialog;
     CSize m_originalDialogSize;
     CSize m_minimumDialogSize;

@@ -26,7 +26,7 @@ public:
 protected:
     std::vector<CWdsListItem*> GetTreeChildren(CTreeListItem* item) override;
     void AfterDeleteAllItems() override { m_filesNodes.clear(); m_lastFilesNode = {}; }
-    CItem* GatherFiles(CItem* folder);
+    CItem* GatherFiles(CItem* folder, std::vector<CWdsListItem*>* others = nullptr);
     void RefreshFilesNodes();
     CItem* HitTestHardlink(CPoint point) const;
     bool GetPortionToolTip(CPoint point, CRect& rect, std::wstring& text) const;
@@ -34,6 +34,7 @@ protected:
     void SelectFirstItemByType(ITEMTYPE itemType);
     inline static CFileTreeControl* m_singleton = nullptr;
     static constexpr UINT PortionToolTipId = 1;
+    static constexpr int PortionToolTipWidth = 400;
     CToolTipCtrl m_toolTip;
     CRect m_portionToolTipRect;
     std::wstring m_portionToolTipText;
@@ -47,27 +48,26 @@ public:
 
 protected:
     void OnFontSizeChanged(int oldPercent, int newPercent) override;
-    void OnHScroll(UINT nSBCode, UINT nPos, WindowRef pScrollBar);
+    void OnScroll(UINT nSBCode, UINT nPos, WindowRef pScrollBar);
     void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
     void OnLButtonDown(UINT nFlags, CPoint point);
     void OnMouseMove(UINT nFlags, CPoint point);
     bool OnMouseWheel(UINT nFlags, short zDelta, CPoint point);
     bool OnSetCursor(WindowRef pWnd, UINT nHitTest, UINT message);
     void OnTtnGetDispInfo(NMHDR* pNMHDR, LRESULT* pResult);
-    void OnVScroll(UINT nSBCode, UINT nPos, WindowRef pScrollBar);
 };
 
 inline std::span<const RouteEntry> CFileTreeControl::Routes()
 {
     static constexpr std::array entries
     {
-        Route::Window<&OnHScroll>(WM_HSCROLL),
+        Route::Window<&OnScroll>(WM_HSCROLL),
         Route::Window<&OnKeyDown>(WM_KEYDOWN),
         Route::Window<&OnLButtonDown>(WM_LBUTTONDOWN),
         Route::Window<&OnMouseMove>(WM_MOUSEMOVE),
         Route::Window<&OnMouseWheel>(WM_MOUSEWHEEL),
         Route::Window<&OnSetCursor>(WM_SETCURSOR),
-        Route::Window<&OnVScroll>(WM_VSCROLL),
+        Route::Window<&OnScroll>(WM_VSCROLL),
         Route::Notify<&OnTtnGetDispInfo>(TTN_GETDISPINFOW, PortionToolTipId),
     };
     return entries;

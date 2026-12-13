@@ -505,8 +505,7 @@ static void DrawScaledButton(const HWND window, const HDC dc)
     const GdiObjectSelection selectFont(dc, reinterpret_cast<HFONT>(SendMessageW(window, WM_GETFONT, 0, 0)));
     SetBkMode(dc, TRANSPARENT);
     if (!enabled) SetTextColor(dc, DarkMode::SystemColor(COLOR_GRAYTEXT));
-    std::wstring text(static_cast<size_t>(GetWindowTextLengthW(window)) + 1, L'\0');
-    text.resize(GetWindowTextW(window, text.data(), static_cast<int>(text.size())));
+    auto text = WindowRef(window).GetText();
     CRect textRect = client;
     if (rtl) textRect.right = glyph.left - ScaleForDpi(3, window);
     else textRect.left = glyph.right + ScaleForDpi(3, window);
