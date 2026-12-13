@@ -96,7 +96,6 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
         return CMainFrame::Get()->GetFileTabbedView()->IsTabVisible(FileTab::Permissions);
     };
     static bool (*isDriveOrDirOrFile)(CItem*) = [](CItem* i) { return i != nullptr && i->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY, IT_FILE); };
-    static bool (*canOpenNewInstance)(CItem*) = [](CItem* i) { return i != nullptr && !i->GetFolderPath().empty(); };
     static bool (*isVhdFile)(CItem*) = [](CItem* i)
     {
         return i != nullptr && i->SupportsFilesystemApis() && !i->IsTypeOrFlag(ITF_WSL) && IsElevationActive() &&
@@ -130,7 +129,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
         { ID_CLEANUP_HIBERNATE,       { true,  true,  false, LF_NONE,     ITF_ANY, isHibernate } },
         { ID_CLEANUP_OPEN_IN_CONSOLE, { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, filesystemOnly } },
         { ID_CLEANUP_OPEN_IN_PWSH,    { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, filesystemOnly } },
-        { ID_CLEANUP_OPEN_NEW_INSTANCE, { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY, canOpenNewInstance } },
+        { ID_CLEANUP_OPEN_NEW_INSTANCE, { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY, filesystemOnly } },
         { ID_CLEANUP_OPEN_SELECTED,   { false, true,  true,  LF_NONE,     shellTypes, hasShellIdentity } },
         { ID_CLEANUP_PROPERTIES,      { false, true,  true,  LF_NONE,     shellTypes, hasShellIdentity } },
         { ID_CLEANUP_OPTIMIZE_VHD,    { false, true,  false, LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, isVhdFile } },
@@ -512,26 +511,20 @@ void CWinDirStatModel::OnPowerShellHere()
 
 void CWinDirStatModel::OnOpenNewInstance()
 {
-    std::vector<std::wstring> paths;
-    std::unordered_set<std::wstring> seen;
-    for (const auto* item : GetAllSelected())
-    {
-        if (!item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY)) continue;
-        const std::wstring folder = item->GetFolderPath();
-        if (!folder.empty() && seen.insert(folder).second) paths.push_back(folder);
-    }
-    if (paths.empty()) return;
-
+    // Pass each distinct folder as a separate argument to a single process.
     std::wstring params;
-    for (std::wstring path : paths)
+    std::unordered_set<std::wstring> seen;
+    for (const auto* item : GetSelectedItemsView())
     {
-        // Double trailing backslashes before closing quote so CommandLineToArgvW preserves root paths like C:\.
-        size_t trailing = 0;
-        while (trailing < path.size() && path[path.size() - 1 - trailing] == wds::chrBackslash) ++trailing;
-        path.append(trailing, wds::chrBackslash);
+        if (!item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || item->IsTypeOrFlag(ITF_RESERVED) ||
+            !item->SupportsFilesystemApis()) return;
+
+        const auto [path, inserted] = seen.insert(item->GetPath());
+        if (!inserted) continue;
         if (!params.empty()) params += L' ';
-        params += L'"' + path + L'"';
+        params += QuoteArgument(*path);
     }
+    if (params.empty()) return;
 
     PersistedSetting::WritePersistedProperties();
     ShellExecuteWrapper(GetAppFileName(), params, L"open", GetMainWindowHandle());
