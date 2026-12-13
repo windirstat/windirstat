@@ -89,10 +89,8 @@ void CFileTabbedView::SetTabVisible(const FileTab tab, bool show)
     }
 }
 
-LRESULT CFileTabbedView::OnChangeActiveTab(const WPARAM wp, const LPARAM lp)
+LRESULT CFileTabbedView::OnChangeActiveTab(const WPARAM wp, LPARAM)
 {
-    UNREFERENCED_PARAMETER(lp);
-
     if (wp == static_cast<WPARAM>(FileTab::Duplicates))
     {
         // Duplicate view can take a while to populate so show wait cursor

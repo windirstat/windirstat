@@ -7,58 +7,58 @@
 #include "pch.h"
 
 CMessageBoxDlg::CMessageBoxDlg(const std::wstring& message, const std::wstring& title, const UINT type, WindowRef pParent,
-    const std::vector<std::wstring>& listViewItems, const std::wstring& checkBoxText, const bool checkBoxValue)
+    std::vector<std::wstring> listViewItems, const std::wstring& checkBoxText, const bool checkBoxValue)
     : MessageTarget(IDD_MESSAGEBOX, &m_windowRect, pParent)
     , m_message(message)
     , m_title(title)
     , m_checkboxText(checkBoxText)
-    , m_listViewItems(listViewItems)
+    , m_listViewItems(std::move(listViewItems))
     , m_checkboxChecked(checkBoxValue)
 {
-    static const std::unordered_map<UINT, ButtonContext> buttonTypeContexts
+    static constexpr auto buttonTypes = []
     {
-        { MB_OK, { { 0, 0, IDOK }, { IDS_GENERIC_BLANK, IDS_GENERIC_BLANK, IDS_GENERIC_OK }, 2 } },
-        { MB_OKCANCEL, { { 0, IDOK, IDCANCEL }, { IDS_GENERIC_BLANK, IDS_GENERIC_OK, IDS_GENERIC_CANCEL }, 1 } },
-        { MB_YESNO, { { 0, IDYES, IDNO }, { IDS_GENERIC_BLANK, IDS_GENERIC_YES, IDS_GENERIC_NO }, 1 } },
-        { MB_YESNOCANCEL, { { IDYES, IDNO, IDCANCEL }, { IDS_GENERIC_YES, IDS_GENERIC_NO, IDS_GENERIC_CANCEL }, 0 } },
-        { MB_RETRYCANCEL, { { 0, IDRETRY, IDCANCEL },
-            { IDS_GENERIC_BLANK, IDS_GENERIC_BLANK, IDS_GENERIC_CANCEL }, 1 } },
-        // These button labels are placeholders until WinDirStat uses this message-box type.
-        { MB_ABORTRETRYIGNORE, { { IDABORT, IDRETRY, IDIGNORE },
-            { IDS_GENERIC_BLANK, IDS_GENERIC_BLANK, IDS_GENERIC_BLANK }, 0 } },
-    };
+        std::array<ButtonContext, MB_RETRYCANCEL + 1> buttons{};
+        buttons[MB_OK] = { { 0, 0, IDOK }, { IDS_GENERIC_BLANK, IDS_GENERIC_BLANK, IDS_GENERIC_OK }, 2 };
+        buttons[MB_OKCANCEL] = { { 0, IDOK, IDCANCEL },
+            { IDS_GENERIC_BLANK, IDS_GENERIC_OK, IDS_GENERIC_CANCEL }, 1 };
+        buttons[MB_YESNO] = { { 0, IDYES, IDNO },
+            { IDS_GENERIC_BLANK, IDS_GENERIC_YES, IDS_GENERIC_NO }, 1 };
+        buttons[MB_YESNOCANCEL] = { { IDYES, IDNO, IDCANCEL },
+            { IDS_GENERIC_YES, IDS_GENERIC_NO, IDS_GENERIC_CANCEL }, 0 };
 
+        // Unused retry and abort actions have placeholder labels.
+        buttons[MB_RETRYCANCEL] = { { 0, IDRETRY, IDCANCEL },
+            { IDS_GENERIC_BLANK, IDS_GENERIC_BLANK, IDS_GENERIC_CANCEL }, 1 };
+        buttons[MB_ABORTRETRYIGNORE] = { { IDABORT, IDRETRY, IDIGNORE },
+            { IDS_GENERIC_BLANK, IDS_GENERIC_BLANK, IDS_GENERIC_BLANK }, 0 };
+        return buttons;
+    }();
     const auto buttonType = type & MB_TYPEMASK;
-    assert(buttonTypeContexts.contains(buttonType));
-    m_buttonContext = buttonTypeContexts.at(buttonType);
+    assert(buttonType < buttonTypes.size());
+    m_buttonContext = buttonTypes.at(buttonType);
 
     // Set icon based on message box type
-    static const std::array<std::pair<UINT, LPCWSTR>, 4> iconMap
-    {{
-        { MB_ICONERROR,       IDI_ERROR },
-        { MB_ICONQUESTION,    IDI_QUESTION },
-        { MB_ICONWARNING,     IDI_WARNING },
-        { MB_ICONINFORMATION, IDI_INFORMATION },
-    }};
-
-    const auto iconType = type & MB_ICONMASK;
-    const auto iconIter = std::ranges::find(iconMap, iconType, &std::pair<UINT, LPCWSTR>::first);
-    m_iconName = iconIter != iconMap.end() ? iconIter->second : IDI_INFORMATION;
+    switch (type & MB_ICONMASK)
+    {
+        case MB_ICONERROR:    m_iconName = IDI_ERROR; break;
+        case MB_ICONQUESTION: m_iconName = IDI_QUESTION; break;
+        case MB_ICONWARNING:  m_iconName = IDI_WARNING; break;
+        default:              m_iconName = IDI_INFORMATION; break;
+    }
 }
 
-WdsMessageBoxResult CMessageBoxDlg::Show(const std::wstring& message, const std::vector<std::wstring>& listViewItems, const std::wstring& checkboxText, const bool checkboxValue, const UINT type, WindowRef pParent, const CSize& initialSize, const std::wstring& title)
+WdsMessageBoxResult CMessageBoxDlg::Show(const std::wstring& message, std::vector<std::wstring> listViewItems,
+    const std::wstring& checkboxText, const bool checkboxValue, const UINT type, WindowRef pParent,
+    const CSize& initialSize, const std::wstring& title)
 {
-    WindowRef parent = pParent != nullptr ? pParent : WindowRef(GetMainWindow());
+    const WindowRef parent = pParent != nullptr ? pParent : WindowRef(GetMainWindow());
+    CMessageBoxDlg dlg(message, title, type, parent, std::move(listViewItems), checkboxText, checkboxValue);
 
-    CMessageBoxDlg dlg(message, title, type, parent, listViewItems, checkboxText, checkboxValue);
-
-    if (initialSize.cx > 0 || initialSize.cy > 0)
-        dlg.SetInitialWindowSize(initialSize);
-
-    return { static_cast<int>(dlg.ShowModal()), dlg.IsCheckboxChecked() };
+    if (initialSize.cx > 0 || initialSize.cy > 0) dlg.m_initialSize = initialSize;
+    return { static_cast<int>(dlg.ShowModal()), dlg.m_checkboxChecked };
 }
 
-void CMessageBoxDlg::ShiftControls(const std::vector<CWnd*>& controls, const int shiftAmount)
+void CMessageBoxDlg::ShiftControls(const std::initializer_list<CWnd*> controls, const int shiftAmount)
 {
     for (auto* pCtrl : controls)
     {
@@ -73,42 +73,37 @@ void CMessageBoxDlg::ShiftControls(const std::vector<CWnd*>& controls, const int
     MoveWindow(dialogRect);
 }
 
-void CMessageBoxDlg::ShiftControlsIfHidden(const CWnd* pTargetControl, const std::vector<CWnd*>& controlsToShift, const int padding)
+void CMessageBoxDlg::LayoutFooter(const std::initializer_list<CWnd*> controlsToShift)
 {
     // Expand checkbox width to the leftmost visible button
-    if (pTargetControl == &m_listView && m_checkbox.GetStyle() & WS_VISIBLE)
+    if (m_checkbox.GetStyle() & WS_VISIBLE)
     {
         for (const auto& button : m_buttons)
         {
-            if (button.Handle() && button.GetStyle() & WS_VISIBLE)
-            {
-                CRect cbRect = GetChildWindowRect(m_checkbox.Handle());
-                const CRect btnRect = GetChildWindowRect(button.Handle());
+            if (!button.Handle() || !(button.GetStyle() & WS_VISIBLE)) continue;
 
-                cbRect.right = btnRect.left;
-                if (cbRect.right > cbRect.left) m_checkbox.MoveWindow(cbRect);
-                break;
-            }
+            CRect checkBox = GetChildWindowRect(m_checkbox.Handle());
+            checkBox.right = GetChildWindowRect(button.Handle()).left;
+            if (checkBox.Width() > 0) m_checkbox.MoveWindow(checkBox);
+            break;
         }
     }
 
-    if (pTargetControl->GetStyle() & WS_VISIBLE) return;
+    if (m_listView.GetStyle() & WS_VISIBLE) return;
 
-    const CRect targetRect = GetChildWindowRect(pTargetControl->Handle());
+    const CRect targetRect = GetChildWindowRect(m_listView.Handle());
 
-    // Find nearest control below target
-    const int minYBelow = std::ranges::fold_left(controlsToShift, INT_MAX,
-        [&](const int currentMin, const CWnd* ctrl) {
-            const CRect ctrlRect = GetChildWindowRect(ctrl->Handle());
-            return ctrlRect.top > targetRect.top ? std::min(currentMin, static_cast<int>(ctrlRect.top)) : currentMin;
-        });
+    // Find the first footer control below the hidden list.
+    int minYBelow = INT_MAX;
+    for (const auto* control : controlsToShift)
+    {
+        const int top = GetChildWindowRect(control->Handle()).top;
+        if (top > targetRect.top) minYBelow = std::min(minYBelow, top);
+    }
 
-    // Calculate shift: control height + spacing to next control, and optional padding
-    const int shiftAmount = std::max<int>(0, (minYBelow != INT_MAX ?
-        minYBelow - targetRect.top : targetRect.Height()) - ScaleForDpi(padding));
-
-    // Shift controls below target upward
-    ShiftControls(controlsToShift, -shiftAmount);
+    // Leave 16 logical pixels between the message area and the footer.
+    const int space = minYBelow == INT_MAX ? targetRect.Height() : minYBelow - targetRect.top;
+    ShiftControls(controlsToShift, -std::max(0, space - ScaleForDpi(16)));
 }
 
 bool CMessageBoxDlg::OnInitDialog()
@@ -167,68 +162,42 @@ bool CMessageBoxDlg::OnInitDialog()
         m_listView.SetTextColor(DarkMode::SystemColor(COLOR_WINDOWTEXT));
     }
 
-    // Collapse hidden controls vertically and add padding to vertically center the message area
-    ShiftControlsIfHidden(&m_listView, { &m_checkbox, &m_buttons[0], &m_buttons[1], &m_buttons[2] }, 16);
+    // Move the footer below the message when the list has no rows.
+    LayoutFooter({ &m_checkbox, &m_buttons[0], &m_buttons[1], &m_buttons[2] });
 
     // Measure message text
     const CRect rectMessage = GetChildWindowRect(m_messageCtrl.Handle());
 
     // Account for control borders/margins
-    const CRect rectMessageClient = m_messageCtrl.GetClientRect();
-    const int messageBorders = rectMessage.Width() - rectMessageClient.Width();
+    const int messageBorders = rectMessage.Width() - m_messageCtrl.GetClientRect().Width();
 
     // Calculate scaling for initial size requirements
-    const CSize scaledInitialSize(
-        ScaleForDpi(m_initialSize.cx),
-        ScaleForDpi(m_initialSize.cy)
-    );
-
     CRect rectWindow(Handle());
-    const int initialWidthExpansion = std::max<int>(0, scaledInitialSize.cx - rectWindow.Width());
+    const int initialWidthExpansion = std::max(0, ScaleForDpi(m_initialSize.cx) - rectWindow.Width());
 
     CClientDC dc(&m_messageCtrl);
     GdiObjectSelection selectFont(&dc, m_messageCtrl.GetFont());
 
     CRect rectTextCalc = rectMessage;
+    // Auto width measures the full text. Otherwise wrap within the expanded client area.
+    rectTextCalc.right = m_autoWidth ? LONG_MAX : rectTextCalc.right + initialWidthExpansion - messageBorders;
     constexpr UINT baseFlags = DT_CALCRECT | DT_NOPREFIX | DT_EXPANDTABS;
-
-    if (m_autoWidth)
-    {
-        // Don't wrap words; calculate full width
-        rectTextCalc.right = LONG_MAX;
-        dc.DrawText(m_message, &rectTextCalc, baseFlags);
-    }
-    else
-    {
-        // Wrap words within the allowed width (current + initial expansion)
-        rectTextCalc.right += initialWidthExpansion;
-
-        // Ensure we respect borders when calculating available text width
-        rectTextCalc.right -= messageBorders;
-        dc.DrawText(m_message, &rectTextCalc, baseFlags | DT_WORDBREAK);
-    }
+    dc.DrawText(m_message, &rectTextCalc, m_autoWidth ? baseFlags : baseFlags | DT_WORDBREAK);
 
     // Restore border width to the calculated rect for layout consistency
     rectTextCalc.right += messageBorders;
 
-    // Determine Expansion Needed
-    int deltaWidth = initialWidthExpansion;
-    if (m_autoWidth)
-    {
-        // If auto-width, ensure we expand enough for the text
-        const int textRequiredExpanded = std::max<int>(0, rectTextCalc.Width() - rectMessage.Width());
-        deltaWidth = std::max(deltaWidth, textRequiredExpanded);
-    }
+    // The requested expansion already has a lower bound of zero.
+    const int deltaWidth = m_autoWidth ?
+        std::max(initialWidthExpansion, rectTextCalc.Width() - rectMessage.Width()) : initialWidthExpansion;
 
-    // Apply Vertical Expansion
-    if (const int deltaHeight = std::max<int>(0, rectTextCalc.Height() - rectMessage.Height()); deltaHeight > 0)
+    // Expand the message control and shift the footer by the same amount.
+    if (const int extra = rectTextCalc.Height() - rectMessage.Height(); extra > 0)
     {
-        const int padding = ScaleForDpi(16);
-        // Expand message control
-        m_messageCtrl.SetWindowPos(nullptr, 0, 0, rectMessage.Width(), rectMessage.Height() + deltaHeight + padding, SWP_NOMOVE | SWP_NOZORDER);
-
-        // Push everything else down
-        ShiftControls({ &m_listView, &m_checkbox, &m_buttons[0], &m_buttons[1], &m_buttons[2] }, deltaHeight + padding);
+        const int shift = extra + ScaleForDpi(16);
+        m_messageCtrl.SetWindowPos(nullptr, 0, 0, rectMessage.Width(), rectMessage.Height() + shift,
+            SWP_NOMOVE | SWP_NOZORDER);
+        ShiftControls({ &m_listView, &m_checkbox, &m_buttons[0], &m_buttons[1], &m_buttons[2] }, shift);
     }
 
     // Activate automatic layout management (snapshots current positions)
@@ -236,19 +205,15 @@ bool CMessageBoxDlg::OnInitDialog()
     m_layout.AddControl(IDC_MESSAGE_TEXT, 0, 0, 1, 0);
     m_layout.AddControl(IDC_MESSAGE_LISTVIEW, 0, 0, 1, 1);
     m_layout.AddControl(IDC_MESSAGE_CHECKBOX, 0, 1, 0, 0);
-    m_layout.AddControl(IDC_MESSAGE_BUTTONLEFT, 1, 1, 0, 0);
-    m_layout.AddControl(IDC_MESSAGE_BUTTONMIDDLE, 1, 1, 0, 0);
-    m_layout.AddControl(IDC_MESSAGE_BUTTONRIGHT, 1, 1, 0, 0);
+    for (const auto id : { IDC_MESSAGE_BUTTONLEFT, IDC_MESSAGE_BUTTONMIDDLE, IDC_MESSAGE_BUTTONRIGHT })
+        m_layout.AddControl(id, 1, 1, 0, 0);
     m_layout.OnInitDialog(true);
 
     // Apply width and final height expansion
     rectWindow = GetWindowRect();
     const int newWidth = rectWindow.Width() + deltaWidth;
-    int newHeight = rectWindow.Height();
-
-    // Ensure minimum height from initial size
-    newHeight = std::max(static_cast<int>(scaledInitialSize.cy), newHeight);
-    if (newWidth != rectWindow.Width() || newHeight != rectWindow.Height())
+    const int newHeight = std::max(ScaleForDpi(m_initialSize.cy), rectWindow.Height());
+    if (deltaWidth != 0 || newHeight != rectWindow.Height())
     {
         SetWindowPos(nullptr, 0, 0, newWidth, newHeight, SWP_NOMOVE | SWP_NOZORDER);
     }
@@ -269,14 +234,12 @@ bool CMessageBoxDlg::OnInitDialog()
 
 void CMessageBoxDlg::UpdateListViewColumnWidth()
 {
+    if (m_listViewItems.empty() || !m_listView.Handle()) return;
     LVCOLUMN column{ .mask = LVCF_WIDTH };
-    if (!m_listView.Handle() || !m_listView.GetColumn(0, &column))
-    {
-        return;
-    }
+    if (!m_listView.GetColumn(0, &column)) return;
 
-    const CRect rect = m_listView.GetClientRect();
-    m_listView.SetColumnWidth(0, rect.Width());
+    const int width = m_listView.GetClientRect().Width();
+    if (column.cx != width) m_listView.SetColumnWidth(0, width);
 }
 
 void CMessageBoxDlg::OnSize(const UINT nType, const int cx, const int cy)
@@ -289,10 +252,8 @@ void CMessageBoxDlg::OnListViewCustomDraw(NMHDR* pNMHDR, LRESULT* pResult)
 {
     *pResult = CDRF_DODEFAULT;
 
-    if (!DarkMode::IsDarkModeActive())
-    {
-        return;
-    }
+    // Let the native list draw light-theme rows.
+    if (!DarkMode::IsDarkModeActive()) return;
 
     if (auto* customDraw = reinterpret_cast<NMLVCUSTOMDRAW*>(pNMHDR);
         customDraw->nmcd.dwDrawStage == CDDS_PREPAINT)
@@ -303,7 +264,6 @@ void CMessageBoxDlg::OnListViewCustomDraw(NMHDR* pNMHDR, LRESULT* pResult)
     {
         customDraw->clrText = DarkMode::SystemColor(COLOR_WINDOWTEXT);
         customDraw->clrTextBk = DarkMode::SystemColor(COLOR_WINDOW);
-        *pResult = CDRF_DODEFAULT;
     }
 }
 
@@ -311,17 +271,14 @@ void CMessageBoxDlg::OnListViewGetDispInfo(NMHDR* pNMHDR, LRESULT* pResult) cons
 {
     *pResult = false;
 
-    const auto* displayInfo = reinterpret_cast<NMLVDISPINFO*>(pNMHDR);
-    const int item = displayInfo->item.iItem;
-    if ((displayInfo->item.mask & LVIF_TEXT) == 0 || displayInfo->item.iSubItem != 0 ||
-        item < 0 || item >= static_cast<int>(m_listViewItems.size()) ||
-        displayInfo->item.pszText == nullptr || displayInfo->item.cchTextMax <= 0)
+    const auto& item = reinterpret_cast<const NMLVDISPINFO*>(pNMHDR)->item;
+    if (!(item.mask & LVIF_TEXT) || item.iSubItem != 0 || item.iItem < 0 ||
+        static_cast<size_t>(item.iItem) >= m_listViewItems.size() || !item.pszText || item.cchTextMax <= 0)
     {
         return;
     }
 
-    wcsncpy_s(displayInfo->item.pszText, displayInfo->item.cchTextMax,
-        m_listViewItems[item].c_str(), _TRUNCATE);
+    wcsncpy_s(item.pszText, item.cchTextMax, m_listViewItems[item.iItem].c_str(), _TRUNCATE);
 }
 
 void CMessageBoxDlg::OnListViewItemChanging(NMHDR* pNMHDR, LRESULT* pResult)
@@ -342,7 +299,7 @@ HBRUSH CMessageBoxDlg::OnCtlColor(CDC* pDC, WindowRef pWnd, const UINT nCtlColor
     // Let DarkMode handle setting the colors first
     const HBRUSH brush = CLayoutDialog::OnCtlColor(pDC, pWnd, nCtlColor);
 
-    // Set checkbox background to match dialog background in dark mode
+    // Match the checkbox background to the dialog face in either theme.
     if (const int nID = pWnd.GetDlgCtrlID(); nID == IDC_MESSAGE_CHECKBOX)
     {
         pDC->SetBkColor(DarkMode::SystemColor(COLOR_BTNFACE));
@@ -369,13 +326,8 @@ bool CMessageBoxDlg::OnEraseBkgnd(CDC* pDC) const
     const COLORREF lineColor = DarkMode::IsDarkModeActive()
         ? DarkMode::SystemColor(COLOR_BTNHIGHLIGHT) : GetSysColor(COLOR_3DSHADOW);
 
-    int lineY = rect.bottom - ScaleForDpi(46);
-
-    if (m_buttons[2].Handle())
-    {
-        const CRect btnRect = GetChildWindowRect(m_buttons[2].Handle());
-        lineY = btnRect.top - ScaleForDpi(12);
-    }
+    const int lineY = m_buttons.back().Handle() ?
+        GetChildWindowRect(m_buttons.back().Handle()).top - ScaleForDpi(12) : rect.bottom - ScaleForDpi(46);
 
     // Paint the top area
     pDC->FillSolidRect(CRect(rect.left, rect.top, rect.right, lineY), topColor);
@@ -396,9 +348,7 @@ bool CMessageBoxDlg::OnEraseBkgnd(CDC* pDC) const
 int ShowMessageBox(const std::wstring& message, const UINT type)
 {
     if (!DarkMode::IsDarkModeActive())
-    {
-        return MessageBoxW(GetDialogOwner(), message.c_str(), L"WinDirStat", type);
-    }
+        return MessageBoxW(GetDialogOwner(), message.c_str(), wds::strWinDirStat, type);
 
     return ShowMessageBox(nullptr, message, wds::strWinDirStat, type);
 }

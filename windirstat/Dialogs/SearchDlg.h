@@ -11,16 +11,10 @@
 
 struct SearchCriteria;
 
-// SearchDlg dialog
-
 class SearchDlg final : public MessageTarget<SearchDlg, CLayoutDialog>
 {
 public:
-    SearchDlg(CWnd* pParent = nullptr); // standard constructor
-    ~SearchDlg() override = default;
-
-    // Dialog Data
-    enum { IDD = IDD_SEARCH };
+    explicit SearchDlg(CWnd* pParent = nullptr);
 
 protected:
     bool OnInitDialog() override;
@@ -40,8 +34,7 @@ protected:
 
     CComboBox m_searchTerm;
     std::vector<std::wstring> m_searchHistory;
-    int m_minWidth = 0;
-    int m_fixedHeight = 0;
+    CSize m_minimumSize;
 };
 
 inline constexpr int CombineSearchFlags(bool regex, bool wholePhrase, bool caseSensitive) noexcept

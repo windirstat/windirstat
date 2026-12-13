@@ -25,17 +25,18 @@ void CFileTopControl::ProcessTop(CItem * item)
     const size_t capacity = 2 * m_topLimit;
 
     // Once any file is omitted, admit only files that outrank the smallest cached one.
-    if (m_hasUncachedItems || m_topItems.size() == capacity)
+    const bool full = m_topItems.size() == capacity;
+    if (m_hasUncachedItems || full)
     {
         m_hasUncachedItems = true;
         if (m_topItems.empty() || !CompareBySize(item, m_topItems.front())) return;
     }
-    if (m_topItems.size() == capacity)
+    if (full)
     {
         std::ranges::pop_heap(m_topItems, CompareBySize);
-        m_topItems.pop_back();
+        m_topItems.back() = item;
     }
-    m_topItems.push_back(item);
+    else m_topItems.push_back(item);
     std::ranges::push_heap(m_topItems, CompareBySize);
     m_needsResort = true;
 }
@@ -68,8 +69,7 @@ void CFileTopControl::UpdateItems(std::span<CItem* const> excluded, const bool a
             std::ranges::make_heap(m_topItems, CompareBySize);
             m_needsResort = true;
         }
-        if (m_topLimit != topN) m_needsResort = true;
-        m_topLimit = topN;
+        if (std::exchange(m_topLimit, topN) != topN) m_needsResort = true;
         while (m_topItems.size() > 2 * topN)
         {
             std::ranges::pop_heap(m_topItems, CompareBySize);
@@ -77,7 +77,7 @@ void CFileTopControl::UpdateItems(std::span<CItem* const> excluded, const bool a
             m_hasUncachedItems = true;
         }
 
-        // Only stopped enumeration may refill; a fully cached small tree needs no repeat walk.
+        // Traverse the tree only after enumeration stops and the spare entries can no longer fill the list.
         refill = allowRefill && root != nullptr && m_hasUncachedItems && m_topItems.size() < topN;
         if (refill)
         {
@@ -88,14 +88,14 @@ void CFileTopControl::UpdateItems(std::span<CItem* const> excluded, const bool a
     }
     if (refill)
     {
-        std::vector queue{ root };
-        while (!queue.empty())
+        std::vector stack{ root };
+        while (!stack.empty())
         {
-            CItem* item = queue.back();
-            queue.pop_back();
-            if (excludedRoots.contains(item)) continue;
+            CItem* item = stack.back();
+            stack.pop_back();
+            if (!excludedRoots.empty() && excludedRoots.contains(item)) continue;
             if (item->IsTypeOrFlag(IT_FILE)) ProcessTop(item);
-            else if (!item->IsLeaf() && !item->IsTypeOrFlag(IT_HLINKS)) queue.append_range(item->GetChildren());
+            else if (!item->IsLeaf() && !item->IsTypeOrFlag(IT_HLINKS)) stack.append_range(item->GetChildren());
         }
     }
 
@@ -108,11 +108,7 @@ void CFileTopControl::UpdateItems(std::span<CItem* const> excluded, const bool a
         if (topChanged) topItems = m_topItems;
     }
 
-    if (!topChanged)
-    {
-        CTreeListControl::SortItems();
-        return;
-    }
+    if (!topChanged) return CTreeListControl::SortItems();
 
     // Display only the requested largest entries, regardless of the user's column sort order.
     if (topItems.size() > topN)
@@ -124,12 +120,12 @@ void CFileTopControl::UpdateItems(std::span<CItem* const> excluded, const bool a
     // Collect visual additions and removals before changing the list.
     const ScopedRedrawPause lock(this);
     std::vector<CItemTop*> added;
-    auto itemTrackerCopy = std::unordered_map(m_itemTracker);
-    for (const auto& largeItem : topItems)
+    auto remaining = m_itemTracker;
+    for (auto* largeItem : topItems)
     {
         if (m_itemTracker.contains(largeItem))
         {
-            itemTrackerCopy.erase(largeItem);
+            remaining.erase(largeItem);
             continue;
         }
 
@@ -140,10 +136,11 @@ void CFileTopControl::UpdateItems(std::span<CItem* const> excluded, const bool a
 
     // Apply each batch once so surviving rows only need one index update.
     std::unordered_set<const CTreeListItem*> removed;
-    for (const auto& itemTop : itemTrackerCopy | std::views::values)
+    if (!remaining.empty()) removed.reserve(remaining.size());
+    for (const auto& [item, row] : remaining)
     {
-        m_itemTracker.erase(itemTop->GetLinkedItem());
-        removed.insert(itemTop);
+        m_itemTracker.erase(item);
+        removed.insert(row);
     }
     m_rootItem->RemoveTopItemChildren(removed);
     m_rootItem->AddTopItemChildren(added);

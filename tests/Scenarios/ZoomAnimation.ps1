@@ -151,15 +151,15 @@ foreach ($view in @(
     @{ Id = 'sunburst'; Command = 'ID_VIEW_SUNBURST'; Folder = 'alpha'; File = 'selected-b.bin' }
 )) {
     Register-Scenario "zoom.animate.$($view.Id)" Rendering 'Zooming animates between graphs and settles cleanly' `
-        Test-ZoomTransition -Tags Desktop,Rendering -Requires Windows,Desktop -Data $view
+        Test-ZoomTransition -Tags Rendering -Requires Windows,Desktop -Data $view
 }
 foreach ($action in 'zoomout', 'hide', 'resize') {
     Register-Scenario "zoom.interrupt.$action" Rendering 'Interrupting a zoom transition recovers to a clean graph' `
-        Test-ZoomInterruption -Tags Desktop,Rendering,Race -Requires Windows,Desktop -Data @{ Action = $action }
+        Test-ZoomInterruption -Tags Rendering,Race -Requires Windows,Desktop -Data @{ Action = $action }
 }
 Register-Scenario zoom.click Rendering 'Clicks during a zoom transition do not reach items that are not shown' `
-    Test-ZoomClick -Tags Desktop,Race -Requires Windows,Desktop
+    Test-ZoomClick -Tags Race -Requires Windows,Desktop
 Register-Scenario zoom.toggle Rendering 'Turning off Zoom Animation applies immediately and persists' `
-    Test-ZoomToggle -Tags Desktop,Persistence -Requires Windows,Desktop
+    Test-ZoomToggle -Tags Persistence -Requires Windows,Desktop
 Register-Scenario zoom.resources Rendering 'Repeated zoom transitions release obsolete GDI resources' `
-    Test-ZoomResources -Tags Desktop,Rendering,Extended -Requires Windows,Desktop
+    Test-ZoomResources -Tags Rendering,Extended -Requires Windows,Desktop

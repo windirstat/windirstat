@@ -11,6 +11,7 @@ using TestHandle = SmartPointer<HANDLE, decltype(&CloseHandle)>;
 int failures = 0;
 int checks = 0;
 
+_When_(!condition, _Analysis_noreturn_)
 void Require(const bool condition, const std::string_view message)
 {
     ++checks;
