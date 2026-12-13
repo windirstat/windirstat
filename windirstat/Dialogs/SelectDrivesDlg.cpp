@@ -696,6 +696,77 @@ void CDrivesList::OnLvnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult) const
 
 /////////////////////////////////////////////////////////////////////////////
 
+static bool HandleFolderPaste(const HWND edit)
+{
+    // Native paste can delete the selection when the clipboard is unavailable.
+    if (!OpenClipboard(edit)) return true;
+
+    // Prefer Explorer's file list and release the clipboard before querying any paths.
+    const CLIPFORMAT format = IsClipboardFormatAvailable(CF_HDROP) ? CF_HDROP : CF_UNICODETEXT;
+    const HANDLE source = GetClipboardData(format);
+    const SmartPointer data(GlobalFree, source ? OleDuplicateData(source, format, 0) : nullptr);
+    CloseClipboard();
+    if (!data) return true;
+
+    std::vector<std::wstring> paths;
+    if (format == CF_HDROP)
+    {
+        const auto drop = static_cast<HDROP>(data.Get());
+        const UINT count = DragQueryFileW(drop, UINT_MAX, nullptr, 0);
+        for (UINT i = 0; i < count; ++i)
+        {
+            std::wstring path;
+            path.resize_and_overwrite(DragQueryFileW(drop, i, nullptr, 0) + 1, [&](wchar_t* buffer, size_t size) {
+                return DragQueryFileW(drop, i, buffer, static_cast<UINT>(size));
+            });
+
+            // A share root is a directory even when GetFileAttributes cannot query it.
+            if (path.size() >= MAX_PATH || !PathIsUNCServerShareW(path.c_str()))
+            {
+                const DWORD attrs = GetFileAttributesW(Finder::MakeLongPathCompatible(path).c_str());
+                if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY)) continue;
+            }
+            paths.push_back(std::move(path));
+        }
+    }
+    else
+    {
+        const auto* text = static_cast<const wchar_t*>(GlobalLock(data));
+        if (!text) return true;
+        const SmartPointer unlock(GlobalUnlock, data.Get());
+        const std::wstring_view input(text, wcsnlen(text, GlobalSize(data) / sizeof(wchar_t)));
+        if (input.empty()) return true;
+        if (input.find_first_of(L"\r\n\"") == input.npos) return false;
+
+        // Keep each nonblank line without its outer whitespace and quotes.
+        static const std::wregex path(LR"([^\s"](?:[^\r\n]*[^\s"])?)");
+        for (std::wcregex_iterator it(text, text + input.size(), path), end; it != end; ++it)
+            paths.push_back(it->str());
+    }
+
+    // Leave the selection intact if no usable paths remain.
+    if (!paths.empty()) WindowRef(edit).SendMessage(EM_REPLACESEL, TRUE, JoinString(paths).c_str());
+    return true;
+}
+
+static LRESULT CALLBACK BrowseFolderPasteSubclass(const HWND window, const UINT message,
+    const WPARAM wParam, const LPARAM lParam, const UINT_PTR id, DWORD_PTR)
+{
+    if (message == WM_PASTE && HandleFolderPaste(window)) return 0;
+
+    // The native edit menu disables Paste when Explorer supplies only a file list.
+    if (message == WM_ENTERIDLE && wParam == MSGF_MENU && IsClipboardFormatAvailable(CF_HDROP))
+    {
+        const HWND popup = reinterpret_cast<HWND>(lParam);
+        MENUBARINFO menu{ .cbSize = sizeof(menu) };
+        if (GetMenuBarInfo(popup, OBJID_CLIENT, 0, &menu) && EnableMenuItem(menu.hMenu, WM_PASTE, MF_ENABLED) > 0)
+            InvalidateRect(popup, nullptr, false);
+    }
+
+    if (message == WM_NCDESTROY) RemoveWindowSubclass(window, BrowseFolderPasteSubclass, id);
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+
 CSelectDrivesDlg::CSelectDrivesDlg(CWnd* pParent) :
     MessageTarget(IDD, COptions::DriveSelectWindowRect.Ptr(), pParent)
 {
@@ -710,6 +781,10 @@ bool CSelectDrivesDlg::OnInitDialog()
     m_driveList.SubclassDlgItem(IDC_TARGET_DRIVES_LIST, this);
     m_okButton.SubclassDlgItem(IDOK, this);
     m_browseList.SubclassDlgItem(IDC_BROWSE_FOLDER, this);
+    m_browseList.SendMessage(CB_LIMITTEXT);
+    COMBOBOXINFO info{ .cbSize = sizeof(info) };
+    if (GetComboBoxInfo(m_browseList.Handle(), &info) && info.hwndItem)
+        SetWindowSubclass(info.hwndItem, BrowseFolderPasteSubclass, 1, 0);
     m_browseButton.SubclassDlgItem(IDC_BROWSE_BUTTON, this);
     m_addFolderButton.SubclassDlgItem(IDC_ADD_FOLDER, this);
     m_filterButton.SubclassDlgItem(IDC_FILTER_BUTTON, this);
