@@ -129,6 +129,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
         { ID_CLEANUP_HIBERNATE,       { true,  true,  false, LF_NONE,     ITF_ANY, isHibernate } },
         { ID_CLEANUP_OPEN_IN_CONSOLE, { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, filesystemOnly } },
         { ID_CLEANUP_OPEN_IN_PWSH,    { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, filesystemOnly } },
+        { ID_CLEANUP_OPEN_NEW_INSTANCE, { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY, filesystemOnly } },
         { ID_CLEANUP_OPEN_SELECTED,   { false, true,  true,  LF_NONE,     shellTypes, hasShellIdentity } },
         { ID_CLEANUP_PROPERTIES,      { false, true,  true,  LF_NONE,     shellTypes, hasShellIdentity } },
         { ID_CLEANUP_OPTIMIZE_VHD,    { false, true,  false, LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, isVhdFile } },
@@ -506,6 +507,27 @@ void CWinDirStatModel::OnPowerShellHere()
     {
         ShellExecuteWrapper(pwsh, L"", L"open", GetMainWindowHandle(), path);
     }
+}
+
+void CWinDirStatModel::OnOpenNewInstance()
+{
+    // Pass each distinct folder as a separate argument to a single process.
+    std::wstring params;
+    std::unordered_set<std::wstring> seen;
+    for (const auto* item : GetSelectedItemsView())
+    {
+        if (!item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || item->IsTypeOrFlag(ITF_RESERVED) ||
+            !item->SupportsFilesystemApis()) return;
+
+        const auto [path, inserted] = seen.insert(item->GetPath());
+        if (!inserted) continue;
+        if (!params.empty()) params += L' ';
+        params += QuoteArgument(*path);
+    }
+    if (params.empty()) return;
+
+    PersistedSetting::WritePersistedProperties();
+    ShellExecuteWrapper(GetAppFileName(), params, L"open", GetMainWindowHandle());
 }
 
 void CWinDirStatModel::OnCleanupMoveTo()
