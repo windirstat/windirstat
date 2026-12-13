@@ -143,6 +143,7 @@ public:
     std::vector<CItem*> GetAllSelected();
     void InvalidateSelectionCache() { m_selectionCacheValid = false; }
     static CTreeListControl* GetFocusControl();
+    const CItem* GetTreeSelectionTarget() const;
     void NotifyPanes(MODEL_CHANGE change = MODEL_CHANGE_NONE, CItem* item = nullptr);
 
 private:
@@ -292,7 +293,6 @@ inline std::span<const RouteEntry> CWinDirStatModel::Routes()
         Route::Command<&OnExplorerSelect>(ID_CLEANUP_EXPLORER_SELECT),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_EXPLORER_SELECT),
         Route::Command<&OnTreeListSelect>(ID_TREELIST_SELECT),
-        Route::Update<&OnUpdateCentralHandler>(ID_TREELIST_SELECT),
         Route::Command<&OnCommandPromptHere>(ID_CLEANUP_OPEN_IN_CONSOLE),
         Route::Update<&OnUpdateCentralHandler>(ID_CLEANUP_OPEN_IN_CONSOLE),
         Route::Command<&OnPowerShellHere>(ID_CLEANUP_OPEN_IN_PWSH),
