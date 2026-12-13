@@ -8,11 +8,9 @@
 #include "pch.h"
 
 class CWdsListControl;
+class CWdsListItem;
 
-//
-// SSorting. A sorting specification. We sort by column1, and if two items
-// are equal in column1, we sort them by column2.
-//
+// Sort by the primary column, using a different secondary column to break ties.
 struct SSorting
 {
     int column1 = 0;
@@ -23,6 +21,7 @@ struct SSorting
     bool ascending2 = true;
 
     bool operator==(const SSorting&) const = default;
+    bool operator()(const CWdsListItem* left, const CWdsListItem* right) const;
 };
 
 //
@@ -48,7 +47,6 @@ public:
 
     // Comparison methods for sorting
     virtual int Compare(const CWdsListItem* other, int subitem) const = 0;
-    int CompareSort(const CWdsListItem* other, const SSorting& sorting) const;
 
     // Return value is true if the item draws itself.
     // width != nullptr -> only determine width, do not draw.
@@ -63,11 +61,8 @@ public:
     void DrawPercentage(CDC* pdc, CRect rc, double fraction, COLORREF color) const;
 };
 
-//
-// CWdsListControl. Must be report view. Deals with CWdsListItems.
-// Can have a grid or not (own implementation, don't set LVS_EX_GRIDLINES). Flicker-free.
-// Also handles sorting functionality (merged from CSortingListControl).
-//
+// Owner-data report view with buffered row drawing and stable sorting.
+// The control draws its own grid, so leave LVS_EX_GRIDLINES off.
 class CWdsListControl : public MessageTarget<CWdsListControl, CListCtrl>
 {
 public:
@@ -89,8 +84,6 @@ public:
 
     bool IsItemStripColor(const int i) const { return m_showStripes && i % 2 != 0; }
     COLORREF GetItemBackgroundColor(const int i) const { return IsItemStripColor(i) ? m_stripeColor : m_windowColor; }
-    COLORREF GetItemSelectionBackgroundColor(int i) const;
-    COLORREF GetItemSelectionTextColor(int i) const;
 
     CWdsListItem* GetItem(int i) const;
     int FindListItem(const CWdsListItem* item) const;
@@ -129,6 +122,7 @@ public:
 protected:
     void InitializeColors();
     void UpdateSortIndicator();
+    void ReindexItems(int first = 0);
     void ApplyColumnVisibility(int column);
     void DrawItem(LPDRAWITEMSTRUCT pdis) override;
     int GetSubItemWidth(CWdsListItem* item, int subitem, CDC* pDC = nullptr);
@@ -149,7 +143,7 @@ protected:
 
     // Owner-drawn related members
     std::vector<CWdsListItem*> m_items;
-    std::unordered_map<CWdsListItem*, int> m_itemMap;
+    std::unordered_map<const CWdsListItem*, int> m_itemMap;
     bool m_ownsItems = false;
     COLORREF m_windowColor = CLR_NONE; // The default background color if !m_showStripes
     COLORREF m_stripeColor = CLR_NONE; // The stripe color, used for every other item if m_showStripes
@@ -160,7 +154,7 @@ protected:
     bool m_showStripes = false;        // Whether to show stripes
     bool m_showFullRowSelect = false;  // Whether to draw full row selection
 
-    // Sorting related members (merged from CSortingListControl)
+    // Column layout and sort order
     std::vector<int>* m_columnOrder = nullptr;
     std::vector<int>* m_columnWidths = nullptr;
     std::vector<int>* m_columnVisibility = nullptr;

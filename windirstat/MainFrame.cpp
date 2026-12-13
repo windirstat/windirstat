@@ -223,9 +223,8 @@ int CPacmanControl::OnCreate(LPCREATESTRUCT /*lpCreateStruct*/)
     return 0;
 }
 
-bool CPacmanControl::OnEraseBkgnd(CDC* pDC)
+bool CPacmanControl::OnEraseBkgnd(CDC*)
 {
-    UNREFERENCED_PARAMETER(pDC);
     return true;
 }
 

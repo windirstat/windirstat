@@ -15,8 +15,8 @@ Global
 		Release|x64 = Release|x64
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{BD11B94C-6594-4477-9FDF-2E24447D1F14}.Debug|ARM64.ActiveCfg = Release|ARM64
-		{BD11B94C-6594-4477-9FDF-2E24447D1F14}.Debug|ARM64.Build.0 = Release|ARM64
+		{BD11B94C-6594-4477-9FDF-2E24447D1F14}.Debug|ARM64.ActiveCfg = Debug|ARM64
+		{BD11B94C-6594-4477-9FDF-2E24447D1F14}.Debug|ARM64.Build.0 = Debug|ARM64
 		{BD11B94C-6594-4477-9FDF-2E24447D1F14}.Debug|Win32.ActiveCfg = Debug|Win32
 		{BD11B94C-6594-4477-9FDF-2E24447D1F14}.Debug|Win32.Build.0 = Debug|Win32
 		{BD11B94C-6594-4477-9FDF-2E24447D1F14}.Debug|x64.ActiveCfg = Debug|x64

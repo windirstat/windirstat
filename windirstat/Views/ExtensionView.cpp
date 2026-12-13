@@ -57,11 +57,10 @@ void CExtensionView::OnUpdate(CWnd* /*sender*/, const MODEL_CHANGE change, CItem
     case MODEL_CHANGE_NONE:
         if (IsShowTypes() && CWinDirStatModel::Get()->IsRootDone())
         {
-            m_extensionListControl.SetRootSize(CWinDirStatModel::Get()->GetRootSize());
+            m_extensionListControl.SetRootSize(CWinDirStatModel::Get()->GetRootLogicalSize());
             m_extensionListControl.SetExtensionData(CWinDirStatModel::Get()->GetExtensionData());
 
-            // If there is no vertical scroll bar, the header control doesn't repaint
-            // correctly. Don't know why. But this helps:
+            // Refresh the header even when the new rows fit without a vertical scrollbar.
             m_extensionListControl.GetHeader().Invalidate();
         }
         else
@@ -71,27 +70,17 @@ void CExtensionView::OnUpdate(CWnd* /*sender*/, const MODEL_CHANGE change, CItem
 
         [[fallthrough]];
     case MODEL_CHANGE_SELECTION_REFRESH:
-        if (IsShowTypes())
-        {
-            SetSelection();
-        }
-        break;
-
-    case MODEL_CHANGE_ZOOM:
+        if (IsShowTypes()) SetSelection();
         break;
 
     case MODEL_CHANGE_TREEMAP_STYLE:
-        {
-            Invalidate();
-            m_extensionListControl.Invalidate();
-            m_extensionListControl.GetHeader().Invalidate();
-        }
+        Invalidate();
+        m_extensionListControl.Invalidate();
+        m_extensionListControl.GetHeader().Invalidate();
         break;
 
     case MODEL_CHANGE_LIST_STYLE:
-        {
-            m_extensionListControl.ApplyListOptions();
-        }
+        m_extensionListControl.ApplyListOptions();
         break;
     default:
         break;
@@ -100,24 +89,13 @@ void CExtensionView::OnUpdate(CWnd* /*sender*/, const MODEL_CHANGE change, CItem
 
 void CExtensionView::SetSelection()
 {
-    // Get first extension from selected items
-    const auto & items = CFileTreeControl::Get()->GetAllSelected<CItem>();
-    const CItem* validItem = nullptr;
-    for (const auto& item : items)
+    // Only the first selected file determines the highlighted extension.
+    for (const auto* item : CFileTreeControl::Get()->GetAllSelected<CItem>())
     {
-        if (item->IsTypeOrFlag(IT_FILE))
-        {
-            validItem = item;
-            break;
-        }
-    }
-
-    // Set selection if not already selected
-    if (validItem == nullptr) return;
-    if (const std::wstring& ext = validItem->GetExtension();
-        m_extensionListControl.GetSelectedExtension() != ext)
-    {
-        m_extensionListControl.SelectExtension(ext);
+        if (!item->IsTypeOrFlag(IT_FILE)) continue;
+        const auto ext = item->GetExtension();
+        if (m_extensionListControl.GetSelectedExtension() != ext) m_extensionListControl.SelectExtension(ext);
+        return;
     }
 }
 

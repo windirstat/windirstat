@@ -11,6 +11,7 @@
 #include <array>
 #include <bit>
 #include <span>
+#include <utility>
 #include <stdckdint.h>
 #include <stdatomic.h>
 #include <limits.h>
@@ -77,7 +78,7 @@ extern "C" void* memset(void* destination, int value, size_t size)
 [[noreturn]] static void Exit(int code)
 {
     SystemCall(__NR_exit_group, code, 0, 0, 0, 0, 0);
-    __builtin_unreachable();
+    std::unreachable();
 }
 
 [[noreturn]] static void Fail(void)

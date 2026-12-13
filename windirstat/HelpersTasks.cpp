@@ -66,9 +66,9 @@ void QueryShadowCopies(ULONGLONG& count, ULONGLONG& bytesUsed)
     // Sum storage and count snapshots on the same connection.
     if (!ForEachWmiObject(service, L"SELECT UsedSpace FROM Win32_ShadowStorage", [&](IWbemClassObject* row)
     {
-        CComVariant used, bytes;
+        CComVariant used;
         if (SUCCEEDED(row->Get(L"UsedSpace", 0, &used, nullptr, nullptr)) &&
-            SUCCEEDED(VariantChangeType(&bytes, &used, 0, VT_UI8))) bytesUsed += bytes.ullVal;
+            SUCCEEDED(used.ChangeType(VT_UI8))) bytesUsed += used.ullVal;
     })) return;
     ForEachWmiObject(service, L"SELECT ID FROM Win32_ShadowCopy", [&](IWbemClassObject*) { ++count; });
 }
@@ -438,12 +438,12 @@ std::wstring GetNameFromSid(const PSID sid)
     if (sid == nullptr || !IsValidSid(sid)) return {};
 
     // attempt to look up sid in cache (guarded since callers may be on worker threads)
-    const std::vector sidVec(ByteOffset<BYTE>(sid, 0), ByteOffset<BYTE>(sid, GetLengthSid(sid)));
+    const std::string_view sidBytes(static_cast<const char*>(sid), GetLengthSid(sid));
     static std::mutex nameMapMutex;
-    static std::map<std::vector<BYTE>, std::wstring> nameMap;
+    static std::map<std::string, std::wstring, std::less<>> nameMap;
     {
         std::scoped_lock lock(nameMapMutex);
-        if (const auto iter = nameMap.find(sidVec); iter != nameMap.end()) return iter->second;
+        if (const auto iter = nameMap.find(sidBytes); iter != nameMap.end()) return iter->second;
     }
 
     // query required buffer sizes first so long domains (e.g. APPLICATION PACKAGE AUTHORITY) resolve
@@ -461,19 +461,18 @@ std::wstring GetNameFromSid(const PSID sid)
             accountName.resize(accountSize);
             domainName.resize(domainSize);
 
-            // omit the domain prefix for well-known identities with none (e.g. Everyone)
+            // Well-known accounts such as Everyone can have no domain.
+            if (!domainName.empty()) accountName = std::format(L"{}\\{}", domainName, accountName);
             std::scoped_lock lock(nameMapMutex);
-            return nameMap.try_emplace(sidVec, domainName.empty() ? accountName :
-                std::format(L"{}\\{}", domainName, accountName)).first->second;
+            return nameMap.try_emplace(std::string(sidBytes), std::move(accountName)).first->second;
         }
     }
 
-    // fallback: return sid string
+    // Retain the SID string when the account cannot be resolved.
     SmartPointer sidBuff(LocalFree, static_cast<LPWSTR>(nullptr));
     ConvertSidToStringSid(sid, &sidBuff);
     std::scoped_lock lock(nameMapMutex);
-    return nameMap.try_emplace(sidVec, sidBuff != nullptr ?
-        std::wstring(sidBuff) : std::wstring()).first->second;
+    return nameMap.try_emplace(std::string(sidBytes), sidBuff ? sidBuff.Get() : L"").first->second;
 }
 
 // Compression
@@ -509,7 +508,7 @@ bool CompressFileAllowed(const std::wstring& volumeName, const CompressionAlgori
     DWORD fileSystemFlags = 0;
     const bool isNTFS = GetVolumeInformation(resolvedVolume.c_str(), nullptr, 0, nullptr, nullptr,
         &fileSystemFlags, fileSystemName.data(), std::ssize(fileSystemName)) != 0 &&
-        std::wstring(fileSystemName.data()) == L"NTFS";
+        std::wstring_view(fileSystemName.data()) == L"NTFS";
 
     // Query volume for modern compression support based on NTFS and OS version
     compressionStandard[resolvedVolume] = isNTFS && (fileSystemFlags & FILE_FILE_COMPRESSION) != 0;

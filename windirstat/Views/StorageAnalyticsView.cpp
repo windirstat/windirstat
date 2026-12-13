@@ -407,7 +407,7 @@ void CStorageAnalyticsView::Traverse(CItem* item, const FILETIME now)
         const ULONGLONG nowVal = std::bit_cast<std::uint64_t>(now);
         const ULONGLONG changeVal = std::bit_cast<std::uint64_t>(lastChange);
         const double ageInDays = nowVal > changeVal ?
-            static_cast<double>(nowVal - changeVal) / 864000000000.0 : 0.0;
+            static_cast<double>(nowVal - changeVal) / wds::FileTimeTicksPerDay : 0.0;
 
         bool binned = false;
         for (int i = static_cast<int>(m_tiers.size()) - 1; i >= 1; --i)

@@ -34,11 +34,6 @@ using FILE_RECORD = struct FILE_RECORD
     USHORT SegmentNumberHighPart;
     ULONG SegmentNumberLowPart;
 
-    constexpr ULONGLONG SegmentNumber() const noexcept
-    {
-        return static_cast<ULONGLONG>(SegmentNumberHighPart) << 32ul | SegmentNumberLowPart;
-    }
-
     constexpr bool IsValid() const noexcept
     {
         return Signature == 0x454C4946; // 'FILE'

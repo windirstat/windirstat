@@ -11,37 +11,23 @@ static constexpr std::array columns{ COL_NAME, COL_SIZE_PHYSICAL, COL_SIZE_LOGIC
 
 std::wstring CItemSearch::GetText(const int subitem) const
 {
-    // Root node
-    if (GetParent() == nullptr)
-    {
-        // Totals cover the displayed results and their folder contents, without overlapping subtrees.
-        if (subitem == COL_ITEMSEARCH_SIZE_LOGICAL)
-            return m_totalsPending ? std::wstring{} : FormatBytes(m_totalSizeLogical);
-        if (subitem == COL_ITEMSEARCH_SIZE_PHYSICAL)
-            return m_totalsPending || !m_physicalKnown ? std::wstring{} : FormatBytes(m_totalSizePhysical);
-        if (subitem != COL_ITEMSEARCH_NAME) return {};
+    if (GetParent() != nullptr) return GetLinkedText(subitem, columns);
 
-        // Mark results that were limited, cancelled, or pruned after a refresh.
-        return std::format(L"{} ({}{})", Localization::Lookup(IDS_SEARCH_RESULTS),
-            FormatCount(m_children.size()), m_limitExceeded ? L"+" : L"");
-    }
+    // Totals cover the displayed results and their folder contents, without overlapping subtrees.
+    if (subitem == COL_ITEMSEARCH_SIZE_LOGICAL)
+        return m_totalsPending ? std::wstring{} : FormatBytes(m_totalSizeLogical);
+    if (subitem == COL_ITEMSEARCH_SIZE_PHYSICAL)
+        return m_totalsPending || !m_physicalKnown ? std::wstring{} : FormatBytes(m_totalSizePhysical);
+    if (subitem != COL_ITEMSEARCH_NAME) return {};
 
-    // Parent hash nodes
-    if (m_item == nullptr) return {};
-
-    // Individual file names
-    return GetLinkedText(subitem, columns);
+    // Mark results that were limited, cancelled, or pruned after a refresh.
+    return std::format(L"{} ({}{})", Localization::Lookup(IDS_SEARCH_RESULTS),
+        FormatCount(m_children.size()), m_limitExceeded ? L"+" : L"");
 }
 
 int CItemSearch::CompareSibling(const CTreeListItem* tlib, const int subitem) const
 {
-    // Root node
     if (GetParent() == nullptr) return 0;
-
-    // Parent hash nodes
-    if (m_item == nullptr) return 0;
-
-    // Individual file names
     return CompareLinked(tlib, subitem, columns, true);
 }
 
@@ -58,10 +44,7 @@ void CItemSearch::AddSearchItemChild(CItemSearch* child)
     m_children.push_back(child);
     m_totalsPending = true;
 
-    if (IsVisible() && IsExpanded())
-    {
-        CFileSearchControl::Get()->OnChildAdded(this, child);
-    }
+    if (IsVisible() && IsExpanded()) CFileSearchControl::Get()->OnChildAdded(this, child);
 }
 
 void CItemSearch::RemoveSearchItemChildren(const std::unordered_set<const CTreeListItem*>& children)
@@ -83,6 +66,7 @@ void CItemSearch::RemoveSearchItemChildren(const std::unordered_set<const CTreeL
 CItemSearch::SizeTotals CItemSearch::CalculateTotals() const
 {
     std::vector<CItem*> items;
+    items.reserve(m_children.size());
     for (const auto* child : m_children)
         if (child->m_item != nullptr) items.push_back(child->m_item);
     return *CalculateTotals(items);
@@ -99,10 +83,10 @@ void CItemSearch::SetTotals(const SizeTotals& totals)
 std::optional<CItemSearch::SizeTotals> CItemSearch::CalculateTotals(const std::span<CItem* const> items,
     const std::function<bool()>& isCancelled)
 {
-    ULONGLONG totalLogical = 0;
-    ULONGLONG totalPhysical = 0;
-    bool physicalKnown = true;
-    const std::unordered_set<const CItem*> matches(items.begin(), items.end());
+    if (items.empty()) return SizeTotals{};
+
+    SizeTotals totals;
+    const std::unordered_set<const CItem*> matches(std::from_range, items);
 
     // Count only the outermost matching items, so nested results contribute once.
     for (const auto* item : matches)
@@ -111,9 +95,9 @@ std::optional<CItemSearch::SizeTotals> CItemSearch::CalculateTotals(const std::s
         auto* parent = item->GetParent();
         while (parent != nullptr && !matches.contains(parent)) parent = parent->GetParent();
         if (parent != nullptr) continue;
-        totalLogical += item->GetSizeLogical();
-        totalPhysical += item->GetSizePhysical();
-        physicalKnown &= item->HasSizePhysical();
+        totals.logical += item->GetSizeLogical();
+        totals.physical += item->GetSizePhysical();
+        totals.physicalKnown = totals.physicalKnown && item->HasSizePhysical();
     }
-    return SizeTotals{ totalLogical, totalPhysical, physicalKnown };
+    return totals;
 }

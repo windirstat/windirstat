@@ -18,7 +18,6 @@ public:
 
     CXySlider() = default;
 
-    CSize GetRange() const noexcept { return m_externalRange; }
     void SetRange(const CSize & range) { m_externalRange = range; }
 
     CPoint GetPos() const { return m_externalPos; }
@@ -40,7 +39,7 @@ protected:
 
     bool m_inited = false;
 
-    // These are in external scale
+    // The settings page reads and writes positions in these units.
     CSize m_externalRange{ 100, 100 };
     CPoint m_externalPos{ 0, 0 };
 
@@ -52,7 +51,6 @@ protected:
     CRect m_rcAll;
     CRect m_rcInner;
     CPoint m_zero{ 0, 0 };
-    CSize m_radius;
     CSize m_gripperRadius;
 
     bool m_gripperHighlight = false;

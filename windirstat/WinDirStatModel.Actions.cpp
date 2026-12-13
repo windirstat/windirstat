@@ -129,6 +129,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
         { ID_CLEANUP_HIBERNATE,       { true,  true,  false, LF_NONE,     ITF_ANY, isHibernate } },
         { ID_CLEANUP_OPEN_IN_CONSOLE, { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, filesystemOnly } },
         { ID_CLEANUP_OPEN_IN_PWSH,    { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, filesystemOnly } },
+        { ID_CLEANUP_OPEN_NEW_INSTANCE, { false, true,  true,  LF_NONE,     IT_DRIVE | IT_DIRECTORY, filesystemOnly } },
         { ID_CLEANUP_OPEN_SELECTED,   { false, true,  true,  LF_NONE,     shellTypes, hasShellIdentity } },
         { ID_CLEANUP_PROPERTIES,      { false, true,  true,  LF_NONE,     shellTypes, hasShellIdentity } },
         { ID_CLEANUP_OPTIMIZE_VHD,    { false, true,  false, LF_NONE,     IT_DRIVE | IT_DIRECTORY | IT_FILE, isVhdFile } },
@@ -176,7 +177,7 @@ void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
     }
 
     const auto& [allowNone, allowMany, allowEarly, focus, typesAllow, extra] = it->second;
-    bool allow = focus == LF_NONE || (CMainFrame::Get()->GetLogicalFocus() & focus) > 0;
+    bool allow = focus == LF_NONE || CMainFrame::Get()->GetLogicalFocus() == focus;
     allow &= allowEarly || IsScanSettled();
     if (!allow) { pCmdUI->Enable(false); return; }
 
@@ -221,9 +222,8 @@ void CWinDirStatModel::OnFilterExcludeItem()
         std::wstring value = isFile ? item->GetName() : item->GetPath();
 
         // Regex filters must read the selected name literally.
-        if (COptions::FilteringUseRegex)
-            value = std::regex_replace(value, std::wregex(LR"([.^$|()\[\]{}*+?\\])"), LR"(\$&)");
-        else value = EscapeGlobLiteral(value);
+        value = EscapeGlobLiteral(value);
+        if (COptions::FilteringUseRegex) value = GlobToRegex(value);
         std::wstring& current = isFile ?
             COptions::FilteringExcludeFiles.Obj() : COptions::FilteringExcludeDirs.Obj();
         if (!current.empty() && current.back() != L'\n') current += L"\r\n";
@@ -352,7 +352,7 @@ void CWinDirStatModel::OnRemoveShadowCopies() const
         RemoveWmiInstances(L"Win32_ShadowCopy", pdlg);
     }).ShowModal();
 
-    GetRootItem()->UpdateFreeSpaceItem();
+    GetRootItem()->UpdateSpaceItems();
 }
 
 void CWinDirStatModel::OnUpdateViewSpaceItem(CCmdUI* pCmdUI)
@@ -412,6 +412,33 @@ void CWinDirStatModel::OnTreeMapZoomReset()
     {
         SetZoomItem(GetRootItem());
     }
+}
+
+const CItem* CWinDirStatModel::GetTreeSelectionTarget() const
+{
+    auto* source = GetFocusControl();
+    if (source == CFileTreeControl::Get() || !source->IsWindowVisible() || !IsScanSettled()) return nullptr;
+    auto* row = source->GetFirstSelectedItem();
+    if (row == nullptr) return nullptr;
+
+    // Watcher events can refer to paths missing from the scan.
+    const auto* item = source == CFileWatcherControl::Get() ?
+        GetRootItem()->FindItemByPath(static_cast<CWatcherItem*>(row)->GetPath()) : row->GetLinkedItem();
+    return item && item->IsTypeOrFlag(IT_DIRECTORY, IT_FILE) && !item->IsTypeOrFlag(ITF_RESERVED) ? item : nullptr;
+}
+
+void CWinDirStatModel::OnTreeListSelect()
+{
+    const auto* item = GetTreeSelectionTarget();
+    if (item == nullptr) return;
+
+    // Reveal the selected result and start a new navigation path.
+    ClearReselectChildStack();
+    CMainFrame::Get()->MoveFocus(LF_FILETREE);
+    auto* tree = CFileTreeControl::Get();
+    tree->ExpandPathToItem(item);
+    tree->SelectItem(item, true, true, true);
+    NotifyPanes(MODEL_CHANGE_SELECTION_REFRESH);
 }
 
 void CWinDirStatModel::OnExplorerSelect()
@@ -507,6 +534,27 @@ void CWinDirStatModel::OnPowerShellHere()
     {
         ShellExecuteWrapper(pwsh, L"", L"open", GetMainWindowHandle(), path);
     }
+}
+
+void CWinDirStatModel::OnOpenNewInstance()
+{
+    // Pass each distinct folder as a separate argument to a single process.
+    std::wstring params;
+    std::unordered_set<std::wstring> seen;
+    for (const auto* item : GetSelectedItemsView())
+    {
+        if (!item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || item->IsTypeOrFlag(ITF_RESERVED) ||
+            !item->SupportsFilesystemApis()) return;
+
+        const auto [path, inserted] = seen.insert(item->GetPath());
+        if (!inserted) continue;
+        if (!params.empty()) params += L' ';
+        params += QuoteArgument(*path);
+    }
+    if (params.empty()) return;
+
+    PersistedSetting::WritePersistedProperties();
+    ShellExecuteWrapper(GetAppFileName(), params, L"open", GetMainWindowHandle());
 }
 
 void CWinDirStatModel::OnCleanupMoveTo()
@@ -612,20 +660,21 @@ void CWinDirStatModel::OnRemoveLocalProfiles()
 
 void CWinDirStatModel::RemoveLocalProfiles(const std::wstring_view whereClause) const
 {
-    const auto paths = QueryWmiStringProperty(L"Win32_UserProfile", L"LocalPath", whereClause.data());
+    auto paths = QueryWmiStringProperty(L"Win32_UserProfile", L"LocalPath", whereClause.data());
     if (paths.empty()) return;
 
-    const auto result = CMessageBoxDlg::Show(Localization::Lookup(IDS_DELETE_WARNING), paths,
+    const auto profileCount = paths.size();
+    const auto result = CMessageBoxDlg::Show(Localization::Lookup(IDS_DELETE_WARNING), std::move(paths),
         {}, false, MB_YESNO | MB_ICONWARNING, GetMainWindow(), { 600, 400 },
         Localization::Lookup(IDS_DELETE_TITLE));
     if (result.nID != IDYES) return;
 
-    CProgressDlg(paths.size(), CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
+    CProgressDlg(profileCount, CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
     {
         RemoveWmiInstances(L"Win32_UserProfile", pdlg, whereClause.data());
     }).ShowModal();
 
-    GetRootItem()->UpdateFreeSpaceItem();
+    GetRootItem()->UpdateSpaceItems();
     CComHeapPtr<wchar_t> profilePath;
     if (SHGetKnownFolderPath(FOLDERID_UserProfiles, 0, nullptr, &profilePath) == S_OK && profilePath)
     {
@@ -1084,7 +1133,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     const auto volumeContext = [&](const CItem* item)
     {
         const CItem* volumeRoot = item->GetVolumeRoot();
-        return &volumeContexts.try_emplace(volumeRoot, volumeRoot->GetPath()).first->second;
+        return &volumeContexts.try_emplace(volumeRoot, volumeRoot).first->second;
     };
 
     // Listing a folder once is cheaper than looking up many of its refreshed items one by one; each listing maps
@@ -1102,7 +1151,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     const auto includeFile = [](const FinderBasic& finder)
     {
         return !CFiltering::IsFilterActive() || finder.IsDirectory() || !CFiltering::IsFilteredOut(
-            finder.GetFileName(), CFiltering::IncludeDirsRegex.empty() ? std::wstring() : finder.GetFilePath(),
+            finder.GetFileName(), CFiltering::HasDirectoryIncludes() ? finder.GetFilePath() : std::wstring(),
             finder.GetFileSizeLogical(), finder.GetLastWriteTime());
     };
     for (CItem* item : items)
@@ -1251,11 +1300,10 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
         // Share a bounded worker pool for folder roots while keeping volume metadata separate.
         const CItem* volumeRoot = item->GetVolumeRoot();
-        const std::wstring volumePath = volumeRoot->GetPath();
         const bool basicFolder = volumeRoot->IsTypeOrFlag(IT_DIRECTORY) && volumeRoot->SupportsFilesystemApis() &&
             !volumeRoot->IsTypeOrFlag(ITF_WSL);
-        if (basicFolder) folderContexts.try_emplace(volumeRoot, volumePath);
-        m_queues[basicFolder ? std::wstring() : volumePath].Push(item);
+        if (basicFolder) folderContexts.try_emplace(volumeRoot, volumeRoot);
+        m_queues[basicFolder ? std::wstring{} : volumeRoot->GetPath()].Push(item);
     }
 
     // Discover WSL disks and start the workers off the UI thread.
@@ -1286,35 +1334,37 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
             // Starting a stopped distribution takes seconds and memory, so only a request opens one
             auto shown = std::move(requestedWslDisks);
-            if (COptions::ScanWslDisks && !wslDisks.empty()) shown.append_range(FinderWsl::GetRunningDistros());
+            if (COptions::ScanWslDisks && !wslDisks.empty())
+            {
+                auto running = FinderWsl::GetRunningDistros();
+                shown.append_range(running | std::views::as_rvalue);
+            }
             std::erase_if(wslDisks, [&](const WslDistro& distro) { return !std::ranges::any_of(shown,
                 [&](const auto& name) { return _wcsicmp(name.c_str(), distro.name.c_str()) == 0; }); });
         }
 
-        // Create subordinate threads if there is work to do
-        std::unordered_map<std::wstring, FinderNtfsContext> queueContextNtfs;
-        std::unordered_map<std::wstring, FinderBasicContext> queueContextBasic;
-        std::unordered_map<std::wstring, FinderWslContext> queueContextWsl;
-        for (auto& queue : m_queues)
+        // Finder contexts stay at stable addresses until all workers on their queue have joined.
+        struct QueueContext
         {
-            queueContextNtfs.try_emplace(queue.first);
-            queueContextBasic.try_emplace(queue.first, queue.first);
-            queueContextWsl.try_emplace(queue.first);
+            explicit QueueContext(const std::wstring& path) : basic(path) {}
+            FinderBasicContext basic;
+            FinderNtfsContext ntfs;
+            FinderWslContext wsl;
+        };
+        std::list<QueueContext> contexts;
+        for (auto& [path, queue] : m_queues)
+        {
+            auto& context = contexts.emplace_back(path);
+            auto* folders = path.empty() ? &folderContexts : nullptr;
 
-            auto* queuePtr = &queue.second;
-            auto* ntfsCtx = &queueContextNtfs[queue.first];
-            auto* basicCtx = &queueContextBasic[queue.first];
-            auto* wslCtx = &queueContextWsl[queue.first];
-            const bool remote = StorageSource::IsPath(queue.first);
             // Workers on this queue share one connection and credential scope.
-            const auto remoteSource = remote ? StorageSource::Open(queue.first) : nullptr;
+            const bool remote = StorageSource::IsPath(path);
+            const auto remoteSource = remote ? StorageSource::Open(path) : nullptr;
             const unsigned int threads = remote ? std::clamp(COptions::ScanningThreads.Obj(), 1, 4) :
-                FinderMtp::IsPath(queue.first) ? 1 : COptions::ScanningThreads.Obj();
-            auto* contexts = queue.first.empty() ? &folderContexts : nullptr;
-            auto* disks = &wslDisks;
-            queue.second.StartThreads(threads, [queuePtr, ntfsCtx, basicCtx, wslCtx, contexts, remoteSource, disks]
+                FinderMtp::IsPath(path) ? 1 : COptions::ScanningThreads.Obj();
+            queue.StartThreads(threads, [&queue, &context, folders, remoteSource, &wslDisks]
             {
-                CItem::ScanItems(queuePtr, *ntfsCtx, *basicCtx, *wslCtx, contexts, remoteSource, disks);
+                CItem::ScanItems(&queue, context.ntfs, context.basic, context.wsl, folders, remoteSource, &wslDisks);
             });
         }
 
@@ -1330,8 +1380,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         for (auto& queue : m_queues | std::views::values)
             stopReason = static_cast<StopReason>(std::max(static_cast<int>(stopReason), queue.WaitForCompletion()));
         for (auto& queue : m_queues | std::views::values) queue.JoinThreads();
-        queueContextNtfs.clear();
-        queueContextWsl.clear();
+        contexts.clear();
 
         // If new scan or closing, complete scan UI cleanup before the old
         // tree is torn down.
@@ -1351,7 +1400,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         for (CItem* parent : recalcParents) parent->UpwardRecalcLastChange([&](const CItem* item)
         {
             const CItem* root = item->GetVolumeRoot();
-            return &folderContexts.try_emplace(root, root->GetPath()).first->second;
+            return &folderContexts.try_emplace(root, root).first->second;
         });
 
         // Account for virtual disk space that no WSL file uses
@@ -1402,7 +1451,8 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         }
 
         // Recompute ancestor completeness after branch refreshes without hiding untouched failures.
-        CItem::ReconcileScanResults(GetRootItem(), stopReason == Stop);
+        for (auto* folder : CItem::CollectFolders(GetRootItem()) | std::views::reverse)
+            folder->ReconcileScanResult(stopReason == Stop);
         constexpr size_t maxReported = 10;
         std::wstring scanErrors;
         std::unordered_set<std::wstring> reported;
@@ -1459,8 +1509,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             // Scan the tree headlessly and exit with success == 0 or failure == 1
             if (!HasRootItem()) ExitProcess(1);
             const auto rows = CFilePermsControl::ScanTree(GetRootItem());
-            const std::vector<const CItemPerm*> ptrs(rows.begin(), rows.end());
-            ExitProcess(SavePermissions(permsSavePath, ptrs) && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
+            ExitProcess(SavePermissions(permsSavePath, rows) && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
         }
 
         CMainFrame::Get()->InvokeInMessageThread([]
@@ -1568,7 +1617,7 @@ void CWinDirStatModel::OnCreateHardlink()
     std::vector<std::pair<CItem*, CItem*>> hardlinks;
     std::vector<CItem*> targets;
     // Choose a separate source within each hash group to preserve unrelated file contents.
-    for (const auto& group : CFileDupeControl::Get()->m_childTracker | std::views::values)
+    for (const auto& group : CFileDupeControl::Get()->GetDuplicateGroups())
     {
         CItem* source = nullptr;
         for (auto* item : selected)
@@ -1601,8 +1650,8 @@ void CWinDirStatModel::OnCreateHardlink()
         }
     }).ShowModal();
     if (!failures.empty())
-        CMessageBoxDlg::Show(GetLocalizedMenuText(IDS_MENU_CREATE_HARDLINK), failures, {}, false,
-            MB_OK | MB_ICONWARNING, GetMainWindow(), { 600, 400 });
+        CMessageBoxDlg::Show(GetLocalizedMenuText(IDS_MENU_CREATE_HARDLINK), std::move(failures),
+            {}, false, MB_OK | MB_ICONWARNING, GetMainWindow(), { 600, 400 });
 
     // Refresh the target item to reflect the change
     RefreshItem(selected);

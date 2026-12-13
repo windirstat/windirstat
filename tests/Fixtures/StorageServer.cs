@@ -62,9 +62,9 @@ public sealed class WdsStorageFixture
             ["unicode/café 雪.txt"] = 123, ["unicode/%23 &+.txt"] = 45, ["Case.txt"] = 7,
             ["case.txt"] = 9, ["empty.bin"] = 0, ["folder/item.txt"] = 17
         }) manifest.Add(entry.Key, entry.Value);
-        azureManifest = new(manifest, StringComparer.Ordinal);
         if (!s3)
         {
+            azureManifest = new(manifest, StringComparer.Ordinal);
             azureManifest.Add("folder/", 11);
             azureManifest.Add("prefix-only.bin", 31);
             azureManifest.Add("prefix-only/sub.txt", 13);
@@ -82,8 +82,9 @@ public sealed class WdsStorageFixture
         try
         {
             string endpoint = $"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
-            File.WriteAllText(readyFile + ".tmp", JsonSerializer.Serialize(new { endpoint }));
-            File.Move(readyFile + ".tmp", readyFile);
+            string pending = readyFile + ".tmp";
+            File.WriteAllText(pending, JsonSerializer.Serialize(new { endpoint }));
+            File.Move(pending, readyFile);
             while (true)
             {
                 var client = listener.AcceptTcpClient();
@@ -107,26 +108,26 @@ public sealed class WdsStorageFixture
                 while (true)
                 {
                     string first = await reader.ReadLineAsync(timeout.Token);
-                    if (first == null) return;
+                    if (first == null || first.Length > 32_768) return;
                     var line = first.Split(' ', 3);
-                    if (line.Length != 3 || first.Length > 32768) return;
+                    if (line.Length != 3) return;
                     var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     int bytes = first.Length;
                     while (!string.IsNullOrEmpty(first = await reader.ReadLineAsync(timeout.Token)))
                     {
                         bytes += first.Length;
-                        if (bytes > 65536 || !first.Contains(':')) return;
-                        var field = first.Split(':', 2);
-                        headers[field[0]] = field[1].Trim();
+                        int colon = first.IndexOf(':');
+                        if (bytes > 65_536 || colon < 0) return;
+                        headers[first[..colon]] = first[(colon + 1)..].Trim();
                     }
                     int length = headers.TryGetValue("Content-Length", out var value) ? int.Parse(value) : 0;
                     if (length < 0 || length > 4 * 1024 * 1024 || headers.ContainsKey("Transfer-Encoding")) return;
-                    var body = new char[length];
+                    var body = length == 0 ? Array.Empty<char>() : new char[length];
                     if (length > 0 && await reader.ReadBlockAsync(body.AsMemory(), timeout.Token) != length) return;
                     int question = line[1].IndexOf('?');
                     string path = question < 0 ? line[1] : line[1][..question];
                     string query = question < 0 ? "" : line[1][(question + 1)..];
-                    if (!path.StartsWith("/__", StringComparison.Ordinal) && storageConnection == 0)
+                    if (storageConnection == 0 && !path.StartsWith("/__", StringComparison.Ordinal))
                     {
                         storageConnection = Interlocked.Increment(ref storageConnections);
                         activeStorageConnections.TryAdd(storageConnection, 0);
@@ -182,7 +183,7 @@ public sealed class WdsStorageFixture
                 deleted = Interlocked.Read(ref deleted), deleteSlow = Interlocked.Read(ref deleteDelayed),
                 listings = Interlocked.Read(ref listings), flatListings = Interlocked.Read(ref flatListings),
                 batches = Interlocked.Read(ref batches), storageConnections = Interlocked.Read(ref storageConnections),
-                activeStorageConnections = activeStorageConnections.Keys.ToArray(),
+                activeStorageConnections = activeStorageConnections.Keys,
                 maxActiveDav = Interlocked.Read(ref maxActiveDav)
             });
             if (request.Path == "/__deletions")
@@ -191,20 +192,22 @@ public sealed class WdsStorageFixture
             }
             if (request.Path == "/__control")
             {
-                if (query.ContainsKey("slow")) slow = query["slow"] == "1";
-                if (query.ContainsKey("delete")) deleteMode = query["delete"];
-                if (query.ContainsKey("branch")) branchDenied = query["branch"] != "healthy";
+                if (query.TryGetValue("slow", out string delay)) slow = delay == "1";
+                if (query.TryGetValue("delete", out string deletion)) deleteMode = deletion;
+                if (query.TryGetValue("branch", out string branch)) branchDenied = branch != "healthy";
+                if (query.GetValueOrDefault("retry") == "reset") retried.Clear();
                 if (query.ContainsKey("parallel")) Interlocked.Exchange(ref maxActiveDav, 0);
-                if (query.GetValueOrDefault("seed") is "delete" or "late")
-                    await SeedDeletion(query["seed"] == "late");
+                string seed = query.GetValueOrDefault("seed");
+                if (seed is "delete" or "late") await SeedDeletion(seed == "late");
                 return Json(new { });
             }
         }
         bool dav = request.Method == "PROPFIND";
         if (s3)
         {
-            bool valid = SignatureValid(request) && (!(request.Path == "/windirstat-token" ||
-                request.Path.StartsWith("/windirstat-delete", StringComparison.Ordinal)) ||
+            bool requiresToken = request.Path == "/windirstat-token" ||
+                request.Path.StartsWith("/windirstat-delete", StringComparison.Ordinal);
+            bool valid = SignatureValid(request) && (!requiresToken ||
                 request.Headers.GetValueOrDefault("x-amz-security-token") == "temporary-test-token");
             if (valid) Interlocked.Increment(ref signed);
             else Interlocked.Increment(ref rejected);
@@ -229,20 +232,21 @@ public sealed class WdsStorageFixture
             var document = XDocument.Load(xmlReader);
             var keys = document.Root.Elements().Where(element => element.Name.LocalName == "Object")
                 .Select(element => element.Elements().Single(child => child.Name.LocalName == "Key").Value).ToArray();
-            if (keys.Length == 0 || keys.Length > 1000 || keys.Distinct(StringComparer.Ordinal).Count() != keys.Length)
+            if (keys.Length is 0 or > 1000 || keys.Distinct(StringComparer.Ordinal).Count() != keys.Length)
                 return new(400, "Invalid batch");
             var result = new StringBuilder("<DeleteResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">");
             for (int i = 0; i < keys.Length; ++i)
             {
                 if (deleteMode == "batch-partial" && i == 0)
                 {
-                    result.Append("<Error><Key>" + Xml(keys[i]) + "</Key><Code>AccessDenied</Code></Error>");
+                    result.Append("<Error><Key>").Append(Xml(keys[i]))
+                        .Append("</Key><Code>AccessDenied</Code></Error>");
                     continue;
                 }
                 lock (deletionManifest) deletionManifest.Remove(keys[i]);
                 Interlocked.Increment(ref deleted);
                 if (deleteMode == "batch-incomplete" && i == keys.Length - 1) continue;
-                result.Append("<Deleted><Key>" + Xml(keys[i]).Replace("\r", "&#13;") + "</Key></Deleted>");
+                result.Append("<Deleted><Key>").Append(Xml(keys[i]).Replace("\r", "&#13;")).Append("</Key></Deleted>");
             }
             return new(200, result.Append("</DeleteResult>").ToString());
         }
@@ -252,15 +256,16 @@ public sealed class WdsStorageFixture
             if (!s3) return new(207, "<d:multistatus xmlns:d=\"DAV:\"><d:response>" +
                 "<d:href>/delete-partial/locked/file.txt</d:href><d:status>HTTP/1.1 423 Locked</d:status>" +
                 "</d:response></d:multistatus>");
-            if (!request.Path.StartsWith("/windirstat-delete/", StringComparison.Ordinal)) return new(403, "");
-            if (deleteMode == "denied") return new(403, "");
+            const string bucket = "/windirstat-delete/";
+            if (deleteMode == "denied" || !request.Path.StartsWith(bucket, StringComparison.Ordinal))
+                return new(403, "");
             if (deleteMode == "slow")
             {
                 Interlocked.Increment(ref deleteDelayed);
                 await Task.Delay(15000);
                 return new(503, "");
             }
-            string key = Uri.UnescapeDataString(request.Path["/windirstat-delete/".Length..]);
+            string key = Uri.UnescapeDataString(request.Path[bucket.Length..]);
             lock (deletionManifest) deletionManifest.Remove(key);
             Interlocked.Increment(ref deleted);
             return new(204, "");
@@ -274,7 +279,8 @@ public sealed class WdsStorageFixture
         if (dav && request.Headers.GetValueOrDefault("Depth") is not ("0" or "1")) return new(400, "");
         Interlocked.Increment(ref listings);
         if (!query.ContainsKey("delimiter")) Interlocked.Increment(ref flatListings);
-        string mode = dav ? request.Path.Trim('/') : request.Path.Trim('/').Split('/')[^1];
+        string mode = request.Path.Trim('/');
+        if (!dav) mode = mode[(mode.LastIndexOf('/') + 1)..];
         if (s3) mode = mode.Replace("windirstat-", "", StringComparison.Ordinal);
         if (dav && mode.StartsWith("parallel", StringComparison.Ordinal))
         {
@@ -306,8 +312,7 @@ public sealed class WdsStorageFixture
         if (mode == "malformed") return new(dav ? 207 : 200, "<broken>");
         if (mode == "entities") return new(dav ? 207 : 200,
             "<!DOCTYPE x [<!ENTITY y SYSTEM \"file:///C:/Windows/win.ini\">]><x>&y;</x>");
-        string retryKey = s3 ? request.Path + "?" + request.RawQuery : mode + "|" + dav;
-        if (mode == "retry" && retried.TryAdd(retryKey, 0))
+        if (mode == "retry" && retried.TryAdd(s3 ? request.Path + "?" + request.RawQuery : mode + "|" + dav, 0))
         {
             Interlocked.Increment(ref retries);
             return new(503, "<Error><Code>SlowDown</Code></Error>");
@@ -323,7 +328,7 @@ public sealed class WdsStorageFixture
     private static Response Json(object value) => new(200, JsonSerializer.Serialize(value), "application/json");
     private static string Xml(string value) => SecurityElement.Escape(value);
     private static byte[] Hmac(byte[] key, string value) => HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(value));
-    private static string Hex(byte[] value) => Convert.ToHexString(value).ToLowerInvariant();
+    private static string Hex(byte[] value) => Convert.ToHexStringLower(value);
 
     private static bool SignatureValid(Request request)
     {
@@ -331,7 +336,7 @@ public sealed class WdsStorageFixture
         try
         {
             var authorization = request.Headers["Authorization"].Split(' ', 2);
-            var fields = authorization[1].Split(',').Select(part => part.Trim().Split('=', 2))
+            var fields = authorization[1].Split(',', StringSplitOptions.TrimEntries).Select(part => part.Split('=', 2))
                 .ToDictionary(part => part[0], part => part[1], StringComparer.Ordinal);
             var credential = fields["Credential"].Split('/');
             if (authorization[0] != "AWS4-HMAC-SHA256" || credential.Length != 5 || credential[0] != Access ||
@@ -341,11 +346,11 @@ public sealed class WdsStorageFixture
                 Regex.Replace(request.Headers[name].Trim(), @"\s+", " ") + "\n"));
             string canonical = string.Join("\n", request.Method, request.Path, request.RawQuery, headers,
                 signedHeaders, Hex(SHA256.HashData(request.Body)));
-            string scope = string.Join("/", credential.Skip(1));
+            string scope = string.Join("/", credential, 1, credential.Length - 1);
             string toSign = string.Join("\n", authorization[0], request.Headers["x-amz-date"], scope,
                 Hex(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))));
             byte[] key = Encoding.UTF8.GetBytes("AWS4" + Secret);
-            foreach (string part in credential.Skip(1)) key = Hmac(key, part);
+            foreach (string part in credential.AsSpan(1)) key = Hmac(key, part);
             return CryptographicOperations.FixedTimeEquals(Hmac(key, toSign),
                 Convert.FromHexString(fields["Signature"]));
         }
@@ -372,24 +377,27 @@ public sealed class WdsStorageFixture
             "</ListBucketResult>");
         string prefix = request.Query.GetValueOrDefault("prefix", "");
         string delimiter = request.Query.GetValueOrDefault("delimiter", "");
-        KeyValuePair<string, int>[] objects;
-        lock (deletionManifest) objects = (mode == "delete" ? deletionManifest : manifest).ToArray();
-        if (mode == "wide") objects = Enumerable.Range(0, 1000)
-            .Select(i => new KeyValuePair<string, int>($"dir-{i:0000}/file.txt", 1)).ToArray();
-        if (mode == "branch") objects = new[]
+        IEnumerable<KeyValuePair<string, int>> objects = manifest;
+        if (mode == "delete")
+        {
+            lock (deletionManifest) objects = deletionManifest.ToArray();
+        }
+        else if (mode == "wide") objects = Enumerable.Range(0, 1000)
+            .Select(i => new KeyValuePair<string, int>($"dir-{i:0000}/file.txt", 1));
+        else if (mode == "branch") objects = new[]
         {
             new KeyValuePair<string, int>("a-good/file.txt", 3),
             new KeyValuePair<string, int>("z-denied/file.txt", 5)
         };
-        var sizes = objects.ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
-        var entries = new SortedDictionary<string, bool>(StringComparer.Ordinal);
+        // A null size denotes a common prefix. Zero is a valid object size.
+        var entries = new SortedDictionary<string, int?>(StringComparer.Ordinal);
         foreach (var entry in objects)
         {
             if (!entry.Key.StartsWith(prefix, StringComparison.Ordinal)) continue;
             int slash = delimiter.Length == 0 ? -1 : entry.Key.IndexOf(delimiter, prefix.Length,
                 StringComparison.Ordinal);
-            if (slash < 0) entries[entry.Key] = false;
-            else entries[entry.Key[..(slash + delimiter.Length)]] = true;
+            if (slash < 0) entries[entry.Key] = entry.Value;
+            else entries[entry.Key[..(slash + delimiter.Length)]] = null;
         }
         string token = request.Query.GetValueOrDefault("continuation-token", "");
         int offset = token.Length == 0 ? 0 : int.Parse(Encoding.UTF8.GetString(Convert.FromBase64String(token)));
@@ -403,8 +411,8 @@ public sealed class WdsStorageFixture
             // S3 form-encodes listed keys, so a space arrives as a plus.
             string key = Xml(Uri.EscapeDataString(entry.Key).Replace("%20", "+"));
             string modified = entry.Key == "folder/visible.txt" ? "2026-07-01T00:00:00.000Z" : Modified;
-            if (entry.Value) xml.Append("<CommonPrefixes><Prefix>" + key + "</Prefix></CommonPrefixes>");
-            else xml.Append($"<Contents><Key>{key}</Key><Size>{sizes[entry.Key]}</Size>" +
+            if (entry.Value == null) xml.Append("<CommonPrefixes><Prefix>" + key + "</Prefix></CommonPrefixes>");
+            else xml.Append($"<Contents><Key>{key}</Key><Size>{entry.Value}</Size>" +
                 $"<LastModified>{modified}</LastModified></Contents>");
         }
         if (more)
@@ -511,7 +519,8 @@ public sealed class WdsStorageFixture
         return Parallel.ForEachAsync(objects, new ParallelOptions { MaxDegreeOfParallelism = 16 }, async (entry, _) =>
         {
             string name = string.Join("/", entry.Key.Split('/').Select(Uri.EscapeDataString));
-            byte[] data = Enumerable.Repeat((byte)'x', entry.Value).ToArray();
+            byte[] data = new byte[entry.Value];
+            Array.Fill(data, (byte)'x');
             await Put(client, azureContainer, name, data, true);
             if (includeDav(entry.Key)) await Put(client, dav, name, data, false);
         });
@@ -544,15 +553,17 @@ public sealed class WdsStorageFixture
     private async Task SeedDeletion(bool late)
     {
         // Keep mutable deletion data separate from the enumeration fixtures and seed real services through HTTP.
-        var objects = new SortedDictionary<string, int>(StringComparer.Ordinal)
+        var objects = late ? new SortedDictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["folder/after-scan.txt"] = 61
+        } : new SortedDictionary<string, int>(StringComparer.Ordinal)
         {
             ["Case.txt"] = 3, ["case.txt"] = 5, ["same"] = 7, ["same/child.txt"] = 13,
             ["unicode/café 雪.txt"] = 19, ["odd/%23 &+.txt"] = 29,
             ["folder/visible.txt"] = 31, ["folder/filtered.bin"] = 37, ["folder/nested/new.txt"] = 41,
             ["folderSibling.txt"] = 43, ["empty/member.txt"] = 47, ["keep.txt"] = 53
         };
-        if (late) objects = new(StringComparer.Ordinal) { ["folder/after-scan.txt"] = 61 };
-        else for (int i = 0; i < 1005; i++) objects.Add($"bulk/item-{i:0000}.bin", i % 17);
+        if (!late) for (int i = 0; i < 1005; i++) objects.Add($"bulk/item-{i:0000}.bin", i % 17);
         if (s3)
         {
             if (!late)

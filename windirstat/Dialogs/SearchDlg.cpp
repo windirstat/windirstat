@@ -9,14 +9,10 @@
 #include "FileSearchControl.h"
 #include "FileTabbedView.h"
 
-// SearchDlg dialog
-
-SearchDlg::SearchDlg(CWnd* pParent /*=nullptr*/)
+SearchDlg::SearchDlg(CWnd* pParent)
     : MessageTarget(IDD_SEARCH, COptions::SearchWindowRect.Ptr(), pParent)
 {
 }
-
-// SearchDlg message handlers
 
 bool SearchDlg::OnInitDialog()
 {
@@ -28,15 +24,21 @@ bool SearchDlg::OnInitDialog()
 
     ModifyStyle(0, WS_CLIPCHILDREN);
 
+    // Size the label column to the translated text using the dialog's label font.
     CClientDC dc(this);
-    const GdiObjectSelection font(&dc, GetDlgItem(IDC_SEARCH_SIZE_LABEL).GetFont());
-    const CRect labelRect = GetChildWindowRect(GetDlgItem(IDC_SEARCH_SIZE_LABEL).Handle());
+    const auto label = GetDlgItem(IDC_SEARCH_SIZE_LABEL);
+    const GdiObjectSelection font(&dc, label.GetFont());
+    const CRect labelRect = GetChildWindowRect(label.Handle());
     LONG labelWidth = 0;
     for (auto child = GetWindow(GW_CHILD); child != nullptr; child = child.GetWindow(GW_HWNDNEXT))
     {
         if (GetChildWindowRect(child.Handle()).right > labelRect.right) continue;
         std::wstring text = child.GetText();
-        if (!text.ends_with(L':')) child.SetText(text += L":");
+        if (!text.ends_with(L':'))
+        {
+            text += L':';
+            child.SetText(text);
+        }
         labelWidth = std::max(labelWidth, dc.GetTextExtent(text).cx);
     }
     const int shift = labelRect.Width() - labelWidth - ScaleForDpi(2);
@@ -50,33 +52,25 @@ bool SearchDlg::OnInitDialog()
     const CRect windowRect = GetWindowRect();
     SetWindowPos(nullptr, 0, 0, windowRect.Width() - shift, windowRect.Height(), SWP_NOMOVE | SWP_NOZORDER);
 
-    m_layout.AddControl(IDOK, 1, 1, 0, 0);
-    m_layout.AddControl(IDCANCEL, 1, 1, 0, 0);
-    m_layout.AddControl(IDC_SEARCH_TERM, 0, 0, 1, 0);
-    m_layout.AddControl(IDC_SEARCH_WHOLE_PHRASE, 0, 0, 1, 0);
-    m_layout.AddControl(IDC_SEARCH_REGEX, 0, 0, 1, 0);
-    m_layout.AddControl(IDC_SEARCH_CASE, 0, 0, 1, 0);
+    for (const int button : { IDOK, IDCANCEL }) m_layout.AddControl(button, 1, 1, 0, 0);
+    for (const int field : { IDC_SEARCH_TERM, IDC_SEARCH_WHOLE_PHRASE, IDC_SEARCH_REGEX, IDC_SEARCH_CASE })
+        m_layout.AddControl(field, 0, 0, 1, 0);
     for (const auto& [minimum, maximum, separator, units] : {
         std::array{ IDC_SEARCH_SIZE_MIN, IDC_SEARCH_SIZE_MAX, IDC_SEARCH_SIZE_SEPARATOR, IDC_SEARCH_SIZE_UNITS },
         std::array{ IDC_SEARCH_PHYSICAL_MIN, IDC_SEARCH_PHYSICAL_MAX,
             IDC_SEARCH_PHYSICAL_SEPARATOR, IDC_SEARCH_PHYSICAL_UNITS } })
     {
-        m_layout.AddControl(minimum, 0, 0, 0, 0);
-        m_layout.AddControl(separator, 0, 0, 0, 0);
-        m_layout.AddControl(maximum, 0, 0, 0, 0);
-        m_layout.AddControl(units, 0, 0, 0, 0);
+        for (const int id : { minimum, separator, maximum, units }) m_layout.AddControl(id, 0, 0, 0, 0);
         GetDlgItem(minimum).SendMessage(EM_SETCUEBANNER, true, L"0");
         GetDlgItem(maximum).SendMessage(EM_SETCUEBANNER, true, L"\u221E");
-        for (const auto& unit : GetSizeUnitLabels())
-            GetDlgItem(units).SendMessage(CB_ADDSTRING, 0, unit.c_str());
+        const auto combo = GetDlgItem(units);
+        for (const auto& unit : GetSizeUnitLabels()) combo.SendMessage(CB_ADDSTRING, 0, unit.c_str());
     }
     m_layout.AddControl(IDC_SEARCH_FILES, 1, 0, 0, 0);
     m_layout.AddControl(IDC_SEARCH_FOLDERS, 1, 0, 0, 0);
     m_layout.AddControl(IDC_SEARCH_OWNER, 0, 0, 1, 0);
 
-    const CSize minimumSize = GetWindowRect().Size();
-    m_minWidth = minimumSize.cx;
-    m_fixedHeight = minimumSize.cy;
+    m_minimumSize = GetWindowRect().Size();
     m_layout.OnInitDialog(true);
 
     const size_t historyLimit = static_cast<size_t>(COptions::SearchHistoryCount.Obj());
@@ -85,18 +79,19 @@ bool SearchDlg::OnInitDialog()
     for (const auto line : std::views::split(COptions::SearchHistory.Obj(), L'\n'))
     {
         if (m_searchHistory.size() >= historyLimit) break;
-        std::wstring term(std::from_range, line);
-        if (term.ends_with(L'\r')) term.pop_back();
+        std::wstring_view term(line);
+        if (term.ends_with(L'\r')) term.remove_suffix(1);
         auto flags = defaultFlags;
         if (term.size() >= 2 && term[0] == L'\x1F' && term[1] >= L'0' && term[1] <= L'7')
         {
             flags = term[1] - L'0';
-            term.erase(0, 2);
+            term.remove_prefix(2);
         }
-        if (term.empty() || std::ranges::find(m_searchHistory, term) != m_searchHistory.end()) continue;
-        m_searchTerm.SetItemData(m_searchTerm.AddString(term), flags);
-        m_searchHistory.push_back(std::move(term));
+        if (term.empty() || std::ranges::contains(m_searchHistory, term)) continue;
+        const auto& saved = m_searchHistory.emplace_back(term);
+        m_searchTerm.SetItemData(m_searchTerm.AddString(saved), flags);
     }
+    // Persist the bounded, deduplicated history before restoring the editable fields.
     SaveSearchHistory();
     SetText(IDC_SEARCH_TERM, COptions::SearchTerm.Obj());
     SetChecked(IDC_SEARCH_WHOLE_PHRASE, COptions::SearchWholePhrase);
@@ -120,7 +115,7 @@ bool SearchDlg::PreprocessMessage(MSG* pMsg)
 {
     if (const auto removed = RemoveSelectedHistoryEntry(pMsg, m_searchTerm, m_searchHistory))
     {
-        if (COptions::SearchTerm.Obj() == *removed) COptions::SearchTerm = std::wstring{};
+        if (COptions::SearchTerm.Obj() == *removed) COptions::SearchTerm.Obj().clear();
         SaveSearchHistory();
         OnSelectSearchTerm();
         return true;
@@ -141,12 +136,16 @@ bool SearchDlg::ReadCriteria(SearchCriteria& criteria) const
         .owner = GetText(IDC_SEARCH_OWNER)
     };
 
+    if (!criteria.includeFiles && !criteria.includeFolders) return false;
+
     const auto readBound = [this](const int controlId, const int unitsId, std::optional<ULONGLONG>& bound)
     {
-        const int shift = 10 * std::clamp<int>(GetComboSelection(unitsId), 0, 4);
-        const ULONGLONG maximum = std::numeric_limits<ULONGLONG>::max() >> shift;
         const std::wstring text = GetText(controlId);
         if (text.empty()) return true;
+
+        // Check against the largest value that can still be scaled to bytes.
+        const int shift = 10 * std::clamp(GetComboSelection(unitsId), 0, 4);
+        const ULONGLONG maximum = std::numeric_limits<ULONGLONG>::max() >> shift;
 
         ULONGLONG value = 0;
         for (const wchar_t character : text)
@@ -159,31 +158,32 @@ bool SearchDlg::ReadCriteria(SearchCriteria& criteria) const
         return true;
     };
 
-    return readBound(IDC_SEARCH_SIZE_MIN, IDC_SEARCH_SIZE_UNITS, criteria.sizeMinimum) &&
-        readBound(IDC_SEARCH_SIZE_MAX, IDC_SEARCH_SIZE_UNITS, criteria.sizeMaximum) &&
-        readBound(IDC_SEARCH_PHYSICAL_MIN, IDC_SEARCH_PHYSICAL_UNITS, criteria.physicalMinimum) &&
-        readBound(IDC_SEARCH_PHYSICAL_MAX, IDC_SEARCH_PHYSICAL_UNITS, criteria.physicalMaximum) &&
-        (!criteria.sizeMinimum || !criteria.sizeMaximum || *criteria.sizeMinimum <= *criteria.sizeMaximum) &&
-        (!criteria.physicalMinimum || !criteria.physicalMaximum || *criteria.physicalMinimum <= *criteria.physicalMaximum);
+    const auto readRange = [&](int minId, int maxId, int unitsId, auto& minimum, auto& maximum)
+    {
+        return readBound(minId, unitsId, minimum) && readBound(maxId, unitsId, maximum) &&
+            (!minimum || !maximum || *minimum <= *maximum);
+    };
+    return readRange(IDC_SEARCH_SIZE_MIN, IDC_SEARCH_SIZE_MAX, IDC_SEARCH_SIZE_UNITS,
+            criteria.sizeMinimum, criteria.sizeMaximum) &&
+        readRange(IDC_SEARCH_PHYSICAL_MIN, IDC_SEARCH_PHYSICAL_MAX, IDC_SEARCH_PHYSICAL_UNITS,
+            criteria.physicalMinimum, criteria.physicalMaximum) && criteria.CompilePattern();
 }
 
 void SearchDlg::OnBnClickedOk()
 {
     SearchCriteria criteria;
-    if (!ReadCriteria(criteria) || (!criteria.includeFiles && !criteria.includeFolders) ||
-        (CFileSearchControl::ComputeSearchRegex(criteria.term, criteria.caseSensitive,
-            criteria.regex).flags() & std::regex_constants::optimize) == 0) return;
+    if (!ReadCriteria(criteria)) return;
 
     COptions::SearchTerm = criteria.term;
     SaveSearchHistory(&criteria);
     COptions::SearchWholePhrase = criteria.wholePhrase;
     COptions::SearchCase = criteria.caseSensitive;
     COptions::SearchRegex = criteria.regex;
-    COptions::SearchSizeMinimum = GetText(IDC_SEARCH_SIZE_MIN);
-    COptions::SearchSizeMaximum = GetText(IDC_SEARCH_SIZE_MAX);
+    COptions::SearchSizeMinimum.Obj() = GetText(IDC_SEARCH_SIZE_MIN);
+    COptions::SearchSizeMaximum.Obj() = GetText(IDC_SEARCH_SIZE_MAX);
     COptions::SearchSizeUnits = std::clamp<int>(GetComboSelection(IDC_SEARCH_SIZE_UNITS), 0, 4);
-    COptions::SearchPhysicalMinimum = GetText(IDC_SEARCH_PHYSICAL_MIN);
-    COptions::SearchPhysicalMaximum = GetText(IDC_SEARCH_PHYSICAL_MAX);
+    COptions::SearchPhysicalMinimum.Obj() = GetText(IDC_SEARCH_PHYSICAL_MIN);
+    COptions::SearchPhysicalMaximum.Obj() = GetText(IDC_SEARCH_PHYSICAL_MAX);
     COptions::SearchPhysicalUnits = std::clamp<int>(GetComboSelection(IDC_SEARCH_PHYSICAL_UNITS), 0, 4);
     COptions::SearchIncludeFiles = criteria.includeFiles;
     COptions::SearchIncludeFolders = criteria.includeFolders;
@@ -192,30 +192,36 @@ void SearchDlg::OnBnClickedOk()
     CLayoutDialog::OnOK();
 
     // Process search request
-    CFileSearchControl::Get()->ProcessSearch(CWinDirStatModel::Get()->GetRootItem(), criteria);
+    CFileSearchControl::Get()->ProcessSearch(CWinDirStatModel::Get()->GetRootItem(), std::move(criteria));
 
-    // Switch focus to search results
-    const auto tabbedView = CMainFrame::Get()->GetFileTabbedView();
-    tabbedView->SetActiveTab(FileTab::Search);
+    CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Search);
 }
 
 void SearchDlg::SaveSearchHistory(const SearchCriteria* criteria) const
 {
-    // Prefix each term with U+001F and a digit: regex = 1, whole phrase = 2, case sensitive = 4.
-    const size_t historyLimit = static_cast<size_t>(COptions::SearchHistoryCount.Obj());
-    std::vector<std::wstring> history;
-    if (criteria != nullptr && !criteria->term.empty() && historyLimit > 0)
+    // Prefix each term with U+001F and the digit encoding its search flags.
+    auto& history = COptions::SearchHistory.Obj();
+    history.clear();
+    size_t remaining = static_cast<size_t>(COptions::SearchHistoryCount.Obj());
+    if (remaining == 0) return;
+
+    if (criteria != nullptr && !criteria->term.empty())
     {
         const int flags = CombineSearchFlags(criteria->regex, criteria->wholePhrase, criteria->caseSensitive);
-        history.push_back(std::format(L"\x1F{}{}", flags, criteria->term));
+        std::format_to(std::back_inserter(history), L"\x1F{}{}", flags, criteria->term);
+        --remaining;
     }
-    for (int i = 0; i < m_searchTerm.GetCount() && history.size() < historyLimit; ++i)
+
+    if (remaining == 0) return;
+    const int count = m_searchTerm.GetCount();
+    for (int i = 0; i < count && remaining > 0; ++i)
     {
-        const std::wstring term = m_searchTerm.GetItemText(i);
+        const auto term = m_searchTerm.GetItemText(i);
         if (criteria != nullptr && term == criteria->term) continue;
-        history.push_back(std::format(L"\x1F{}{}", m_searchTerm.GetItemData(i), term));
+        if (!history.empty()) history += L'\n';
+        std::format_to(std::back_inserter(history), L"\x1F{}{}", m_searchTerm.GetItemData(i), term);
+        --remaining;
     }
-    COptions::SearchHistory = JoinString(history, L'\n');
 }
 
 void SearchDlg::OnSelectSearchTerm()
@@ -234,14 +240,9 @@ void SearchDlg::OnSelectSearchTerm()
 
 void SearchDlg::OnChangeSearchTerm()
 {
-    const std::wstring searchTerm = GetText(IDC_SEARCH_TERM);
-    const bool searchRegex = IsChecked(IDC_SEARCH_REGEX);
-
-    // Auto-enable whole phrase search if * is present and not in regex mode
-    if (!searchRegex && searchTerm.contains(L'*'))
-    {
+    // A glob containing an asterisk defaults to whole-phrase matching.
+    if (!IsChecked(IDC_SEARCH_REGEX) && GetText(IDC_SEARCH_TERM).contains(L'*'))
         SetChecked(IDC_SEARCH_WHOLE_PHRASE, true);
-    }
 
     UpdateControlStatus();
 }
@@ -249,22 +250,14 @@ void SearchDlg::OnChangeSearchTerm()
 void SearchDlg::UpdateControlStatus()
 {
     SearchCriteria criteria;
-    const bool sizesValid = ReadCriteria(criteria);
-    const auto regexTest = CFileSearchControl::ComputeSearchRegex(
-        criteria.term, criteria.caseSensitive, criteria.regex);
-
-    // Excluding both files and folders would ask for nothing at all, so refuse that
-    // combination rather than running a search that cannot return anything
-    GetDlgItem(IDOK).EnableWindow(sizesValid && (criteria.includeFiles || criteria.includeFolders) &&
-        (regexTest.flags() & std::regex_constants::optimize) != 0);
+    GetDlgItem(IDOK).EnableWindow(ReadCriteria(criteria));
 }
 
 void SearchDlg::OnGetMinMaxInfo(MINMAXINFO* pMMI)
 {
-    if (pMMI != nullptr && m_fixedHeight > 0)
+    if (pMMI && m_minimumSize.cy > 0)
     {
-        pMMI->ptMinTrackSize.x = m_minWidth;
-        pMMI->ptMinTrackSize.y = m_fixedHeight;
-        pMMI->ptMaxTrackSize.y = m_fixedHeight;
+        pMMI->ptMinTrackSize = { m_minimumSize.cx, m_minimumSize.cy };
+        pMMI->ptMaxTrackSize.y = m_minimumSize.cy;
     }
 }

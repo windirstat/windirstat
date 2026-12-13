@@ -15,10 +15,12 @@ CPageAdvanced::CPageAdvanced() : MessageTarget(IDD, L"IDS_PAGE_ADVANCED_TITLE")
 void CPageAdvanced::InitializePage()
 {
     // Populate fixed choices in their persisted selection order.
+    const auto threadList = GetDlgItem(IDC_COMBO_THREADS);
     for (int threads = 1; threads <= MAX_SCANNING_THREADS; ++threads)
-        GetDlgItem(IDC_COMBO_THREADS).SendMessage(CB_ADDSTRING, 0, std::to_wstring(threads).c_str());
+        threadList.SendMessage(CB_ADDSTRING, 0, std::to_wstring(threads).c_str());
+    const auto hashList = GetDlgItem(IDC_HASH_ALGORITHM);
     for (const auto algorithm : { L"MD5", L"SHA1", L"SHA256", L"SHA384", L"SHA512", L"xxHash" })
-        GetDlgItem(IDC_HASH_ALGORITHM).SendMessage(CB_ADDSTRING, 0, algorithm);
+        hashList.SendMessage(CB_ADDSTRING, 0, algorithm);
 
     if (m_priorityCombo.SubclassDlgItem(IDC_PROCESS_PRIORITY, this))
         for (const auto& priority : SplitString(Localization::Lookup(IDS_PRIORITY_LEVELS), L','))
@@ -36,8 +38,9 @@ std::optional<CPropertyPage::ValidationError> CPageAdvanced::PrepareSettings()
     const auto& [largeFileCount, folderHistoryCount, priority, threads, fileHashAlgorithm] = *numbers;
     const auto checkboxes = ReadBinds(CheckboxBindings).value();
 
-    const bool refreshReparsepoints = BindsChanged(checkboxes, { &COptions::ExcludeJunctions,
-        &COptions::ExcludeSymbolicLinksDirectory, &COptions::ExcludeVolumeMountPoints, &COptions::ExcludeSymbolicLinksFile });
+    const bool refreshReparsepoints = BindsChanged(checkboxes, {
+        &COptions::ExcludeJunctions, &COptions::ExcludeSymbolicLinksDirectory,
+        &COptions::ExcludeVolumeMountPoints, &COptions::ExcludeSymbolicLinksFile });
     const bool refreshAll = BindsChanged(checkboxes, { &COptions::ExcludeHiddenDirectory,
         &COptions::ExcludeProtectedDirectory, &COptions::ExcludeDropboxIgnored,
         &COptions::ExcludeHiddenFile, &COptions::ExcludeProtectedFile, &COptions::ProcessHardlinks,
@@ -48,26 +51,21 @@ std::optional<CPropertyPage::ValidationError> CPageAdvanced::PrepareSettings()
     StageBinds(checkboxes);
     StageBinds(*numbers);
 
-    // Trim the folder history if needed
-    auto history = COptions::SelectDrivesFolder.Obj();
-    history.resize(std::min(static_cast<size_t>(folderHistoryCount.value), history.size()));
-    Stage(COptions::SelectDrivesFolder, std::move(history));
+    // Copy only the folder history entries that survive the new limit.
+    const auto& history = COptions::SelectDrivesFolder.Obj();
+    const auto count = std::min(static_cast<size_t>(folderHistoryCount.value), history.size());
+    Stage(COptions::SelectDrivesFolder, std::vector(history.begin(), history.begin() + count));
     StageEffect([priority = priority.value, refreshAll, refreshReparsepoints, refreshTop = largeFileCount.Changed()]
     {
         SetProcessPriority(priority);
 
-        if (refreshAll)
-        {
-            CWinDirStatModel::Get()->StartScan(
-                CWinDirStatModel::Get()->GetScanPathSpec());
-        }
-        else if (refreshReparsepoints)
-        {
-            CWinDirStatModel::Get()->RefreshReparsePointItems();
-        }
+        // A full scan already covers the reparse points.
+        auto* model = CWinDirStatModel::Get();
+        if (refreshAll) model->StartScan(model->GetScanPathSpec());
+        else if (refreshReparsepoints) model->RefreshReparsePointItems();
         if (refreshTop) CFileTopControl::Get()->SortItems();
 
-        CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_LIST_STYLE);
+        model->NotifyPanes(MODEL_CHANGE_LIST_STYLE);
     });
     return {};
 }

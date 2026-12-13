@@ -32,11 +32,12 @@ public:
 
     virtual bool FindNext() = 0;
     virtual bool FindFile(const CItem* item) = 0;
-    virtual inline DWORD GetAttributes() const = 0;
-    virtual inline ULONGLONG GetFileSizePhysical() const = 0;
-    virtual inline ULONGLONG GetFileSizeLogical() const = 0;
-    virtual inline FILETIME GetLastWriteTime() const = 0;
+    virtual DWORD GetAttributes() const = 0;
+    virtual ULONGLONG GetFileSizePhysical() const = 0;
+    virtual ULONGLONG GetFileSizeLogical() const = 0;
+    virtual FILETIME GetLastWriteTime() const = 0;
     virtual std::wstring GetFilePath() const = 0;
+    // The name view belongs to the current record and may expire when enumeration advances.
     virtual std::wstring_view GetFileName() const = 0;
     virtual std::wstring GetShellPath() const { return {}; }
     virtual PCIDLIST_ABSOLUTE GetShellPidl() const { return nullptr; }
@@ -72,7 +73,7 @@ public:
         return (GetAttributes() & protect) == protect;
     }
 
-    virtual std::wstring GetFilePathLong() const
+    std::wstring GetFilePathLong() const
     {
         return MakeLongPathCompatible(GetFilePath());
     }
@@ -81,11 +82,12 @@ public:
     {
         if (path.size() >= 3 && path[1] == L':' && path[2] == L'\\') return s_longPath.data() + path;
         if (path.starts_with(L"\\\\?")) return path;
-        if (path.starts_with(L"\\\\")) return s_longUNCPath.data() + path.substr(2);
+        if (path.starts_with(L"\\\\")) return std::wstring(s_longUNCPath).append(path, 2);
         return path;
     }
 
-    using REPARSE_DATA_BUFFER = struct REPARSE_DATA_BUFFER {
+    struct REPARSE_DATA_BUFFER
+    {
         ULONG  ReparseTag;
         USHORT ReparseDataLength;
         USHORT Reserved;
@@ -98,25 +100,19 @@ public:
 
     static bool IsMountPoint(REPARSE_DATA_BUFFER & reparseBuffer)
     {
-        if (reparseBuffer.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT)
-        {
-            const auto path = ByteOffset<WCHAR>(reparseBuffer.PathBuffer, reparseBuffer.SubstituteNameOffset);
-            if (constexpr auto volumeIdentifier = LR"(\??\Volume)";
-                reparseBuffer.SubstituteNameLength / sizeof(WCHAR) >= wcslen(volumeIdentifier) &&
-                _wcsnicmp(path, volumeIdentifier, wcslen(volumeIdentifier)) == 0)
-            {
-                return true;
-            }
-        }
+        if (reparseBuffer.ReparseTag != IO_REPARSE_TAG_MOUNT_POINT) return false;
 
-        return false;
+        constexpr std::wstring_view volumePrefix = LR"(\??\Volume)";
+        if (reparseBuffer.SubstituteNameLength / sizeof(WCHAR) < volumePrefix.size()) return false;
+        const auto path = ByteOffset<WCHAR>(reparseBuffer.PathBuffer, reparseBuffer.SubstituteNameOffset);
+        return _wcsnicmp(path, volumePrefix.data(), volumePrefix.size()) == 0;
     }
 
     bool RequiresBasicEnumeration() const
     {
-        return GetReparseTag() == IO_REPARSE_TAG_MOUNT_POINT ||
-            GetReparseTag() == IO_REPARSE_TAG_SYMLINK ||
-            GetReparseTag() == IO_REPARSE_TAG_JUNCTION_POINT;
+        const DWORD tag = GetReparseTag();
+        return tag == IO_REPARSE_TAG_MOUNT_POINT || tag == IO_REPARSE_TAG_SYMLINK ||
+            tag == IO_REPARSE_TAG_JUNCTION_POINT;
     }
 
     static bool IsJunction(REPARSE_DATA_BUFFER& reparseBuffer)

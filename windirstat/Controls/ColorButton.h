@@ -10,16 +10,8 @@
 
 constexpr auto COLBN_CHANGED = 0x87;
 
-//
-// CColorButton. A Pushbutton which allows the user to choose a color and
-// shows this color on its surface.
-//
-// In the resource editor, the button should be set to "right align text",
-// as the color will be shown in the left third.
-//
-// When the user chooses a color, the parent is notified via WM_NOTIFY
-// and the notification code COLBN_CHANGED.
-//
+// Right-align the label to leave the left third of the button for the color preview.
+// Accepting the color picker sends COLBN_CHANGED to the parent via WM_NOTIFY.
 class CColorButton final : public MessageTarget<CColorButton, CButton>
 {
 public:
@@ -31,15 +23,12 @@ private:
     class CPreview final : public MessageTarget<CPreview, CWnd>
     {
     public:
-        CPreview() = default;
         COLORREF GetColor() const { return m_color; }
         void SetColor(COLORREF color);
+        static std::span<const RouteEntry> Routes();
 
     private:
         COLORREF m_color = 0;
-
-    public:
-        static std::span<const RouteEntry> Routes();
 
     protected:
         void OnPaint();

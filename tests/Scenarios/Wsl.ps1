@@ -86,7 +86,7 @@ function Test-WslScan {
     $allocated = ($files.Keys | ForEach-Object { [long]$rows[$_].'Physical Size' } | Measure-Object -Sum).Sum
     Assert-Equal ([long]$rows[''].'Physical Size') ([long]$allocated) 'The root totals the allocation of its files'
     Assert-Equal ([long]$rows[''].Files) ([long]$files.Count) 'The root counts every file once'
-    Assert-Equal ([string]$rows[''].ScanOutcome) 'complete' 'The helper scan completes'
+    Assert-True (-not (Test-ReportIncomplete $rows[''])) 'The helper scan completes'
 
     # Inodes from different filesystems can coincide, including files mounted inside the scanned tree.
     Add-Cleanup 'Unmount the WSL file fixtures' {
@@ -283,7 +283,7 @@ SH
             $share = "\\wsl.localhost\$distro"
             $diskRows = Read-ScanReport $report
             $distroRow = $diskRows | Where-Object Name -eq $share
-            Assert-True ($probe.ExitCode -ne 0 -and $distroRow -and $distroRow.ScanOutcome -eq 'enumeration-error') `
+            Assert-True ($probe.ExitCode -ne 0 -and $distroRow -and (Test-ReportIncomplete $distroRow)) `
                 'A virtual disk that the helper cannot list is reported as incomplete'
             Assert-Sequence @($diskRows | Where-Object { $_.Name.StartsWith($share + '\') } | ForEach-Object Name) `
                 @("$share\<Unused Virtual Disk Space>") `
@@ -311,8 +311,8 @@ touch "$1/native"
         Assert-Equal ([long]$failed[0].'Physical Size') 65536L 'A failed refresh does not count shared blocks twice'
         Assert-True (Test-ReportIncomplete $failed[0]) `
             'The failed refresh leaves the tree incomplete'
-        Assert-Equal ([string]@($failed | Where-Object Name -EQ ($fixture.Windows + '\links\a'))[0].ScanOutcome) `
-            'enumeration-error' 'The native branch reports its helper failure'
+        $branch = $failed | Where-Object Name -EQ ($fixture.Windows + '\links\a')
+        Assert-True (Test-ReportIncomplete $branch) 'The helper failure marks the native branch incomplete'
 
         Invoke-WslRoot $distro 'PATH=/usr/bin:/bin touch "$1/native"' @($fixture.Linux) | Out-Null
         Invoke-AppCommand $linked 'ID_REFRESH_SELECTED' -Wait
@@ -375,7 +375,7 @@ function Test-WslHostCleanup {
         }
     }
     $snapshot = Join-Path $Context.Root 'wsl-host.csv'
-    $rows | Export-Csv -LiteralPath $snapshot -NoTypeInformation -Encoding utf8
+    $rows | Export-Csv -LiteralPath $snapshot -Encoding utf8
     $app = Start-TestApp -Runner $runner -Report $snapshot -Roots @($root)
     $list = Get-AppList $app -AllFiles
     Expand-AppDirectory $app $list $share 'guest-empty'
@@ -387,7 +387,7 @@ function Test-WslHostCleanup {
 }
 
 Register-Scenario wsl.host-cleanup Wsl 'Host cleanup offers no directories inside a virtual disk' `
-    Test-WslHostCleanup -Tags Desktop,Filesystem -Requires Windows,Desktop
+    Test-WslHostCleanup -Tags Filesystem -Requires Windows,Desktop
 
 function Test-WslDiskScan {
     param($Context, $Case)
@@ -496,7 +496,7 @@ function Test-WslDiskCleanup {
     $index = [Array]::IndexOf($rows, $row)
     $rows = @($rows[0..$index]) + $content + @($rows | Select-Object -Skip ($index + 1))
     $snapshot = Join-Path $Context.Root 'virtual-disk.csv'
-    $rows | Export-Csv -LiteralPath $snapshot -NoTypeInformation -Encoding utf8
+    $rows | Export-Csv -LiteralPath $snapshot -Encoding utf8
     $app = Start-TestApp -Runner $runner -Report $snapshot -Roots @($root)
     $list = Get-AppList $app -AllFiles
     Expand-AppDirectory $app $list 'holder' $share
@@ -510,13 +510,13 @@ Register-Scenario wsl.scan Wsl 'The WSL helper retries noexec storage and lists 
 Register-Scenario wsl.refresh Wsl 'Refreshing a WSL folder lists it again through the helper' `
     Test-WslRefresh -Tags Wsl,Persistence -Requires Windows,Wsl,NativeLists
 Register-Scenario wsl.hardlinks Wsl 'Filtering and partial refresh count WSL hardlinks once' `
-    Test-WslHardlinks -Tags Wsl,Desktop,Persistence -Requires Windows,Wsl,Desktop
+    Test-WslHardlinks -Tags Wsl,Persistence -Requires Windows,Wsl,Desktop
 Register-Scenario wsl.interruption Wsl 'Silent WSL helpers and error output do not block pause or stop' `
-    Test-WslInterruption -Tags Wsl,Desktop,Race -Requires Windows,Wsl,Desktop
+    Test-WslInterruption -Tags Wsl,Race -Requires Windows,Wsl,Desktop
 Register-Scenario wsl.disk-cleanup Wsl 'Emptying a host folder preserves a disk represented by a guest tree' `
-    Test-WslDiskCleanup -Tags Desktop,Filesystem -Requires Windows,Desktop
+    Test-WslDiskCleanup -Tags Filesystem -Requires Windows,Desktop
 Register-Scenario wsl.disk Wsl 'A running distribution''s disk is listed as its files and reopens from a report' `
-    Test-WslDiskScan -Tags Wsl,Desktop,Persistence,External -Requires Windows,Wsl,Desktop
+    Test-WslDiskScan -Tags Wsl,Persistence,External -Requires Windows,Wsl,Desktop
 Register-Scenario wsl.runner Wsl 'The WSL runners preserve concurrent streams, deep paths, and cleanup' `
     Test-WslRunnerChecks -Tags Wsl,External -Requires Windows,Wsl
 
@@ -590,4 +590,4 @@ head -c 31 /dev/zero > "$1/paths/a/same.bin"
 }
 
 Register-Scenario wsl.paths Wsl 'Case-only Linux roots survive selection, report loading, and search refresh' `
-    Test-WslCaseSensitivePaths -Tags Wsl,Desktop,Persistence -Requires Windows,Desktop,Wsl
+    Test-WslCaseSensitivePaths -Tags Wsl,Persistence -Requires Windows,Desktop,Wsl

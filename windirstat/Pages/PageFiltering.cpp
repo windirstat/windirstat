@@ -25,10 +25,11 @@ void CPageFiltering::InitializePage()
     m_ctrlFilteringIncludeDirs.SubclassDlgItem(IDC_FILTERING_INCLUDE_DIRS, this);
 
     for (const auto& label : GetSizeUnitLabels()) m_ctlFilteringSizeUnits.AddString(label);
-    m_ctlFilteringSizeComparison.AddString(L"<");
-    m_ctlFilteringSizeComparison.AddString(L">");
-    m_ctlFilteringMaxAgeComparison.AddString(L"<");
-    m_ctlFilteringMaxAgeComparison.AddString(L">");
+    for (auto* combo : { &m_ctlFilteringSizeComparison, &m_ctlFilteringMaxAgeComparison })
+    {
+        combo->AddString(L"<");
+        combo->AddString(L">");
+    }
 
     SetText(IDC_FILTERING_SIZE_MIN, std::to_wstring(COptions::FilteringSizeMinimum));
     SetComboSelection(IDC_FILTERING_MIN_UNITS, COptions::FilteringSizeUnits);
@@ -47,20 +48,17 @@ void CPageFiltering::InitializePage()
 
 void CPageFiltering::AdjustControls()
 {
-    // Apply dark mode to this property page AFTER controls are initialized
-    if (DarkMode::IsDarkModeActive())
+    // Subclassed filter controls need their own dark theme after initialization.
+    if (!DarkMode::IsDarkModeActive()) return;
+
+    CSettingsPage::AdjustControls();
+    DarkMode::AdjustControls(m_ctlFilteringSizeComparison.Handle());
+    DarkMode::AdjustControls(m_ctlFilteringMaxAgeComparison.Handle());
+    for (auto* edit : { &m_ctrlFilteringExcludeDirs, &m_ctrlFilteringExcludeFiles,
+        &m_ctrlFilteringIncludeDirs, &m_ctrlFilteringIncludeFiles })
     {
-        CSettingsPage::AdjustControls();
-        DarkMode::AdjustControls(m_ctlFilteringSizeComparison.Handle());
-        DarkMode::AdjustControls(m_ctlFilteringMaxAgeComparison.Handle());
-        DarkMode::AdjustControls(m_ctrlFilteringExcludeDirs.Handle());
-        DarkMode::AdjustControls(m_ctrlFilteringExcludeFiles.Handle());
-        DarkMode::AdjustControls(m_ctrlFilteringIncludeDirs.Handle());
-        DarkMode::AdjustControls(m_ctrlFilteringIncludeFiles.Handle());
-        m_ctrlFilteringExcludeDirs.Invalidate();
-        m_ctrlFilteringExcludeFiles.Invalidate();
-        m_ctrlFilteringIncludeDirs.Invalidate();
-        m_ctrlFilteringIncludeFiles.Invalidate();
+        DarkMode::AdjustControls(edit->Handle());
+        edit->Invalidate();
     }
 }
 
@@ -72,6 +70,8 @@ void CPageFiltering::SetToolTips()
         else m_toolTip.AddTool(control, text);
     };
     const bool useRegex = IsChecked(IDC_FILTERING_USE_REGEX);
+    if (IsInitialized() && m_toolTipsUseRegex == useRegex) return;
+    m_toolTipsUseRegex = useRegex;
     const std::wstring tip = Localization::Lookup(IDS_PAGE_FILTERING_TOOLTIP_PREFIX) + L"\n\n";
     const std::wstring dirs = tip + Localization::LookupNeutral(useRegex
         ? IDS_FILTER_EXAMPLE_DIRS_REGEX : IDS_FILTER_EXAMPLE_DIRS);
@@ -91,9 +91,11 @@ std::optional<CPropertyPage::ValidationError> CPageFiltering::PrepareSettings()
     if (auto error = ReadSelection(IDC_FILTERING_MIN_UNITS, filteringSizeUnits, 0, 4)) return error;
     if (auto error = ReadSelection(IDC_FILTERING_SIZE_COMPARISON, filteringSizeComparison, 0, 1)) return error;
     if (auto error = ReadSelection(IDC_FILTERING_MAX_AGE_COMPARISON, filteringMaxAgeComparison, 0, 1)) return error;
+    // Bound both inputs before converting units to bytes and days to a FILETIME cutoff.
     const int maximumSize = static_cast<int>(std::min<ULONGLONG>(INT_MAX,
         ULLONG_MAX >> (10 * filteringSizeUnits)));
-    const int maximumAge = static_cast<int>(std::bit_cast<ULONGLONG>(CurrentSystemFileTime()) / 864'000'000'000ULL);
+    const auto now = std::bit_cast<ULONGLONG>(CurrentSystemFileTime());
+    const int maximumAge = static_cast<int>(now / wds::FileTimeTicksPerDay);
     if (auto error = ReadInteger(IDC_FILTERING_SIZE_MIN, filteringSizeMinimum, 0, maximumSize)) return error;
     if (auto error = ReadInteger(IDC_FILTERING_MAX_AGE_DAYS, filteringMaxAgeDays, 0, maximumAge)) return error;
     const bool filteringUseRegex = IsChecked(IDC_FILTERING_USE_REGEX);
@@ -105,20 +107,19 @@ std::optional<CPropertyPage::ValidationError> CPageFiltering::PrepareSettings()
         const bool pathFilter = &pattern.setting == &COptions::FilteringExcludeDirs ||
             &pattern.setting == &COptions::FilteringIncludeDirs;
         if (auto invalid = CFiltering::ValidateFilters(pattern.value, filteringUseRegex, pathFilter))
-            return ValidationError{ ::GetDlgItem(Handle(), pattern.setting.Bind().controlId),
+            return ValidationError{ GetDlgItem(pattern.setting.Bind().controlId).Handle(),
                 Localization::Lookup(IDS_PAGE_FILTERING_INVALID_FILTER) + L" " + *invalid };
         patternsChanged |= pattern.Changed();
     }
 
-    const bool refreshAll = COptions::FilteringSizeMinimum != filteringSizeMinimum ||
+    m_filtersChanged = COptions::FilteringSizeMinimum != filteringSizeMinimum ||
         COptions::FilteringSizeUnits != filteringSizeUnits ||
         COptions::FilteringUseRegex != filteringUseRegex ||
         COptions::FilteringMaxAgeDays != filteringMaxAgeDays ||
         COptions::FilteringSizeComparison != filteringSizeComparison ||
         COptions::FilteringMaxAgeComparison != filteringMaxAgeComparison || patternsChanged;
 
-    if (!refreshAll) return {};
-    m_filtersChanged = true;
+    if (!m_filtersChanged) return {};
 
     Stage(COptions::FilteringSizeMinimum, filteringSizeMinimum);
     Stage(COptions::FilteringSizeUnits, filteringSizeUnits);
@@ -131,11 +132,9 @@ std::optional<CPropertyPage::ValidationError> CPageFiltering::PrepareSettings()
     {
         CFiltering::CompileFilters();
 
-        if (refresh)
-        {
-            CWinDirStatModel::Get()->StartScan(
-                CWinDirStatModel::Get()->GetScanPathSpec());
-        }
+        if (!refresh) return;
+        auto* model = CWinDirStatModel::Get();
+        model->StartScan(model->GetScanPathSpec());
     });
     return {};
 }
@@ -147,9 +146,7 @@ void CPageFiltering::BeforeApply()
 
 void CPageFiltering::OnSettingChanged()
 {
-    if (!IsInitialized())
-        return;
-
+    if (!IsInitialized()) return;
     SetModified();
     SetToolTips();
 }

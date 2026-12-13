@@ -68,8 +68,7 @@ void CGraphView::PaintEmptyView(CDC* pDC)
 
 bool CGraphView::IsReadyToDraw() const
 {
-    const CItem* root = CWinDirStatModel::Get()->GetRootItem();
-    return root != nullptr && root->IsDone() && !m_drawingSuspended;
+    return !m_drawingSuspended && CWinDirStatModel::Get()->IsRootDone();
 }
 
 bool CGraphView::PrepareDrawing(CDC* /*pDC*/, CRect& rect)
@@ -106,7 +105,8 @@ void CGraphView::OnDraw(CDC* pDC)
     if (!IsDrawn())
     {
         CWaitCursor waitCursor;
-        if (m_dimmed.m_hObject != nullptr && m_dimmedSize == rect.Size())
+        const CSize size = rect.Size();
+        if (m_dimmed && m_dimmedSize == size)
         {
             // Rendering is synchronous, so the dimmed bitmap can be recycled
             // instead of briefly retaining two full-window device bitmaps.
@@ -119,7 +119,7 @@ void CGraphView::OnDraw(CDC* pDC)
             // differently sized replacement.
             m_dimmed.Reset();
             m_dimmedSize = { 0, 0 };
-            if (!CreateRenderBitmap(pDC, rect.Size()))
+            if (!CreateRenderBitmap(pDC, size))
             {
                 DiscardRenderCache();
                 pDC->FillSolidRect(rect, GetBackgroundColor());
@@ -131,11 +131,15 @@ void CGraphView::OnDraw(CDC* pDC)
         if (m_zoomFolder != nullptr && !m_zoomBefore.IsEmpty())
             m_zoomPreview.CreateCompatible(pDC, rect.Width(), rect.Height());
         {
-            CDC previewDc(pDC);
             const GdiObjectSelection selectBitmap(&memoryDc, &m_bitmap);
-            const GdiObjectSelection selectPreview(&previewDc, &m_zoomPreview);
-            previewDc.FillSolidRect(rect, GetBackgroundColor());
-            RenderVisualization(&memoryDc, rect, m_zoomPreview ? &previewDc : nullptr);
+            if (m_zoomPreview)
+            {
+                CDC previewDc(pDC);
+                const GdiObjectSelection selectPreview(&previewDc, &m_zoomPreview);
+                previewDc.FillSolidRect(rect, GetBackgroundColor());
+                RenderVisualization(&memoryDc, rect, &previewDc);
+            }
+            else RenderVisualization(&memoryDc, rect, nullptr);
         }
         m_dimmed.Reset();
         m_dimmedSize = { 0, 0 };
@@ -165,7 +169,7 @@ void CGraphView::OnDraw(CDC* pDC)
 
 bool CGraphView::DrawDimmedView(CDC* pDC)
 {
-    if (m_dimmed.m_hObject == nullptr) return false;
+    if (!m_dimmed) return false;
 
     const CRect clientRect = GetClientRect();
     CDC memoryDc(pDC);
@@ -189,6 +193,7 @@ bool CGraphView::DrawDimmedView(CDC* pDC)
     {
         CRect fill = clientRect;
         fill.top += m_dimmedSize.cy;
+        fill.right = std::min<LONG>(fill.right, fill.left + m_dimmedSize.cx);
         pDC->FillSolidRect(fill, GetBackgroundColor());
     }
     return true;
@@ -216,8 +221,8 @@ void CGraphView::DrawHighlights(CDC* pDC)
 
 bool CGraphView::IsExtensionHighlighted(const CItem* item)
 {
-    const CWinDirStatModel* model = CWinDirStatModel::Get();
     if (!item->TmiIsLeaf()) return false;
+    const auto* model = CWinDirStatModel::Get();
 
     if (model->IsHighlightUnregistered())
     {
@@ -245,10 +250,12 @@ void CGraphView::RenderHighlightRectangle(CDC* pDC, CRect rect, const bool hover
         return;
     }
     const int thickness = (hover ? 1 : 2) * scale;
+    const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+    const COLORREF outer = hover ? color : CColorSpace::GetContrastingColor(color);
     for (int inset = 0; inset < thickness && !rect.IsEmpty(); ++inset)
     {
-        pDC->SetDCBrushColor(!hover && inset < scale ? CColorSpace::GetContrastingColor(color) : color);
-        FrameRect(pDC->Handle(), &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+        pDC->SetDCBrushColor(inset < scale ? outer : color);
+        FrameRect(pDC->Handle(), &rect, brush);
         rect.Deflate(1, 1);
     }
 }
@@ -258,8 +265,7 @@ CItem* CGraphView::ResolveItemAtPoint(CPoint point, const bool isScreenCoords)
     // The layout does not match the pixels on screen until a zoomed folder has moved
     if (m_zoomBitmap) return nullptr;
 
-    const CItem* root = CWinDirStatModel::Get()->GetRootItem();
-    if (root == nullptr || !root->IsDone() || !HasValidLayout()) return nullptr;
+    if (!CWinDirStatModel::Get()->IsRootDone() || !HasValidLayout()) return nullptr;
 
     if (isScreenCoords) point = ToClient(point);
     if (!GetClientRect().Contains(point)) return nullptr;
@@ -299,11 +305,9 @@ void CGraphView::DrillDown(CItem* item)
 {
     ClearHover();
     CWinDirStatModel* model = CWinDirStatModel::Get();
-    CItem* target = item == model->GetZoomItem()
-        ? model->GetRootItem()
-        : (item->IsTypeOrFlag(IT_FILE) ? item->GetParent() : item);
-
-    if (target != nullptr && target != model->GetZoomItem()) model->SetZoomItem(target);
+    const CItem* zoom = model->GetZoomItem();
+    CItem* target = item == zoom ? model->GetRootItem() : (item->IsTypeOrFlag(IT_FILE) ? item->GetParent() : item);
+    if (target && target != zoom) model->SetZoomItem(target);
 }
 
 void CGraphView::OnMButtonDown(UINT /*nFlags*/, const CPoint point)
@@ -322,7 +326,7 @@ void CGraphView::Inactivate(const bool clearLayout)
     ClearHover();
     CancelZoomTransition();
     if (clearLayout) ClearVisualizationLayout();
-    if (m_bitmap.m_hObject == nullptr) return;
+    if (!IsDrawn()) return;
 
     m_dimmed.Reset();
     m_dimmed.Attach(m_bitmap.Detach());
@@ -332,12 +336,7 @@ void CGraphView::Inactivate(const bool clearLayout)
     CDC memoryDc(&dc);
     if (!memoryDc) return;
     GdiObjectSelection selectBitmap(&memoryDc, &m_dimmed);
-    constexpr BLENDFUNCTION blendFunction{
-        .BlendOp = AC_SRC_OVER,
-        .BlendFlags = 0,
-        .SourceConstantAlpha = 175,
-        .AlphaFormat = 0,
-    };
+    constexpr BLENDFUNCTION blendFunction{ .BlendOp = AC_SRC_OVER, .SourceConstantAlpha = 175 };
     memoryDc.FillSolidRect(CRect(0, 0, m_dimmedSize.cx, m_dimmedSize.cy), GetBackgroundColor());
     memoryDc.AlphaBlend(0, 0, m_dimmedSize.cx, m_dimmedSize.cy, &dc,
         0, 0, m_dimmedSize.cx, m_dimmedSize.cy, blendFunction);
@@ -379,10 +378,7 @@ void CGraphView::OnUpdate(CWnd* sender, const MODEL_CHANGE change, CItem* item)
     {
     case MODEL_CHANGE_NEW_ROOT:
         EmptyView();
-        CWinDirStatPane::OnUpdate(sender, change, item);
-        CMainFrame::Get()->UpdatePaneText();
-        break;
-
+        [[fallthrough]];
     case MODEL_CHANGE_SELECTION_ACTION:
     case MODEL_CHANGE_SELECTION_REFRESH:
     case MODEL_CHANGE_SELECTION_STYLE:
@@ -406,26 +402,29 @@ void CGraphView::OnUpdate(CWnd* sender, const MODEL_CHANGE change, CItem* item)
 
 void CGraphView::OnVisualizationChanged(const MODEL_CHANGE change, const CItem* previousZoom)
 {
-    ResetInputState();
     if (!IsWindowVisible())
     {
         TrimRenderCache();
         return;
     }
+    ResetInputState();
     if (change == MODEL_CHANGE_ZOOM && StartZoomTransition(previousZoom)) DiscardRenderCache();
     else Inactivate(!CanReuseVisualizationLayout(change));
 }
 
 bool CGraphView::StartZoomTransition(const CItem* previousZoom)
 {
-    // Remote sessions without animation clear the Windows setting, and SystemStatusFlag reports battery saver
+    if (!COptions::GraphViewZoomAnimation || !IsDrawn()) return false;
+    const CItem* zoom = CWinDirStatModel::Get()->GetZoomItem();
+    if (previousZoom == zoom) return false;
+
+    // Respect the system animation setting and battery saver.
     BOOL animationsEnabled = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animationsEnabled, 0);
+    if (!animationsEnabled) return false;
     SYSTEM_POWER_STATUS power{};
     GetSystemPowerStatus(&power);
-    const CItem* zoom = CWinDirStatModel::Get()->GetZoomItem();
-    if (!COptions::GraphViewZoomAnimation || !animationsEnabled || power.SystemStatusFlag != 0 ||
-        !IsDrawn() || previousZoom == zoom || SetTimer(ZoomTimerId, 15) == 0) return false;
+    if (power.SystemStatusFlag != 0 || SetTimer(ZoomTimerId, 15) == 0) return false;
 
     // Keep the old graph and locate the zoomed folder in it
     m_zoomingIn = previousZoom->IsAncestorOf(zoom);
@@ -442,8 +441,12 @@ bool CGraphView::StartZoomTransition(const CItem* previousZoom)
 CRect CGraphView::GetZoomRect(const CItem* item) const
 {
     const CItem* drawn = item;
-    while (drawn != nullptr && GetTransitionRect(drawn).IsEmpty()) drawn = drawn->GetParent();
     CRect rect = GetTransitionRect(drawn);
+    while (drawn && rect.IsEmpty())
+    {
+        drawn = drawn->GetParent();
+        rect = GetTransitionRect(drawn);
+    }
 
     // Children are sorted by size, so an item too small to be drawn is at the end of its closest drawn parent
     if (drawn != item && drawn != nullptr)
@@ -519,7 +522,8 @@ void CGraphView::DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect)
     CRect graph = GetTransitionRect(CWinDirStatModel::Get()->GetZoomItem());
     CRect source = m_zoomAfter;
     CRect target = lerp(m_zoomBefore, m_zoomAfter);
-    if (StacksChildren())
+    const bool stacked = StacksChildren();
+    if (stacked)
     {
         source.top = 0;
         graph.bottom = source.bottom = rect.bottom;
@@ -541,7 +545,7 @@ void CGraphView::DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect)
         DrawHighlights(pDC);
         return;
     }
-    if (StacksChildren()) pDC->IntersectClipRect(graph);
+    if (stacked) pDC->IntersectClipRect(graph);
     RenderHighlightRectangle(pDC, lerp(m_highlightBefore, m_highlightAfter));
 }
 
@@ -591,9 +595,7 @@ HoverInfo CGraphView::GetHoverInfo() const
 
 void CGraphView::ClearHover()
 {
-    const bool hadHover = m_hoverItem != nullptr;
-    m_hoverItem = nullptr;
-    if (hadHover && Handle() != nullptr) Invalidate(false);
+    if (std::exchange(m_hoverItem, nullptr) && Handle()) Invalidate(false);
     if (UpdateHoverDetails(nullptr, true) && CMainFrame::Get() != nullptr)
         CMainFrame::Get()->UpdatePaneText();
 }
@@ -644,11 +646,11 @@ void CGraphView::OnMouseMove(UINT /*nFlags*/, const CPoint point)
 bool CGraphView::UpdateHoverDetails(const CItem* item, const bool itemChanged)
 {
     if (!itemChanged) return false;
-    const std::wstring path = item == nullptr ? std::wstring{} : item->GetPath();
+    auto path = item == nullptr ? std::wstring{} : item->GetPath();
     const ULONGLONG size = item == nullptr ? 0 : !item->HasSizePhysical() ? item->GetSizeLogical() : item->TmiGetSize();
     if (path == m_paneTextOverride && size == m_paneSizeOverride) return false;
 
-    m_paneTextOverride = path;
+    m_paneTextOverride = std::move(path);
     m_paneSizeOverride = size;
     return true;
 }
@@ -672,18 +674,16 @@ bool CGraphView::OnMouseWheel(const UINT nFlags, const short zDelta, const CPoin
     remainder = totalDelta % WHEEL_DELTA;
     if (clicks == 0) return true;
 
-    const UINT commandUp = (nFlags & MK_CONTROL)
-        ? ID_TREEMAP_ZOOMIN : ID_TREEMAP_SELECT_PARENT;
-    const UINT commandDown = (nFlags & MK_CONTROL)
-        ? ID_TREEMAP_ZOOMOUT : ID_TREEMAP_RESELECT_CHILD;
-    const UINT command = clicks > 0 ? commandUp : commandDown;
+    const UINT command = zoomCommand ?
+        (clicks > 0 ? ID_TREEMAP_ZOOMIN : ID_TREEMAP_ZOOMOUT) :
+        (clicks > 0 ? ID_TREEMAP_SELECT_PARENT : ID_TREEMAP_RESELECT_CHILD);
     const auto currentItem = [zoomCommand]() -> const CItem*
     {
         return zoomCommand
             ? CWinDirStatModel::Get()->GetZoomItem()
             : CFileTreeControl::Get()->GetFirstSelectedItem<CItem>();
     };
-    for ([[maybe_unused]] const int i : std::views::iota(0, std::abs(clicks)))
+    for (int remaining = std::abs(clicks); remaining > 0; --remaining)
     {
         const CItem* before = currentItem();
         frame->SendMessage(WM_COMMAND, command);

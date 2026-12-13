@@ -13,8 +13,8 @@ void CAboutDlg::WdsTabControl::Initialize()
 {
     SetLocation(Location::Top);
 
-    // Helper to create and configure RichEdit controls
-    auto createText = [&](CRichEditCtrl& ctrl, const DWORD align = ES_CENTER)
+    // All tabs share the read-only link and keyboard behavior. The license is left-aligned.
+    const auto createText = [this](CRichEditCtrl& ctrl, const DWORD align = ES_CENTER)
     {
         ctrl.Create(WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_READONLY | WS_VSCROLL | align,
             CRect(), this, ID_WDS_CONTROL);
@@ -25,10 +25,10 @@ void CAboutDlg::WdsTabControl::Initialize()
         return &ctrl;
     };
 
-    // Create all three pages and add them as tabs, remembering the index each was assigned
+    // Retain the two indices needed to resolve the active text control.
     m_tabAbout = AddTab(createText(m_textAbout), IDS_ABOUT_ABOUT);
     m_tabThanks = AddTab(createText(m_textThanks), IDS_ABOUT_THANKS);
-    m_tabLicense = AddTab(createText(m_textLicense, ES_LEFT), IDS_ABOUT_LICENSE);
+    AddTab(createText(m_textLicense, ES_LEFT), IDS_ABOUT_LICENSE);
     Localization::UpdateTabControl(*this);
 
     // Use monospace font for license page
@@ -37,8 +37,7 @@ void CAboutDlg::WdsTabControl::Initialize()
 
     // Populate text
     m_textAbout.SetText(Localization::Format(IDS_ABOUT_ABOUT_TEXTss,
-        Localization::LookupNeutral(IDS_AUTHOR_EMAIL),
-        Localization::LookupNeutral(IDS_URL_WEBSITE)).c_str());
+        Localization::LookupNeutral(IDS_AUTHOR_EMAIL), Localization::LookupNeutral(IDS_URL_WEBSITE)));
 
     m_textThanks.SetText(Localization::Lookup(IDS_ABOUT_THANKS_TEXT));
 
@@ -62,9 +61,8 @@ void CAboutDlg::WdsTabControl::Initialize()
 CRichEditCtrl& CAboutDlg::WdsTabControl::GetActiveRichEdit()
 {
     const auto tabIndex = GetActiveTab();
-    return tabIndex == m_tabAbout ? m_textAbout :
-           tabIndex == m_tabThanks ? m_textThanks :
-           m_textLicense;
+    if (tabIndex == m_tabAbout) return m_textAbout;
+    return tabIndex == m_tabThanks ? m_textThanks : m_textLicense;
 }
 
 void CAboutDlg::WdsTabControl::ClearSelectionCursor()
@@ -75,28 +73,11 @@ void CAboutDlg::WdsTabControl::ClearSelectionCursor()
     active.HideSelection();
 }
 
-bool CAboutDlg::WdsTabControl::HandleTabKey(const bool shiftPressed)
+void CAboutDlg::WdsTabControl::HandleTabKey(const bool shiftPressed)
 {
-    const int activeTab = GetActiveTab();
-    const int tabCount = GetTabCount();
-
-    if (shiftPressed)
-    {
-        if (activeTab > 0)
-        {
-            SelectTab(activeTab - 1);
-            return true;
-        }
-    }
-    else if (activeTab < tabCount - 1)
-    {
-        SelectTab(activeTab + 1);
-        return true;
-    }
-
-    // If we reach here, move focus to OK button
-    GetParent().GetDlgItem(IDOK).SetFocus();
-    return true;
+    const int next = GetActiveTab() + (shiftPressed ? -1 : 1);
+    if (next >= 0 && next < GetTabCount()) SelectTab(next);
+    else GetParent().GetDlgItem(IDOK).SetFocus();
 }
 
 void CAboutDlg::WdsTabControl::OnSetFocus(WindowRef pOldWnd)
@@ -109,42 +90,32 @@ void CAboutDlg::WdsTabControl::OnSetFocus(WindowRef pOldWnd)
 
 void CAboutDlg::WdsTabControl::OnEnLinkText(NMHDR* pNMHDR, LRESULT* pResult)
 {
-    const ENLINK* el = reinterpret_cast<ENLINK*>(pNMHDR);
+    const auto* link = reinterpret_cast<const ENLINK*>(pNMHDR);
     *pResult = 0;
+    if (link->msg != WM_LBUTTONDOWN) return;
 
-    if (el->msg == WM_LBUTTONDOWN)
-    {
-        const auto& active = GetActiveRichEdit();
-        const std::wstring link = active.GetTextRange(el->chrg.cpMin, el->chrg.cpMax);
-        ::ShellExecute(*this, nullptr, link.c_str(), nullptr, wds::strEmpty, SW_SHOWNORMAL);
-    }
+    const auto& range = link->chrg;
+    const auto url = GetActiveRichEdit().GetTextRange(range.cpMin, range.cpMax);
+    ::ShellExecute(*this, nullptr, url.c_str(), nullptr, wds::strEmpty, SW_SHOWNORMAL);
 }
 
 void CAboutDlg::WdsTabControl::OnEnMsgFilter(NMHDR* pNMHDR, LRESULT* pResult)
 {
-    const MSGFILTER* mf = reinterpret_cast<MSGFILTER*>(pNMHDR);
+    const auto* event = reinterpret_cast<const MSGFILTER*>(pNMHDR);
     *pResult = 0;
-
-    if (mf->msg == WM_KEYDOWN)
+    if (event->msg == WM_KEYDOWN)
     {
-        if (mf->wParam == VK_ESCAPE)
-        {
-            GetParent().PostMessage(WM_COMMAND, IDOK);
-            *pResult = 1;
-        }
-        else if (mf->wParam == VK_TAB)
-        {
-            HandleTabKey(IsKeyDown(VK_SHIFT));
-            *pResult = 1;
-        }
+        if (event->wParam == VK_ESCAPE) GetParent().PostMessage(WM_COMMAND, IDOK);
+        else if (event->wParam == VK_TAB) HandleTabKey(IsKeyDown(VK_SHIFT));
+        else return;
     }
-    else if (mf->msg == WM_LBUTTONDOWN || mf->msg == WM_LBUTTONDBLCLK || mf->msg == WM_RBUTTONDOWN)
+    else if (event->msg == WM_LBUTTONDOWN || event->msg == WM_LBUTTONDBLCLK || event->msg == WM_RBUTTONDOWN)
     {
-        auto& active = GetActiveRichEdit();
-        active.SetSel(-1, 0);
+        GetActiveRichEdit().SetSel(-1, 0);
         SetFocus();
-        *pResult = 1;
     }
+    else return;
+    *pResult = 1;
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -166,7 +137,7 @@ bool CAboutDlg::OnInitDialog()
 
     m_caption.SubclassDlgItem(IDC_CAPTION, this);
 
-    // Re-create the tab control
+    // Preserve the resource placeholder's bounds when installing the custom tab control.
     auto placeholderTabCtrl = GetDlgItem(IDC_TAB);
     const CRect placeholderRect = GetChildWindowRect(placeholderTabCtrl.Handle());
     placeholderTabCtrl.DestroyWindow();
@@ -197,7 +168,7 @@ LRESULT CAboutDlg::OnTabChanged(WPARAM, LPARAM)
 
 bool CAboutDlg::PreprocessMessage(MSG* pMsg)
 {
-    // Handle tab key when focus is on OK button
+    // Tab from OK enters the first page. Shift+Tab enters the last page.
     if (pMsg->message == WM_KEYDOWN && pMsg->wParam == VK_TAB)
     {
         if (GetFocus() == GetDlgItem(IDOK))

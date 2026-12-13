@@ -11,7 +11,6 @@ class PersistedSetting
 protected:
 
     static std::vector<PersistedSetting*>& GetPropertySet();
-    static bool ReadBinaryProperty(const std::wstring & section, const std::wstring & entry, LPVOID dest, size_t size);
     std::wstring m_entry;
     std::wstring m_section;
 
@@ -75,8 +74,8 @@ public:
     // Implicit conversion back to T.
     operator const T& () noexcept { return m_value; }
 
-    // Copy assignment operators
-    T& operator=(const T& other) noexcept { return (m_value = other); }
+    // Assignment updates only the value. The destination keeps its persistence keys and control binding.
+    T& operator=(const T& other) noexcept { return m_value = other; }
     T& operator=(const Setting& other) noexcept { return m_value = other.m_value; }
 
     // Math operators
@@ -84,8 +83,8 @@ public:
     T& operator--() noexcept { return --m_value; }
     T operator++(int) noexcept { return m_value++; }
     T operator--(int) noexcept { return m_value--; }
-    T& operator+=(const T& other) noexcept { return m_value = m_value + other; }
-    T& operator-=(const T& other) noexcept { return m_value = m_value - other; }
+    T& operator+=(const T& other) noexcept { return m_value += other; }
+    T& operator-=(const T& other) noexcept { return m_value -= other; }
     T operator+(const T& other) noexcept { return m_value + other; }
     T operator-(const T& other) noexcept { return m_value - other; }
     T operator*(const T& other) noexcept { return m_value * other; }
@@ -109,9 +108,10 @@ public:
     Setting() = default;
     ~Setting() override = default;
 
-    // Move constructor to allow for use in dynamic containers
+    // Keep each setting registered independently while transferring its editable values.
     Setting(Setting&& other) noexcept :
-        Setting(other.m_section, other.m_entry, other.m_value, other.m_min, other.m_max, other.m_binding) {}
+        Setting(other.m_section, other.m_entry, std::move(other.m_value), std::move(other.m_min),
+            std::move(other.m_max), other.m_binding) {}
 };
 
 template<typename T>
