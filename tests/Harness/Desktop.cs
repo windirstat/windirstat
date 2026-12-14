@@ -389,7 +389,7 @@ public static class TestDesktop
     {
         { "BACKSPACE", 0x08 }, { "BS", 0x08 }, { "TAB", 0x09 }, { "ENTER", 0x0D }, { "ESC", 0x1B },
         { "END", 0x23 }, { "HOME", 0x24 }, { "LEFT", 0x25 }, { "UP", 0x26 }, { "RIGHT", 0x27 },
-        { "DOWN", 0x28 }, { "DELETE", 0x2E }, { "DEL", 0x2E },
+        { "DOWN", 0x28 }, { "DELETE", 0x2E }, { "DEL", 0x2E }, { "SPACE", 0x20 }, { "SUBTRACT", 0x6D },
         { "F1", 0x70 }, { "F2", 0x71 }, { "F3", 0x72 }, { "F4", 0x73 }, { "F5", 0x74 }, { "F6", 0x75 },
         { "F7", 0x76 }, { "F8", 0x77 }, { "F9", 0x78 }, { "F10", 0x79 }, { "F11", 0x7A }, { "F12", 0x7B },
     };
@@ -457,6 +457,49 @@ public static class TestDesktop
             if (SendInput(1, new[] { input }, Marshal.SizeOf(typeof(INPUT))) != 1)
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             System.Threading.Thread.Sleep(1);
+        }
+    }
+
+    public static void DragPoints(IntPtr window, int[][] points, ushort modifier = 0, Action<int> afterPoint = null)
+    {
+        if (points == null || points.Length == 0)
+            throw new ArgumentException("At least one point is required.", nameof(points));
+        if (GetForegroundWindow() != GetAncestor(window, 2))
+            throw new InvalidOperationException("The target does not own foreground input.");
+
+        MoveCursor(points[0][0], points[0][1]);
+        if (WindowFromPoint(new POINT { X = points[0][0], Y = points[0][1] }) != window)
+            throw new InvalidOperationException("The target does not own the drag start point.");
+
+        int size = Marshal.SizeOf(typeof(INPUT));
+        var mouseDown = new INPUT { Data = new INPUTDATA { Mouse = new MOUSEINPUT { Flags = 2 } } };
+        var mouseUp = new INPUT { Data = new INPUTDATA { Mouse = new MOUSEINPUT { Flags = 4 } } };
+        bool modifierHeld = false;
+        bool buttonHeld = false;
+        try
+        {
+            if (modifier != 0)
+            {
+                if (SendInput(1, new[] { KeyInput(modifier, '\0', false) }, size) != 1)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                modifierHeld = true;
+            }
+            if (SendInput(1, new[] { mouseDown }, size) != 1)
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            buttonHeld = true;
+            System.Threading.Thread.Sleep(20);
+            afterPoint?.Invoke(0);
+            for (int i = 1; i < points.Length; ++i)
+            {
+                MoveCursor(points[i][0], points[i][1]);
+                System.Threading.Thread.Sleep(25);
+                afterPoint?.Invoke(i);
+            }
+        }
+        finally
+        {
+            if (buttonHeld) SendInput(1, new[] { mouseUp }, size);
+            if (modifierHeld) SendInput(1, new[] { KeyInput(modifier, '\0', true) }, size);
         }
     }
 

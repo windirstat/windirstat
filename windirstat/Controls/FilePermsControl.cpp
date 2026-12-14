@@ -39,7 +39,7 @@ std::vector<CItemPerm*> CFilePermsControl::ScanItem(const CItem* item, const std
     if (GetNamedSecurityInfo(item->GetPathLong().c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
         nullptr, nullptr, &dacl, nullptr, &sd) != ERROR_SUCCESS || dacl == nullptr) return rows;
 
-    // A protected DACL does not inherit from its parent (broken/disabled inheritance)
+    // A protected DACL blocks inheritance from the parent.
     SECURITY_DESCRIPTOR_CONTROL control = 0;
     DWORD revision = 0;
     GetSecurityDescriptorControl(sd, &control, &revision);
@@ -55,15 +55,16 @@ std::vector<CItemPerm*> CFilePermsControl::ScanItem(const CItem* item, const std
         if (!includeInherited && (header->AceFlags & INHERITED_ACE) != 0) continue;
         if (header->AceType != ACCESS_ALLOWED_ACE_TYPE && header->AceType != ACCESS_DENIED_ACE_TYPE) continue;
 
+        // Both supported ACE types place the mask and SID at the same offsets.
         const auto ace = reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
         std::wstring account = GetNameFromSid(&ace->SidStart);
-        if (excludeRegex.has_value() && std::regex_search(account, *excludeRegex)) continue;
+        if (excludeRegex && std::regex_search(account, *excludeRegex)) continue;
 
         ACCESS_MASK mask = ace->Mask;
         MapGenericMask(&mask, &fileMapping);
         if (snapshot == nullptr)
         {
-            // Rows keep showing roots without their trailing backslash
+            // Share one display path across matching entries and omit the trailing slash on roots.
             std::wstring path = item->GetPath();
             if (const auto pos = path.find_last_not_of(L'\\'); pos != std::wstring::npos) path.erase(pos + 1);
             snapshot = std::make_shared<const CItemPerm::Snapshot>(std::move(path), item->GetAttributes());
@@ -76,7 +77,7 @@ std::vector<CItemPerm*> CFilePermsControl::ScanItem(const CItem* item, const std
 
 std::vector<const CItem*> CFilePermsControl::BuildScanList(const CItem* docRoot)
 {
-    // Collect filesystem items before starting the permission workers
+    // Skip non-filesystem branches. Reserved nodes can have eligible descendants but do not get rows.
     std::vector<const CItem*> items;
     std::vector stack{ docRoot };
     while (!stack.empty())
@@ -84,7 +85,7 @@ std::vector<const CItem*> CFilePermsControl::BuildScanList(const CItem* docRoot)
         const CItem* item = stack.back();
         stack.pop_back();
         if (!item->SupportsFilesystemApis()) continue;
-        if (!item->IsLeaf()) for (const CItem* child : item->GetChildren()) stack.push_back(child);
+        if (!item->IsLeaf()) stack.append_range(item->GetChildren());
         if (item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY, IT_FILE) && !item->IsTypeOrFlag(ITF_RESERVED)) items.push_back(item);
     }
     return items;
@@ -93,27 +94,37 @@ std::vector<const CItem*> CFilePermsControl::BuildScanList(const CItem* docRoot)
 std::vector<CItemPerm*> CFilePermsControl::ScanItems(const std::vector<const CItem*>& items,
     const std::function<bool()>& cancelled, const std::function<void()>& onItemDone)
 {
-    // Compile the optional account exclusion expression (partial, case-insensitive match)
-    std::optional<std::wregex> excludeRegex;
-    if (const std::wstring& pattern = COptions::PermsExcludeRegex.Obj(); !pattern.empty())
-        try { excludeRegex.emplace(pattern, std::regex::icase | std::regex::optimize); } catch (const std::regex_error&) {}
+    if (items.empty()) return {};
 
-    // Pull items off a shared cursor across worker threads, joined before returning
+    // An invalid expression leaves all account names eligible.
+    std::optional<std::wregex> excludeRegex;
+    if (const auto& pattern = COptions::PermsExcludeRegex.Obj(); !pattern.empty())
+    {
+        try { excludeRegex.emplace(pattern, std::regex::icase | std::regex::optimize); }
+        catch (const std::regex_error&) {}
+    }
+
+    // Workers append batches under the results mutex and join before the result vector is returned.
     std::vector<CItemPerm*> results;
     {
         std::atomic<size_t> cursor = 0;
         std::mutex resultsMutex;
         std::vector<std::jthread> workers;
-        for (int t = 0, n = std::clamp<int>(COptions::ScanningThreads, 1, MAX_SCANNING_THREADS); t < n; t++)
+        const size_t limit = std::clamp<int>(COptions::ScanningThreads, 1, MAX_SCANNING_THREADS);
+        const size_t count = std::min(limit, items.size());
+        workers.reserve(count);
+        for (size_t t = 0; t < count; ++t)
         {
             workers.emplace_back([&]
             {
-                for (size_t i = cursor.fetch_add(1); i < items.size() && !cancelled(); i = cursor.fetch_add(1))
+                for (;;)
                 {
+                    const size_t i = cursor.fetch_add(1);
+                    if (i >= items.size() || cancelled()) break;
                     if (auto rows = ScanItem(items[i], excludeRegex); !rows.empty())
                     {
                         std::scoped_lock lock(resultsMutex);
-                        results.insert(results.end(), rows.begin(), rows.end());
+                        results.append_range(rows);
                     }
                     onItemDone();
                 }
@@ -145,28 +156,26 @@ bool CFilePermsControl::StartScan()
     });
     progress.ShowModal();
 
-    // Discard results if the user cancelled; the caller hides the tab in that case
-    if (progress.WasCancelled())
+    // A cancelled scan leaves the permissions tab hidden.
+    if (progress.IsCancelled())
     {
         for (const auto* r : rows) delete r;
         return false;
     }
 
-    // Publish on the UI thread (an empty result still counts as a completed scan)
-    if (!rows.empty())
-    {
-        for (auto* r : rows) r->SetVisible(this, true);
-        const auto listItems = std::ranges::to<std::vector<CWdsListItem*>>(rows);
-        const ScopedRedrawPause lock(this);
-        InsertListItem(GetItemCount(), listItems);
-        SortItems();
-    }
+    // Empty results still count as a completed scan.
+    if (rows.empty()) return true;
+    for (auto* row : rows) row->SetVisible(this, true);
+    const std::vector<CWdsListItem*> listItems(std::from_range, rows);
+    const ScopedRedrawPause lock(this);
+    InsertListItem(GetItemCount(), listItems);
+    SortItems();
     return true;
 }
 
 std::vector<const CItemPerm*> CFilePermsControl::GetPermItems() const
 {
-    return std::views::iota(0, GetItemCount())
-        | std::views::transform([this](const int i) { return static_cast<const CItemPerm*>(GetItem(i)); })
+    return m_items
+        | std::views::transform([](const CWdsListItem* item) { return static_cast<const CItemPerm*>(item); })
         | std::ranges::to<std::vector>();
 }

@@ -14,7 +14,7 @@ CPagePermissions::CPagePermissions() : MessageTarget(IDD, L"IDS_PAGE_PERMS_TITLE
 
 void CPagePermissions::InitializePage()
 {
-    // Populate each level selection combo with "any" plus the summarized rights levels
+    // The first choice matches any access level. Subsequent choices are minimum rights thresholds.
     for (const auto [i, levelCombo, colorButton, accountOpt, levelOpt, colorOpt] :
         std::views::zip(std::views::iota(0, PERMSRULECOUNT), m_levelCombo, m_colorButton,
             COptions::PermsColorAccount, COptions::PermsColorLevel, COptions::PermsColor))
@@ -43,17 +43,17 @@ std::optional<CPropertyPage::ValidationError> CPagePermissions::PrepareSettings(
         std::views::zip(std::views::iota(0, PERMSRULECOUNT),
             COptions::PermsColorAccount, COptions::PermsColorLevel, COptions::PermsColor, m_colorButton))
     {
-        const std::wstring account = GetText(IDC_PERMS_ACCOUNT0 + i);
+        auto account = GetText(IDC_PERMS_ACCOUNT0 + i);
         int level = 0;
         if (auto error = ValidateRegex(IDC_PERMS_ACCOUNT0 + i, account)) return error;
         if (auto error = ReadSelection(IDC_PERMS_LEVEL0 + i, level, levelOpt.Min(), levelOpt.Max())) return error;
-        Stage(accountOpt, account);
+        Stage(accountOpt, std::move(account));
         Stage(levelOpt, level);
         Stage(colorOpt, colorButton.GetColor());
     }
-    const std::wstring exclude = GetText(IDC_PERMS_EXCLUDE);
+    auto exclude = GetText(IDC_PERMS_EXCLUDE);
     if (auto error = ValidateRegex(IDC_PERMS_EXCLUDE, exclude)) return error;
-    Stage(COptions::PermsExcludeRegex, exclude);
+    Stage(COptions::PermsExcludeRegex, std::move(exclude));
 
     // Force colorization to be recomputed and repaint the list
     StageEffect([]

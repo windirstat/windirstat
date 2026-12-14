@@ -16,7 +16,7 @@ class CAboutDlg final : public MessageTarget<CAboutDlg, CLayoutDialog>
     public:
         void Initialize();
         void ClearSelectionCursor();
-        bool HandleTabKey(bool shiftPressed);
+        void HandleTabKey(bool shiftPressed);
 
     protected:
         CFont m_monoFont;
@@ -25,7 +25,6 @@ class CAboutDlg final : public MessageTarget<CAboutDlg, CLayoutDialog>
         CRichEditCtrl m_textLicense;
         int m_tabAbout = 0;
         int m_tabThanks = 0;
-        int m_tabLicense = 0;
 
         CRichEditCtrl& GetActiveRichEdit();
 

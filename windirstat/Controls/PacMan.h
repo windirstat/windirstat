@@ -8,9 +8,7 @@
 
 #include "pch.h"
 
-//
-// CPacman. Pacman animation.
-//
+// Per-row animation state follows scan activity. Suspension can also be set for a single draw.
 class CPacman final
 {
 public:
@@ -27,12 +25,12 @@ private:
     static void UpdatePosition(float& position, bool& up, float diff);
     static inline bool m_suspended = false;
 
-    ULONGLONG m_lastUpdate = 0;  // TickCount
-    ULONGLONG m_lastDraw = 0;    // Last time drawn
-    float m_position = 0.0f;     // 0...1
-    float m_aperture = 0.0f;     // 0...1
-    bool m_done = false;         // Whether pacman should be done
-    bool m_moving = false;       // Whether pacman is moving
-    bool m_toTheRight = true;    // Moving right
-    bool m_mouthOpening = true;  // Mouth is opening
+    ULONGLONG m_lastUpdate = 0; // Most recent scan activity
+    ULONGLONG m_lastDraw = 0;   // Start of the next animation interval
+    float m_position = 0.0f;    // Fraction of available horizontal travel
+    float m_aperture = 0.0f;    // Fraction of a 90-degree opening
+    bool m_done = false;
+    bool m_moving = false;
+    bool m_toTheRight = true;
+    bool m_mouthOpening = true;
 };

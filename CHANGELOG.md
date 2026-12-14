@@ -4,6 +4,7 @@
 Enhancements
 - Added a download fallback for MSI upgrades when the original installer is missing
 - Added a scan command to the Explorer folder background menu
+- Added Open in New Instance for folders and drives (thanks @harryytm)
 - Added animated zoom to the treemap, sunburst, and flame graph (thanks @harryytm)
 - Added recovery confidence ratings and preselected the scanned volume when available
 - Added CSV output to standard output (thanks @elsoran)
@@ -12,8 +13,12 @@ Enhancements
 - Added native WSL 2 scanning and virtual disk inspection (thanks @yutamago)
 - Added scans and cleanup for S3-compatible storage, Azure Blob, and WebDAV
 - Added saved cloud storage connections
+- Added Select in All Files (`Ctrl+T`) (thanks @harryytm)
 - Added support for queuing more deletions while one is in progress
+- Added type-ahead search and drag selection in lists (thanks @harryytm)
 - Added Windows Run support for MSI and Store installations
+- Allowed pasting multiple folder paths (thanks @harryytm)
+- Combined Explorer selections into one scan
 - Improved bulk refresh responsiveness (thanks @djdomi)
 - Improved Italian translation (thanks @bovirus)
 - Improved NTFS scan, search, duplicate hashing, and export performance
@@ -23,6 +28,7 @@ Enhancements
 - Reduced memory usage in the scan tree and Largest Files view
 - Reduced hard drive seeks when the NTFS master file table is fragmented (thanks @kanevbg)
 - Restored optional grouping under `<Files>` in the file tree
+- Sped up file tree navigation, scrolling, and graph rendering
 
 Bug Fixes
 - Corrected checkbox background colors
@@ -35,6 +41,8 @@ Bug Fixes
 - Corrected duplicate detection with cryptographic hashes on Windows 7 and Server 2008 R2
 - Corrected File Watcher reporting active monitoring before a directory could be watched
 - Corrected forced portable mode falling back to the registry on read-only media
+- Corrected overlapping treemap rectangles
+- Corrected rounding of default storage tier rates
 - Corrected scan tree crashes, premature completion while paused, and startup cancellation
 - Corrected shell operations continuing after cancellation (thanks @djdomi)
 - Corrected stale scan results after emptying the Recycle Bin

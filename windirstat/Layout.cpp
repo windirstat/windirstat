@@ -32,7 +32,7 @@ void CLayoutDialog::OnDestroy()
 // CLayout
 
 CLayout::CLayout(CWnd* dialog, RECT* placement)
-    : m_wp(placement), m_dialog(dialog), m_originalDialogSize(0, 0), m_minimumDialogSize(0, 0)
+    : m_placement(placement), m_dialog(dialog)
 {
     assert(dialog != nullptr);
 }
@@ -58,14 +58,13 @@ void CLayout::OnInitDialog(const bool centerWindow)
         info.originalRectangle = m_dialog->GetChildWindowRect(info.control);
     }
 
-    // Create size gripper
-    CRect sg = m_dialog->GetClientRect();
-    sg.left = sg.right - m_sizeGripper.m_width;
-    sg.top = sg.bottom - m_sizeGripper.m_width;
-    m_sizeGripper.Create(m_dialog, sg);
-
-    sg.Offset(LOWORD(deficit), HIWORD(deficit));
-    m_control.emplace_back(m_sizeGripper.Handle(), 1, 1, 0, 0, sg);
+    // Anchor the grip to the full dialog size even when the work area clips the window.
+    CRect grip = m_dialog->GetClientRect();
+    grip.left = grip.right - m_sizeGripper.m_width;
+    grip.top = grip.bottom - m_sizeGripper.m_width;
+    m_sizeGripper.Create(m_dialog, grip);
+    grip.Offset(LOWORD(deficit), HIWORD(deficit));
+    m_control.emplace_back(m_sizeGripper.Handle(), 1, 1, 0, 0, grip);
 
     // Fit the full size to the work area, regaining clipped space the dialog's own adjustments freed.
     const CRect work = GetWorkArea(m_dialog->Handle());
@@ -74,7 +73,7 @@ void CLayout::OnInitDialog(const bool centerWindow)
     m_minimumDialogSize = m_dialog->GetWindowRect().Size();
     if (m_minimumDialogSize != m_originalDialogSize) OnSize();
 
-    if (m_wp) m_dialog->MoveWindow(*m_wp);
+    if (m_placement) m_dialog->MoveWindow(*m_placement);
     if (centerWindow)
     {
         m_dialog->CenterWindow();
@@ -83,13 +82,12 @@ void CLayout::OnInitDialog(const bool centerWindow)
 
 void CLayout::OnDestroy() const
 {
-    if (m_wp != nullptr) *m_wp = m_dialog->GetWindowRect();
+    if (m_placement) *m_placement = m_dialog->GetWindowRect();
 }
 
 void CLayout::OnSize()
 {
-    const CRect wrc = m_dialog->GetWindowRect();
-    const CSize diff = wrc.Size() - m_originalDialogSize;
+    const CSize diff = m_dialog->GetWindowRect().Size() - m_originalDialogSize;
 
     HDWP positions = BeginDeferWindowPos(static_cast<int>(m_control.size()));
 
@@ -127,40 +125,31 @@ void CLayout::CSizeGripper::Create(CWnd* parent, const CRect rc)
 
 void CLayout::CSizeGripper::OnPaint()
 {
-    // Draw three diagonal shadow lines
+    // Paint the parent background beneath the three diagonal ridges.
     CPaintDC dc(this);
     DrawThemeParentBackgroundEx(Handle(), dc.Handle(),
         DTPB_USEERASEBKGND | DTPB_USECTLCOLORSTATIC, nullptr);
 
-    for (int offset : {1, 5, 9})
+    const CPen light(PS_SOLID, 1, DarkMode::SystemColor(COLOR_3DHIGHLIGHT));
+    const CPen dark(PS_SOLID, 1, DarkMode::SystemColor(COLOR_3DSHADOW));
+    for (const int offset : { 1, 5, 9 })
     {
-        DrawShadowLine(&dc, { offset, m_width }, { m_width, offset });
-    }
-}
+        // Draw the highlight followed by two shadow strokes.
+        const GdiObjectSelection highlight(&dc, &light);
+        dc.MoveTo(offset, m_width);
+        dc.LineTo(m_width, offset);
 
-void CLayout::CSizeGripper::DrawShadowLine(CDC* pdc, const CPoint start, const CPoint end)
-{
-    // Draw highlight line
-    {
-        const CPen lightPen(PS_SOLID, 1, DarkMode::SystemColor(COLOR_3DHIGHLIGHT));
-        const GdiObjectSelection sopen(pdc, &lightPen);
-        pdc->MoveTo(start);
-        pdc->LineTo(end);
-    }
-
-    // Draw shadow lines (2 pixels for depth effect)
-    const CPen darkPen(PS_SOLID, 1, DarkMode::SystemColor(COLOR_3DSHADOW));
-    const GdiObjectSelection sopen(pdc, &darkPen);
-
-    for (const int i : std::views::iota(1, 3))
-    {
-        pdc->MoveTo(start.x + i, start.y + i);
-        pdc->LineTo(end.x + i, end.y + i);
+        const GdiObjectSelection shadow(&dc, &dark);
+        for (const int i : { 1, 2 })
+        {
+            dc.MoveTo(offset + i, m_width + i);
+            dc.LineTo(m_width + i, offset + i);
+        }
     }
 }
 
 LRESULT CLayout::CSizeGripper::OnNcHitTest(CPoint point) const
 {
     point = ToClient(point);
-    return (point.x + point.y >= m_width) ? HTBOTTOMRIGHT : 0;
+    return point.x + point.y >= m_width ? HTBOTTOMRIGHT : HTNOWHERE;
 }
