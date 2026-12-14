@@ -434,50 +434,37 @@ function Test-EmptyGraphTransitions {
     Assert-ScanSnapshot (Save-AppReport $app 'emptied') @() $root -Physical
 }
 
-function Get-FramePixel {
-    param([TestFrame] $Frame, [int] $X, [int] $Y)
-    $offset = ($Y * $Frame.Width + $X) * 4
-    return [BitConverter]::ToInt32($Frame.Pixels, $offset) -band 0xFFFFFF
+function Get-FlameColors {
+    param([TestFrame] $Frame, [switch] $Breadcrumbs)
+    # Read down the left edge of the graph or across the top of the breadcrumb strip, clear of labels.
+    $length, $stride = if ($Breadcrumbs) { $Frame.Width, 1 } else { $Frame.Height, $Frame.Width }
+    $previous = -1
+    for ($i = 0; $i -lt $length; ++$i) {
+        $color = [BitConverter]::ToInt32($Frame.Pixels, $i * $stride * 4) -band 0xFFFFFF
+        if ($color -ne $previous) { $previous = $color; $run = 0 }
+        # Emit each fill once, skipping single-pixel separators.
+        if (++$run -eq 2) { $color }
+    }
 }
 
 function Test-FlameBreadcrumbColors {
     param($Context, $Case)
-    $root = $Context.Fixture
-    New-TestFile (Join-Path $root 'alpha\sub\leaf.bin') 2048 | Out-Null
-    New-TestFile (Join-Path $root 'beta\other.bin') 1024 | Out-Null
-    $app = Start-TestApp @($root) -Settings @{
-        Options = @{ GraphViewZoomAnimation = 0 }
-        TreeMapView = @{ TreeMapUseLogicalSize = 1 }
-    }
+    New-TestFile (Join-Path $Context.Fixture 'alpha\bravo\charlie\leaf.bin') 8193 | Out-Null
+    $app = Start-TestApp @($Context.Fixture) -Settings @{ Options = @{ GraphViewZoomAnimation = 0 } }
     $list = Get-AppList $app -AllFiles
     Invoke-AppCommand $app 'ID_VIEW_FLAMEGRAPH'
-    Expand-AppDirectory $app $list 'alpha' -Child 'sub'
-    Select-AppRows $app $list @('sub')
+    Expand-AppDirectory $app $list 'alpha' -Child 'bravo'
+    Expand-AppDirectory $app $list 'bravo' -Child 'charlie'
+    Select-AppRows $app $list @('charlie')
     [TestDesktop]::ParkCursor($app.Window)
-    $graph = Get-GraphWindow $app
-    $unzoomed = Assert-GraphRendered $app
-
-    $rootColor = Get-FramePixel $unzoomed 2 2
-    $row1Y = -1
-    for ($y = 3; $y -lt ($unzoomed.Height - 2); ++$y) {
-        $pixel = Get-FramePixel $unzoomed 2 $y
-        if ($pixel -ne $rootColor -and (Get-FramePixel $unzoomed 2 ($y + 2)) -eq $pixel) {
-            $row1Y = $y + 2
-            break
-        }
-    }
-    Assert-True ($row1Y -gt 0) 'Unzoomed flame graph renders a colored child row below the root row'
-    $alphaColor = Get-FramePixel $unzoomed 2 $row1Y
+    $rows = @(Get-FlameColors (Assert-GraphRendered $app) | Select-Object -First 3)
+    Assert-Equal @($rows | Sort-Object -Unique).Count 3 'The root and two folder levels have distinct colors'
 
     Invoke-AppCommand $app 'ID_TREEMAP_ZOOMIN'
     Wait-Until { (Get-AppCommandState $app 'ID_TREEMAP_ZOOMOUT').Enabled } `
         'Zooming into a nested folder enables Zoom Out' | Out-Null
-    $zoomed = Get-StableFrame $graph
-    $crumbRootColor = Get-FramePixel $zoomed 2 2
-    $crumbAlphaColor = Get-FramePixel $zoomed ($zoomed.Width - 4) 2
-    Assert-Equal $crumbRootColor $rootColor 'Root breadcrumb keeps the scan-root color'
-    Assert-Equal $crumbAlphaColor $alphaColor 'Folder breadcrumb matches its level color from the flame graph'
-    Assert-True ($crumbAlphaColor -ne $crumbRootColor) 'Folder breadcrumb color differs from the neutral root color'
+    $breadcrumbs = @(Get-FlameColors (Get-StableFrame (Get-GraphWindow $app)) -Breadcrumbs)
+    Assert-Sequence $breadcrumbs $rows 'Each breadcrumb matches its ancestor row in order'
 }
 
 Register-Scenario interaction.visualization-commands Interaction `
