@@ -434,6 +434,39 @@ function Test-EmptyGraphTransitions {
     Assert-ScanSnapshot (Save-AppReport $app 'emptied') @() $root -Physical
 }
 
+function Get-FlameColors {
+    param([TestFrame] $Frame, [switch] $Breadcrumbs)
+    # Read down the left edge of the graph or across the top of the breadcrumb strip, clear of labels.
+    $length, $stride = if ($Breadcrumbs) { $Frame.Width, 1 } else { $Frame.Height, $Frame.Width }
+    $previous = -1
+    for ($i = 0; $i -lt $length; ++$i) {
+        $color = [BitConverter]::ToInt32($Frame.Pixels, $i * $stride * 4) -band 0xFFFFFF
+        if ($color -ne $previous) { $previous = $color; $run = 0 }
+        # Emit each fill once, skipping single-pixel separators.
+        if (++$run -eq 2) { $color }
+    }
+}
+
+function Test-FlameBreadcrumbColors {
+    param($Context, $Case)
+    New-TestFile (Join-Path $Context.Fixture 'alpha\bravo\charlie\leaf.bin') 8193 | Out-Null
+    $app = Start-TestApp @($Context.Fixture) -Settings @{ Options = @{ GraphViewZoomAnimation = 0 } }
+    $list = Get-AppList $app -AllFiles
+    Invoke-AppCommand $app 'ID_VIEW_FLAMEGRAPH'
+    Expand-AppDirectory $app $list 'alpha' -Child 'bravo'
+    Expand-AppDirectory $app $list 'bravo' -Child 'charlie'
+    Select-AppRows $app $list @('charlie')
+    [TestDesktop]::ParkCursor($app.Window)
+    $rows = @(Get-FlameColors (Assert-GraphRendered $app) | Select-Object -First 3)
+    Assert-Equal @($rows | Sort-Object -Unique).Count 3 'The root and two folder levels have distinct colors'
+
+    Invoke-AppCommand $app 'ID_TREEMAP_ZOOMIN'
+    Wait-Until { (Get-AppCommandState $app 'ID_TREEMAP_ZOOMOUT').Enabled } `
+        'Zooming into a nested folder enables Zoom Out' | Out-Null
+    $breadcrumbs = @(Get-FlameColors (Get-StableFrame (Get-GraphWindow $app)) -Breadcrumbs)
+    Assert-Sequence $breadcrumbs $rows 'Each breadcrumb matches its ancestor row in order'
+}
+
 Register-Scenario interaction.visualization-commands Interaction `
     'Graph selection, visibility, and logical/physical size modes remain synchronized without desktop input' `
     Test-VisualizationCommands -Tags Persistence,External
@@ -467,3 +500,5 @@ Register-Scenario render.resources Rendering 'Repeated renderer changes release 
     Test-GraphResourceCycles -Tags Rendering,Extended -Requires Windows,Desktop
 Register-Scenario render.empty-transitions Rendering 'Empty and zero-byte models render, populate, and clear without stale pixels' `
     Test-EmptyGraphTransitions -Tags Rendering,External -Requires Windows,Desktop
+Register-Scenario render.flame-breadcrumbs Rendering 'Flame graph breadcrumbs match the color of each ancestor level' `
+    Test-FlameBreadcrumbColors -Tags Rendering -Requires Windows,Desktop

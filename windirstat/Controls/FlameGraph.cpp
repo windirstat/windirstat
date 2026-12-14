@@ -267,7 +267,7 @@ void CFlameGraph::RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rc)
     fillRc.bottom -= SEPARATOR_THICKNESS;
     if (!fillRc.IsEmpty())
     {
-        const auto color = CColorSpace::BlendColor(separatorColor, DarkMode::SystemColor(COLOR_WINDOWTEXT), 0.08);
+        const auto color = m_folderColors.GetItemColor(item);
         pdc->FillSolidRect(fillRc, color);
         RenderLabel(pdc, item, fillRc, color);
     }
