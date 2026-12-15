@@ -202,10 +202,19 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
         vcnStart = vcnNext;
     }
 
-    // Index base records directly by MFT record number across the full MFT capacity
-    const size_t totalRecords = static_cast<size_t>(
-        (static_cast<ULONGLONG>(vcnStart) * volumeInfo.BytesPerCluster) / volumeInfo.BytesPerFileRecordSegment);
-    m_baseFileRecords.assign(totalRecords, {});
+    // Allocate record pages on demand. Only pages crossing run boundaries can have multiple writers.
+    const auto recordAt = [&](const ULONGLONG vcn)
+    {
+        return vcn * volumeInfo.BytesPerCluster / volumeInfo.BytesPerFileRecordSegment;
+    };
+    const auto totalRecords = recordAt(vcnStart);
+    m_recordPages.clear();
+    m_recordPages.resize(static_cast<size_t>((totalRecords + RecordsPerPage - 1) / RecordsPerPage));
+    for (const auto& run : dataRuns)
+    {
+        const auto first = recordAt(std::get<0>(run));
+        if (first % RecordsPerPage && first < totalRecords) EnsureRecord(static_cast<size_t>(first));
+    }
     m_nameArenas.clear();
     m_parentToChildMap.clear();
 
@@ -235,8 +244,7 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
 
         auto& [runVcnStart, clusterStart, clusterCount, bytesReadFromRun] = dataRuns[runIndex];
         auto& partition = partitions[runIndex];
-        partition.nameArena.reserve(static_cast<size_t>(
-            clusterCount * volumeInfo.BytesPerCluster / volumeInfo.BytesPerFileRecordSegment * 16));
+        partition.nameArena.reserve(static_cast<size_t>(std::min<ULONGLONG>(recordAt(clusterCount), 65536) * 16));
 
         // Enumerate over the data run in buffer-sized chunks
         ULONGLONG bytesToRead = clusterCount * volumeInfo.BytesPerCluster - bytesReadFromRun;
@@ -326,9 +334,9 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
 
                 // Primary records fill their own slot while extension records are merged after all runs finish
                 FileRecordBase localRecord{};
-                const bool isPrimary = !isExtensionRecord && currentRecord < m_baseFileRecords.size();
+                const bool isPrimary = !isExtensionRecord && currentRecord < totalRecords;
                 FileRecordBase& baseRecord = isPrimary ?
-                    m_baseFileRecords[static_cast<size_t>(currentRecord)] : localRecord;
+                    EnsureRecord(static_cast<size_t>(currentRecord)) : localRecord;
                 baseRecord.IsPresent = true;
 
                 for (auto [curAttribute, endAttribute] = ATTRIBUTE_RECORD::bounds(fileRecord, volumeInfo.BytesPerFileRecordSegment); curAttribute <
@@ -473,8 +481,8 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
 
         for (const auto& [index, record] : partition.extensionRecords)
         {
-            if (index >= m_baseFileRecords.size()) continue;
-            auto& merged = m_baseFileRecords[static_cast<size_t>(index)];
+            if (index >= totalRecords) continue;
+            auto& merged = EnsureRecord(static_cast<size_t>(index));
             if (record.HasStandardInfo) merged.LastModifiedTime = record.LastModifiedTime;
             if (record.HasData) merged.LogicalSize = record.LogicalSize;
             if (record.HasWofData || !merged.HasWofData && record.HasData)
@@ -517,13 +525,17 @@ bool FinderNtfs::FindNext()
     {
         m_currentRecordName = &(*m_recordIterator++);
         m_index = m_currentRecordName->FileReference & FinderNtfsContext::NtfsRecordMask;
-        if (m_index >= m_master->m_baseFileRecords.size() || !m_master->m_baseFileRecords[static_cast<size_t>(m_index)].IsPresent)
+        constexpr auto count = FinderNtfsContext::RecordsPerPage;
+        const auto page = m_index / count;
+        const auto& pages = m_master->m_recordPages;
+        auto* records = page < pages.size() ? pages[static_cast<size_t>(page)].get() : nullptr;
+        if (!records || !(*records)[m_index % count].IsPresent)
         {
             if (m_result.error.empty())
                 m_result = { ScanOutcome::Partial, GetFilePath() + L": " + TranslateError(ERROR_INVALID_DATA) };
             continue;
         }
-        m_currentRecord = &m_master->m_baseFileRecords[static_cast<size_t>(m_index)];
+        m_currentRecord = &(*records)[m_index % count];
         return true;
     }
     return false;

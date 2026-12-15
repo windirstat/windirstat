@@ -40,7 +40,17 @@ class FinderNtfsContext final
             NameLength(nameLength), NameArena(nameArena) {}
     };
 
-    std::vector<FileRecordBase> m_baseFileRecords;
+    static constexpr size_t RecordsPerPage = 256;
+    using RecordPage = std::array<FileRecordBase, RecordsPerPage>;
+    std::vector<std::unique_ptr<RecordPage>> m_recordPages;
+
+    FileRecordBase& EnsureRecord(const size_t index)
+    {
+        auto& page = m_recordPages[index / RecordsPerPage];
+        if (!page) page = std::make_unique<RecordPage>();
+        return (*page)[index % RecordsPerPage];
+    }
+
     std::vector<std::vector<wchar_t>> m_nameArenas;
     std::unordered_map<ULONGLONG, std::vector<FileRecordName>> m_parentToChildMap;
 
