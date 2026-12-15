@@ -1242,6 +1242,9 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
         // Evaluate filters before removing the item's contribution to the tree.
         const bool retain = keepItem(item);
+
+        // File metadata is replaced only after a successful lookup.
+        if (retain && item->IsTypeOrFlag(IT_FILE)) continue;
         item->ExtensionDataProcessChildren(true);
         item->UpwardSubtractSizePhysical(item->GetSizePhysicalRaw());
         item->UpwardSubtractSizeLogical(item->GetSizeLogical());
