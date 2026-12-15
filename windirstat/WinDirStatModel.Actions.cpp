@@ -1072,32 +1072,17 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     std::unordered_set<const CItem*> missingRemote;
     if (!FinderRemote::PrepareRefresh(items, missingRemote)) return;
 
-    // Address conflicts with currently zoomed/selected items
-    const auto zoomItem = GetZoomItem();
-    for (const auto item : items)
-    {
-        // Abort if bad entry detected
-        if (item == nullptr)
-        {
-            return;
-        }
-
-        // Bring the zoom out if it would be invalidated
-        if (item->IsAncestorOf(zoomItem))
-        {
-            SetZoomItem(item);
-        }
-    }
+    // Only the outermost refreshed branches survive child removal.
+    if (std::ranges::contains(items, nullptr)) return;
+    CItem::PruneNested(items);
+    for (auto* item : items)
+        if (item->IsAncestorOf(GetZoomItem())) SetZoomItem(item);
 
     // Clear any reselection options since they may be invalidated
     ClearReselectChildStack();
 
     // Do not attempt to update visualizations while scanning
     CMainFrame::Get()->GetVisualizationPane()->SuspendRecalculationDrawing(true);
-
-    // Prune descendants: if both an ancestor and a descendant are in the list,
-    // remove any descendant since it will be rescanned as part of the ancestor scan
-    CItem::PruneNested(items);
 
     // If scanning drive(s) just rescan the child nodes
     if (items.size() == 1 && items.front()->IsTypeOrFlag(IT_MYCOMPUTER))
