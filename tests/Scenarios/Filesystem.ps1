@@ -163,6 +163,8 @@ function Test-DirectoryFilterMatching {
     $extendedFiles = @($members | ForEach-Object { '\\?\' + $_ })
     $cases = @(
         @{ Id = 'nested-anchor'; Pattern = Join-Path $included 'nested'; Regex = 0; Files = @($deep) },
+        @{ Id = 'multiline-space'; Pattern = $included + '  ' + [char]0x1E + (Join-Path $root 'included-other')
+            Regex = 0; Files = $members + $sibling },
         @{ Id = 'glob-case-slash'; Pattern = $included.ToUpperInvariant() + '\'; Regex = 0; Files = $members },
         @{ Id = 'glob-wildcard'; Pattern = (Join-Path $root 'include*'); Regex = 0; Files = $members + $sibling },
         @{ Id = 'glob-parent'; Pattern = Join-Path $root '*\nested'; Regex = 0; Files = @($deep) },

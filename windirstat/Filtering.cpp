@@ -49,8 +49,7 @@ static std::vector<std::wstring_view> FilterPatterns(const std::wstring_view tex
     {
         std::wstring_view pattern(line);
         while (pattern.starts_with(L' ')) pattern.remove_prefix(1);
-        while (pattern.ends_with(L' ')) pattern.remove_suffix(1);
-        pattern = pattern.substr(0, pattern.find_last_not_of(L"\r\\") + 1);
+        pattern = pattern.substr(0, pattern.find_last_not_of(L" \r\\") + 1);
         if (!pattern.empty()) patterns.push_back(pattern);
     }
     return patterns;
