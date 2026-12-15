@@ -8,6 +8,7 @@
 #include "SelectDrivesDlg.h"
 #include "AboutDlg.h"
 #include "CsvLoader.h"
+#include "Filtering.h"
 #include "FinderMtp.h"
 #include "StorageSource.h"
 
@@ -392,6 +393,13 @@ bool CDirStatApp::InitInstance()
         LegacyUninstall();
         // Terminate even if cleanup returned early.
         ExitProcess(0);
+    }
+
+    // An unattended export must never prompt or silently omit a malformed filter.
+    if (const auto invalid = CFiltering::CompileFilters(); !invalid.empty())
+    {
+        if (hideApp) ExitProcess(1);
+        DisplayError(Localization::Lookup(IDS_PAGE_FILTERING_INVALID_FILTER) + L" " + invalid);
     }
 
     // A quiet export requires valid targets. Only a duplicate report needs duplicate detection.

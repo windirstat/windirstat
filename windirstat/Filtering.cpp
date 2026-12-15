@@ -182,7 +182,7 @@ int CFiltering::MaximumAgeDays()
     return static_cast<int>(std::bit_cast<ULONGLONG>(CurrentSystemFileTime()) / wds::FileTimeTicksPerDay);
 }
 
-void CFiltering::CompileFilters()
+std::wstring CFiltering::CompileFilters()
 {
     IncludeDirsAnchors.clear();
     IncludeDirsMatchDescendants = true;
@@ -190,7 +190,8 @@ void CFiltering::CompileFilters()
     // Only directory inclusions supply anchors for descending into unmatched parents.
     enum class Target { File, Directory, IncludedDirectory };
     const bool useRegex = COptions::FilteringUseRegex;
-    const auto compile = [useRegex](const std::wstring_view text, std::vector<std::wregex>& patterns, Target target)
+    std::wstring invalid;
+    const auto compile = [&](const std::wstring_view text, std::vector<std::wregex>& patterns, Target target)
     {
         patterns.clear();
         const auto tokens = FilterPatterns(text);
@@ -204,7 +205,7 @@ void CFiltering::CompileFilters()
             }
             catch (const std::regex_error&)
             {
-                DisplayError(Localization::Lookup(IDS_PAGE_FILTERING_INVALID_FILTER) + L" " + std::wstring(token));
+                if (invalid.empty()) invalid = token;
                 continue;
             }
             if (target != Target::IncludedDirectory) continue;
@@ -236,6 +237,7 @@ void CFiltering::CompileFilters()
 
     // Rebuild the toolbar to reflect the applied filters.
     if (auto* frame = CMainFrame::Get()) frame->RebuildToolBar();
+    return invalid;
 }
 
 void CFiltering::UpdateAgeCutoff()

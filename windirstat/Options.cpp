@@ -5,7 +5,6 @@
 // Distributed WITHOUT ANY WARRANTY; see LICENSE.md for details.
 
 #include "pch.h"
-#include "Filtering.h"
 #include "Property.h"
 
 void COptions::SanitizeRect(RECT& rect)
@@ -140,9 +139,6 @@ void COptions::PostProcessPersistedSettings()
     SanitizeRect(AboutWindowRect.Obj());
     SanitizeRect(DriveSelectWindowRect.Obj());
     SanitizeRect(SearchWindowRect.Obj());
-
-    // Compile filters, if any
-    CFiltering::CompileFilters();
 
     // Fall back to the user's locale, its neutral language, then neutral English.
     if (const auto& languages = Localization::GetLanguageList();

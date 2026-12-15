@@ -38,7 +38,7 @@ public:
 
     static int MaximumSize(int units);
     static int MaximumAgeDays();
-    static void CompileFilters();
+    static std::wstring CompileFilters();
     static void UpdateAgeCutoff();
     static std::optional<std::wstring> ValidateFilters(std::wstring_view text, bool useRegex, bool pathFilter);
     static bool IsFilterActive() { return FilterActive; }

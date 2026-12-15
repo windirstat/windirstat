@@ -174,6 +174,11 @@ function Test-QuietFailure {
         Assert-True (-not (Test-Path -LiteralPath $output)) `
             'A rejected quiet invocation does not leave a misleading output report'
     }
+    Set-TestSettings $runner @{ Options = @{ FilteringUseRegex = 1 }; DriveSelect = @{ FilteringIncludeFiles = '[' } }
+    $probe = Invoke-TestProcess $runner @('/saveto', $output, $root) -Seconds 10
+    Assert-Equal $probe.ExitCode 1 'A malformed saved regex fails a quiet export without prompting'
+    Assert-True (-not [IO.File]::Exists($output)) 'A bad filter does not produce an unfiltered report'
+    Set-TestSettings $runner
     $rows = Invoke-ScanReport $runner @($root) 'after-rejection'
     Assert-ScanSnapshot $rows (Get-DiskSnapshot $root) $root
 }
