@@ -48,7 +48,7 @@ protected:
     enum : std::uint8_t { IDD = IDD_PROGRESS };
 
     bool OnInitDialog() override;
-    void OnOK() override;
+    void OnOK() override {}
 
 public:
     static std::span<const RouteEntry> Routes();
@@ -64,6 +64,7 @@ private:
     }
 
     void StartWorkerThread();
+    void OnWorkerComplete();
     void UpdateDisplay();
     void CloseModeless();
 
@@ -86,6 +87,7 @@ private:
 
     // Destroy the worker before the state accessed by its task.
     std::jthread m_workerThread;
+    static constexpr UINT WM_WORKER_COMPLETE = WM_APP + 1;
     static constexpr UINT_PTR TIMER_ID = 1;
     static constexpr UINT TIMER_INTERVAL_MS = 50;
 };
@@ -95,6 +97,7 @@ inline std::span<const RouteEntry> CProgressDlg::Routes()
     static constexpr std::array entries
     {
         Route::Window<&OnTimer>(WM_TIMER),
+        Route::Window<&OnWorkerComplete>(WM_WORKER_COMPLETE),
         Route::Control<&OnCancel>(BN_CLICKED, IDCANCEL),
     };
     return entries;

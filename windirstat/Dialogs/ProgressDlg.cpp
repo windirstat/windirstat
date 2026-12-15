@@ -33,7 +33,11 @@ bool CProgressDlg::OnInitDialog()
     UpdateDisplay();
 
     // Configure cancel button
-    if (HasFlag(Flags::NoCancel)) m_cancelButton.ShowWindow(SW_HIDE);
+    if (HasFlag(Flags::NoCancel))
+    {
+        m_cancelButton.EnableWindow(false);
+        m_cancelButton.ShowWindow(SW_HIDE);
+    }
 
     // Start timer for progress updates or marquee repaints.
     SetTimer(TIMER_ID, TIMER_INTERVAL_MS);
@@ -61,11 +65,7 @@ void CProgressDlg::StartWorkerThread()
     m_workerThread = std::jthread([this]
     {
         m_task(this);
-        if (m_cancelRequested) return;
-
-        // Queue the last reading ahead of completion on the UI thread.
-        PostMessage(WM_TIMER, TIMER_ID);
-        PostMessage(WM_COMMAND, IDOK);
+        PostMessage(WM_WORKER_COMPLETE);
     });
 }
 
@@ -137,6 +137,8 @@ void CProgressDlg::OnTimer(const UINT_PTR nIDEvent)
 
 void CProgressDlg::OnCancel()
 {
+    if (HasFlag(Flags::NoCancel)) return;
+
     // Disable further requests before pumping messages while the worker exits.
     CWaitCursor wait;
     m_cancelRequested = true;
@@ -153,17 +155,20 @@ void CProgressDlg::OnCancel()
     CloseModeless();
 }
 
-void CProgressDlg::OnOK()
+void CProgressDlg::OnWorkerComplete()
 {
+    // Cancellation pumps messages while waiting for the worker and closes the dialog itself.
+    if (m_cancelRequested) return;
+    UpdateDisplay();
+
     // A modeless dialog can take on work that arrived after its task ended
     if (!m_closed) return CDialog::OnOK();
-    if (m_again && !m_cancelRequested && m_again()) return StartWorkerThread();
+    if (m_again && m_again()) return StartWorkerThread();
     CloseModeless();
 }
 
 void CProgressDlg::CloseModeless()
 {
-    // The wait in OnCancel pumps messages, so completion can close the window before the wait returns.
     if (m_hWnd == nullptr) return;
     DestroyWindow();
     m_closed();
