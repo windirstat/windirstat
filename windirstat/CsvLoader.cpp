@@ -181,6 +181,9 @@ static FILETIME FromTimeString(const std::wstring_view time)
     return ft;
 }
 
+// A distribution inside a multi-root report can be either a selected root or a host's virtual disk.
+static constexpr auto EmbeddedWsl = static_cast<ITEMTYPE>(1u << 12);
+
 // The importer owns the entire tree until the reader reaches a valid end of report.
 class ImportedScan final
 {
@@ -220,7 +223,8 @@ bool ImportedScan::Add(const auto& field)
 {
     auto* const root = m_root.get();
     const auto namePath = field(FIELD_NAME);
-    const auto type = static_cast<ITEMTYPE>(wcstoull(field(FIELD_ATTRIBUTES_WDS).data(), nullptr, 16));
+    const auto stored = static_cast<ITEMTYPE>(wcstoull(field(FIELD_ATTRIBUTES_WDS).data(), nullptr, 16));
+    const auto type = stored & ~EmbeddedWsl;
     const bool isMtp = (type & ITF_MTP) != 0;
     const bool isRemote = (type & ITF_REMOTE) != 0;
 
@@ -275,7 +279,8 @@ bool ImportedScan::Add(const auto& field)
         }
 
         // A WSL path omits its host folder. Reports place each embedded distribution just after that folder.
-        if (parent == nullptr && (type & ITF_WSL) != 0 && itType == IT_DIRECTORY &&
+        if (parent == nullptr && root && (!root->IsTypeOrFlag(IT_MYCOMPUTER) || (stored & EmbeddedWsl)) &&
+            (type & ITF_WSL) != 0 && itType == IT_DIRECTORY &&
             _wcsicmp(FinderWsl::GetRootPath(FinderWsl::GetDistroName(namePath)).c_str(), namePath.data()) == 0)
         {
             parent = m_lastHostFolder;
@@ -555,8 +560,9 @@ ScanReport::Fields ScanReport::GetFields(const CItem* item, const char* unknownP
     else physical = unknownPhysical;
 
     // Omit scan bookkeeping and process-local MTP path registrations.
-    return { item->IsTypeOrFlag(IT_MYCOMPUTER) ? item->GetName() : item->GetPath(), std::move(physical),
-        item->GetRawType() & ~(ITF_HARDLINK | ITHASH_MASK | ITF_EXTDATA),
+    auto type = item->GetRawType() & ~(ITF_HARDLINK | ITHASH_MASK | ITF_EXTDATA);
+    if (item->IsWslRoot() && !item->IsScanRoot()) type = type | EmbeddedWsl;
+    return { item->IsTypeOrFlag(IT_MYCOMPUTER) ? item->GetName() : item->GetPath(), std::move(physical), type,
         item->IsTypeOrFlag(ITF_MTP) ? 0 : item->GetIndex() };
 }
 
