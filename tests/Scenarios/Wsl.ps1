@@ -591,3 +591,23 @@ head -c 31 /dev/zero > "$1/paths/a/same.bin"
 
 Register-Scenario wsl.paths Wsl 'Case-only Linux roots survive selection, report loading, and search refresh' `
     Test-WslCaseSensitivePaths -Tags Wsl,Persistence -Requires Windows,Desktop,Wsl
+
+function Test-WslShellDeletion {
+    param($Context, $Case)
+    $distro = Get-WslTestDistro
+    $fixture = New-WslFixture $distro
+    Invoke-WslRoot $distro 'set -e; mkdir -p "$1/only/pair"; cd "$1/only/pair"
+        touch Report.txt report.txt other.txt; chmod 777 .' @($fixture.Linux) | Out-Null
+    $app = Start-TestApp @($fixture.Windows + '\only') -Hidden -Settings @{
+        Options = @{ UseFastScanEngine = 1; ShowMicrosoftProgress = 1 }
+    }
+    $list = Get-AppListWithRow $app 'pair' 'The folder with case-sensitive names is listed'
+    Select-AppRows $app $list 'pair'
+    Invoke-WslRoot $distro 'touch "$1/only/pair/after.txt"' @($fixture.Linux) | Out-Null
+    Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER' -Wait
+    $remaining = @(Invoke-WslRoot $distro 'ls -1 "$1/only/pair"' @($fixture.Linux))
+    Assert-Sequence $remaining @('after.txt') 'The shell removes both spellings and leaves the unscanned file'
+}
+
+Register-Scenario wsl.shell-deletion Wsl 'Shell deletion distinguishes case-sensitive siblings' `
+    Test-WslShellDeletion -Tags Wsl,Filesystem -Requires Windows,NativeLists,Wsl

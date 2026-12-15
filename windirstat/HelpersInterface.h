@@ -104,7 +104,7 @@ CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, 
 
 // Shell file operation; performing one tied to a progress dialog returns ERROR_CANCELLED when either side cancels
 CComPtr<IFileOperation> CreateFileOperation(HWND owner, DWORD flags);
-using ScannedShellFiles = std::unordered_map<std::wstring, const CItem*>; // keyed by lower-case long path
+using ScannedShellFiles = std::unordered_multimap<std::wstring, const CItem*>; // keyed by lower-case long path
 HRESULT PerformFileOperation(IFileOperation* operation, DWORD flags, const CProgressDlg& progress,
     const ScannedShellFiles* scannedFiles = nullptr);
 

@@ -671,9 +671,18 @@ HRESULT PerformFileOperation(IFileOperation* operation, const DWORD flags, const
             if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path)
             {
                 const std::wstring target = Finder::MakeLongPathCompatible(path.m_pData);
-                const auto found = m_files->find(MakeLower(target));
-                if (found != m_files->end() && OpenScannedEntry(found->second, target, false,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).IsValid()) return S_OK;
+                auto [first, last] = m_files->equal_range(MakeLower(target));
+
+                // Never accept a different sibling's identity when the shell supplied the exact spelling.
+                if (first != last && std::next(first) != last)
+                {
+                    const auto exact = std::find_if(first, last,
+                        [&](const auto& entry) { return entry.second->GetPathLong() == target; });
+                    if (exact != last) { first = exact; last = std::next(exact); }
+                }
+                for (; first != last; ++first)
+                    if (OpenScannedEntry(first->second, target, false,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).IsValid()) return S_OK;
             }
             else
             {
