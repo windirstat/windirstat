@@ -164,6 +164,7 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
 
     // Clear hash state throughout the refreshed branches.
     std::unordered_set<CItem*> removedItems;
+    std::unordered_set<ULONGLONG> sizes;
     std::vector stack(std::from_range, items);
     while (!stack.empty())
     {
@@ -173,37 +174,47 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
         {
             item->SetHashType(ITHASH_NONE, false);
             removedItems.insert(item);
+            sizes.insert(item->GetSizeLogical());
         }
         else if (!item->IsLeaf()) stack.append_range(item->GetChildren());
     }
     if (removedItems.empty()) return;
 
-    // Drop empty buckets as their last member is removed.
-    const auto prune = [](auto& tracker, const auto& remove)
+    // All digest maps are ordered by size first. Visit only buckets that can contain a removed file.
+    const auto removedFile = [&](CItem* file) { return removedItems.contains(file); };
+    std::erase_if(m_pendingHashes, [&](const auto& pending) { return removedFile(pending.first); });
+    for (const auto size : sizes)
     {
-        for (auto it = tracker.begin(); it != tracker.end(); )
+        if (auto it = m_sizeTracker.find(size); it != m_sizeTracker.end())
         {
-            std::erase_if(it->second, remove);
-            if (it->second.empty()) it = tracker.erase(it);
-            else ++it;
+            std::erase_if(it->second, removedFile);
+            if (it->second.empty()) m_sizeTracker.erase(it);
         }
-    };
-    prune(m_sizeTracker, [&](CItem* file) { return removedItems.contains(file); });
-    std::erase_if(m_pendingHashes, [&](const auto& pending) { return removedItems.contains(pending.first); });
-
-    const auto unhashed = [](const CItem* item) { return !item->IsTypeOrFlag(ITHASH_MASK); };
-    for (auto& tracker : m_hashTrackers) prune(tracker, unhashed);
+        for (auto& tracker : m_hashTrackers)
+        {
+            auto it = tracker.lower_bound({ size, {} });
+            while (it != tracker.end() && it->first.first == size)
+            {
+                std::erase_if(it->second, removedFile);
+                if (it->second.empty()) it = tracker.erase(it);
+                else ++it;
+            }
+        }
+    }
 
     // Remove groups with fewer than two remaining files and prune stale children from larger groups.
     const ScopedRedrawPause lock(this);
     std::unordered_set<const CTreeListItem*> removed;
-    for (auto nodeIter = m_nodeTracker.begin(); nodeIter != m_nodeTracker.end(); )
+    std::vector<CItemDupe*> changed;
+    for (const auto size : sizes)
+    for (auto nodeIter = m_nodeTracker.lower_bound({ size, {} });
+        nodeIter != m_nodeTracker.end() && nodeIter->first.first == size; )
     {
         auto* dupeParent = nodeIter->second;
 
         // Remove from child tracker
         auto& childItems = m_childTracker[dupeParent];
-        std::erase_if(childItems, unhashed);
+        std::erase_if(childItems, removedFile);
         if (childItems.size() <= 1)
         {
             removed.insert(dupeParent);
@@ -212,6 +223,7 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
         }
         else
         {
+            changed.push_back(dupeParent);
             for (auto* child : dupeParent->GetChildren())
                 if (!childItems.contains(child->GetLinkedItem())) removed.insert(child);
             ++nodeIter;
@@ -221,7 +233,7 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
     // Detach visible rows once, then compact each surviving group's children and the root.
     if (removed.empty()) return;
     OnItemsRemoved(removed);
-    for (auto* parent : m_nodeTracker | std::views::values) parent->RemoveDupeItemChildren(removed);
+    for (auto* parent : changed) parent->RemoveDupeItemChildren(removed);
     m_rootItem->RemoveDupeItemChildren(removed);
 }
 
