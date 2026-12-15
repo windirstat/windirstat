@@ -682,11 +682,8 @@ bool CMainFrame::PreCreateWindow(CREATESTRUCT& cs)
     }
 
     // Prevent flashing of the main window when launching in non-interactive mode
-    if (!CDirStatApp::Get()->GetSaveToPath().empty() ||
-        !CDirStatApp::Get()->GetSaveDupesToPath().empty() ||
-        !CDirStatApp::Get()->GetSavePermsToPath().empty())
+    if (CDirStatApp::Get()->GetReportCommand().IsExport())
     {
-        CDirStatApp::Get()->m_nCmdShow = SW_HIDE;
         cs.style &= ~WS_VISIBLE;
         cs.dwExStyle |= WS_EX_NOACTIVATE;
     }

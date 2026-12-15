@@ -275,18 +275,37 @@ void CWinDirStatModel::OnRefreshAll()
     StartScan(Get()->GetScanPathSpec());
 }
 
+static bool WriteReport(const UINT commandId, const std::wstring& path, const bool quiet)
+{
+    auto* root = CWinDirStatModel::Get()->GetRootItem();
+    if (!root) return false;
+
+    // Interactive exports use the displayed rows. Quiet scans must first finish collecting them.
+    switch (commandId)
+    {
+        case ID_SAVE_RESULTS:
+            return SaveResults(path, root);
+        case ID_SAVE_DUPLICATES:
+        {
+            if (quiet) CMainFrame::Get()->InvokeInMessageThread([] { CFileDupeControl::Get()->SortItems(); });
+            const auto* duplicates = CFileDupeControl::Get()->GetRootItem();
+            return duplicates && SaveDuplicates(path, duplicates);
+        }
+        case ID_SAVE_PERMISSIONS:
+            if (quiet) return SavePermissions(path, CFilePermsControl::ScanTree(root));
+            return SavePermissions(path, CFilePermsControl::Get()->GetPermItems());
+        default:
+            return false;
+    }
+}
+
 void CWinDirStatModel::OnSaveReport(const UINT commandId) const
 {
     const auto path = ChooseReportPath(CDialog::FilePickerMode::Save);
     if (!path) return;
     CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
     {
-        switch (commandId)
-        {
-            case ID_SAVE_RESULTS: SaveResults(*path, GetRootItem()); break;
-            case ID_SAVE_DUPLICATES: SaveDuplicates(*path, CFileDupeControl::Get()->GetRootItem()); break;
-            case ID_SAVE_PERMISSIONS: SavePermissions(*path, CFilePermsControl::Get()->GetPermItems()); break;
-        }
+        WriteReport(commandId, *path, false);
     }).ShowModal();
 }
 
@@ -1472,40 +1491,11 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         CItem::ScanItemsFinalize(GetRootItem());
         Get()->RebuildExtensionData();
 
-        // Handle quiet save mode if path is set
-        if (const auto savePath = CDirStatApp::Get()->GetSaveToPath(); !savePath.empty())
+        // Export partial results too, but return failure for an incomplete scan.
+        if (const auto& report = CDirStatApp::Get()->GetReportCommand(); report.IsExport())
         {
-            // Get the model and root item
-            const auto* model = Get();
-            if (!model->HasRootItem()) ExitProcess(1);
-
-            // Run scan and exit with success == 0 or failure == 1
-            ExitProcess(SaveResults(savePath, model->GetRootItem()) &&
-                !model->GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
-        }
-
-        // Handle quiet save duplicates mode if path is set
-        if (const auto dupeSavePath = CDirStatApp::Get()->GetSaveDupesToPath(); !dupeSavePath.empty())
-        {
-            // Get the duplicate root item
-            CMainFrame::Get()->InvokeInMessageThread([]
-            {
-                CFileDupeControl::Get()->SortItems();
-            });
-            const auto* dupeRoot = CFileDupeControl::Get()->GetRootItem();
-            if (dupeRoot == nullptr) ExitProcess(1);
-
-            // Run scan and exit with success == 0 or failure == 1
-            ExitProcess(SaveDuplicates(dupeSavePath, dupeRoot) && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
-        }
-
-        // Handle quiet save permissions mode if path is set
-        if (const auto permsSavePath = CDirStatApp::Get()->GetSavePermsToPath(); !permsSavePath.empty())
-        {
-            // Scan the tree headlessly and exit with success == 0 or failure == 1
-            if (!HasRootItem()) ExitProcess(1);
-            const auto rows = CFilePermsControl::ScanTree(GetRootItem());
-            ExitProcess(SavePermissions(permsSavePath, rows) && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
+            const bool saved = WriteReport(report.id, report.path, true);
+            ExitProcess(saved && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
         }
 
         CMainFrame::Get()->InvokeInMessageThread([]

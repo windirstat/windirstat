@@ -159,6 +159,10 @@ function Test-QuietFailure {
     $output = Join-Path $Context.Root 'must-not-exist.csv'
     $invalid = @(
         @('/saveto', $output, $missing),
+        @('/saveto', "$output\", $root),
+        @('/saveto', $output, '/unknown', $root),
+        @($root, '/saveto', $output, '/loadfrom', $missing),
+        @('/loadfrom', '-', '/saveto', $output, $root),
         @('/saveto', $output, (Join-Path $root 'alpha\selected-a.bin')),
         @('/saveto', (Join-Path $missing 'report.csv'), $root),
         @('/saveto', $output, '/savedupesto', (Join-Path $Context.Root 'also-missing.csv'), $root)

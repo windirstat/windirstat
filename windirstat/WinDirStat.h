@@ -22,9 +22,14 @@ CIconHandler* GetIconHandler();
 //
 class CDirStatApp final : public MessageTarget<CDirStatApp, CWinApp>
 {
-    friend class CWinDirStatCommandLineInfo;
-
 public:
+
+    struct ReportCommand
+    {
+        UINT id = 0;
+        std::wstring path;
+        bool IsExport() const { return id != 0 && id != ID_LOAD_RESULTS; }
+    };
 
     CDirStatApp();
     ~CDirStatApp() override;
@@ -49,9 +54,7 @@ public:
     static void LegacyUninstall();
     static std::tuple<ULONGLONG, ULONGLONG> GetFreeDiskSpace(const std::wstring& rootPath);
     static CDirStatApp* Get() { return &s_singleton; }
-    std::wstring GetSaveToPath() const { return m_saveToPath; }
-    std::wstring GetSaveDupesToPath() const { return m_saveDupesToPath; }
-    std::wstring GetSavePermsToPath() const { return m_savePermsToPath; }
+    const ReportCommand& GetReportCommand() const { return m_report; }
 
 protected:
 
@@ -64,10 +67,7 @@ protected:
     CIconHandler m_iconList;        // Central icon list
     COLORREF m_altColor;            // Coloring of compressed items
     COLORREF m_altEncryptionColor;  // Coloring of encrypted items
-    std::wstring m_loadFromPath;    // Path to load results from
-    std::wstring m_saveToPath;      // Path to save results to
-    std::wstring m_saveDupesToPath; // Path to save duplicates to
-    std::wstring m_savePermsToPath; // Path to save permissions to
+    ReportCommand m_report;
     static CDirStatApp s_singleton; // Singleton application instance
 
 public:

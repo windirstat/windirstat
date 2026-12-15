@@ -266,97 +266,57 @@ public:
     }
 };
 
-class CWinDirStatCommandLineInfo final
+struct LaunchOptions
 {
-    std::wstring m_pendingFlag;
-    std::wstring m_operationFlag;
-    bool m_hasParsedParam = false;
-    bool m_hasPathParam = false;
-    bool m_malformedFlag = false;
-    bool m_invalidPath = false;
-    static constexpr std::wstring_view saveToFlag = L"saveto";
-    static constexpr std::wstring_view saveDupesToFlag = L"savedupesto";
-    static constexpr std::wstring_view savePermsToFlag = L"savepermsto";
-    static constexpr std::wstring_view loadFromFlag = L"loadfrom";
-    static constexpr std::wstring_view legacyUninstallFlag = L"legacyuninstall";
-    std::wstring m_path;
+    std::wstring targets;
+    bool invalidPath = false;
+    bool legacyUninstall = false;
 
-public:
-    CWinDirStatCommandLineInfo()
+    bool Parse(const wchar_t* commandLine, CDirStatApp::ReportCommand& report)
     {
         int argc = 0;
         const std::unique_ptr<wchar_t*, decltype(&LocalFree)> argv(CommandLineToArgvW(
-            std::format(L"_ {}", CDirStatApp::Get()->m_lpCmdLine).c_str(), &argc), LocalFree);
-        if (argv == nullptr) return;
+            std::format(L"_ {}", commandLine).c_str(), &argc), LocalFree);
+        if (!argv) return false;
 
-        const auto args = std::span(argv.get(), argc).subspan(1);
-        for (const auto [i, rawParam] : std::views::enumerate(args))
+        for (int i = 1; i < argc; ++i)
         {
-            const wchar_t* param = rawParam;
-            const bool saveDash = param[0] == L'-' && param[1] == L'\0' &&
-                (m_pendingFlag == saveToFlag || m_pendingFlag == saveDupesToFlag || m_pendingFlag == savePermsToFlag);
-            const bool flag = !saveDash && (param[0] == L'-' || param[0] == L'/');
-            if (flag) ++param;
-            ParseParam(param, flag, std::cmp_equal(i + 1, args.size()));
-        }
-    }
-
-    bool HasMalformedCommandLine() const noexcept
-    {
-        return m_malformedFlag || !m_pendingFlag.empty() ||
-            (m_operationFlag == loadFromFlag && m_hasPathParam);
-    }
-    bool HasInvalidPath() const noexcept { return m_invalidPath; }
-    bool IsLegacyUninstallRequested() const noexcept { return m_operationFlag == legacyUninstallFlag; }
-    const std::wstring& GetPath() const noexcept { return m_path; }
-
-private:
-    void ParseParam(const WCHAR* pszParam, const bool bFlag, const bool bLast)
-    {
-        const bool hadPriorParam = std::exchange(m_hasParsedParam, true);
-
-        // Strip surrounding quotes and trailing path separators before dispatch.
-        std::wstring param{ pszParam };
-        TrimString(param, wds::chrDoubleQuote);
-        TrimString(param, wds::chrBackslash, true);
-
-        // If we have a pending flag, this non-flag param is its value
-        if (!m_pendingFlag.empty() && !bFlag)
-        {
-            auto* app = CDirStatApp::Get();
-            if (param.empty()) m_malformedFlag = true;
-            else if (m_pendingFlag == saveToFlag) app->m_saveToPath = std::move(param);
-            else if (m_pendingFlag == saveDupesToFlag) app->m_saveDupesToPath = std::move(param);
-            else if (m_pendingFlag == savePermsToFlag) app->m_savePermsToPath = std::move(param);
-            else if (m_pendingFlag == loadFromFlag) app->m_loadFromPath = std::move(param);
-
-            m_pendingFlag.clear();
-            return;
-        }
-
-        // Handle any non-flags as paths
-        if (!bFlag)
-        {
-            m_hasPathParam = true;
-            if (param.empty())
+            std::wstring param = argv.get()[i];
+            if (param.starts_with(L'-') || param.starts_with(L'/'))
             {
-                m_invalidPath = true;
-                m_malformedFlag = true;
-                return;
+                // A single report command consumes its filename immediately.
+                if (report.id) return false;
+                const auto flag = MakeLower(param.substr(1));
+                if (flag == L"legacyuninstall")
+                {
+                    legacyUninstall = true;
+                    return argc == 2;
+                }
+                if (flag == L"saveto") report.id = ID_SAVE_RESULTS;
+                else if (flag == L"savedupesto") report.id = ID_SAVE_DUPLICATES;
+                else if (flag == L"savepermsto") report.id = ID_SAVE_PERMISSIONS;
+                else if (flag == L"loadfrom") report.id = ID_LOAD_RESULTS;
+                else return false;
+
+                // Preserve the destination verbatim. Only export commands accept stdout.
+                if (++i == argc) return false;
+                report.path = argv.get()[i];
+                if (report.path.empty() || report.path.starts_with(L'/') ||
+                    (report.path.starts_with(L'-') && !(report.IsExport() && report.path == L"-"))) return false;
+                continue;
             }
+
+            // Validate remote syntax locally and preserve the shell identity of MTP targets.
+            TrimString(param, wds::chrDoubleQuote);
+            TrimString(param, wds::chrBackslash, true);
+            if (param.empty()) return false;
             for (auto& path : SplitString(param))
             {
-                if (path.empty())
-                {
-                    m_invalidPath = true;
-                    continue;
-                }
-
-                // Validate remote syntax locally and preserve the shell identity of MTP targets.
+                if (path.empty()) { invalidPath = true; continue; }
                 if (StorageSource::IsPath(path))
                 {
                     const auto target = StorageSource::Parse(path);
-                    if (!target) { m_invalidPath = true; continue; }
+                    if (!target) { invalidPath = true; continue; }
                     path = target->ToString();
                 }
                 else if (!FinderMtp::IsPath(path) || !FinderMtp::DoesFileExist(path))
@@ -364,37 +324,14 @@ private:
                     std::error_code ec;
                     path += L'\\';
                     path = std::filesystem::absolute(path, ec).wstring();
-                    if (ec || !FolderExists(path)) { m_invalidPath = true; continue; }
+                    if (ec || !FolderExists(path)) { invalidPath = true; continue; }
                 }
 
-                if (m_path.empty()) m_path = std::move(path);
-                else m_path.append(1, wds::chrPipe).append(path);
+                if (targets.empty()) targets = std::move(path);
+                else targets.append(1, wds::chrPipe).append(path);
             }
-            return;
         }
-
-        // Handle flags
-        // Value-taking flags require an immediate non-flag value.
-        if (!m_pendingFlag.empty())
-        {
-            m_malformedFlag = true;
-            return;
-        }
-        param = MakeLower(std::move(param));
-        static constexpr std::array operationFlags{ saveToFlag, saveDupesToFlag, savePermsToFlag, loadFromFlag };
-        if (std::ranges::contains(operationFlags, param))
-        {
-            if (!m_operationFlag.empty()) m_malformedFlag = true;
-            else m_operationFlag = param;
-            m_pendingFlag = std::move(param);
-            if (bLast) m_malformedFlag = true;
-        }
-        else if (param == legacyUninstallFlag)
-        {
-            // Defer this destructive standalone action until parsing is validated.
-            if (hadPriorParam || !bLast || !m_operationFlag.empty()) m_malformedFlag = true;
-            else m_operationFlag = std::move(param);
-        }
+        return report.id != ID_LOAD_RESULTS || (targets.empty() && !invalidPath);
     }
 };
 
@@ -439,19 +376,18 @@ bool CDirStatApp::InitInstance()
         m_lpCmdLine = shellArguments.data();
     }
 
-    const CWinDirStatCommandLineInfo cmdInfo;
-    if (cmdInfo.HasMalformedCommandLine()) ExitProcess(1);
+    LaunchOptions options;
+    if (!options.Parse(m_lpCmdLine, m_report)) ExitProcess(1);
 
-    const bool hideApp = !m_saveToPath.empty() || !m_saveDupesToPath.empty() || !m_savePermsToPath.empty();
+    const bool hideApp = m_report.IsExport();
     const bool autoElevate = IsElevationAvailable() && COptions::AutoElevate && !COptions::ShowElevationPrompt;
 
     // Elevate non-interactive operations before rejecting protected paths or applying changes.
     // A relaunch cannot inherit standard output, so a dash save continues without elevating.
-    const bool saveToStdout = m_saveToPath == L"-" || m_saveDupesToPath == L"-" || m_savePermsToPath == L"-";
-    if (autoElevate && ((hideApp && !saveToStdout) || cmdInfo.IsLegacyUninstallRequested()))
+    if (autoElevate && ((hideApp && m_report.path != L"-") || options.legacyUninstall))
         RunElevated(m_lpCmdLine, hideApp);
 
-    if (cmdInfo.IsLegacyUninstallRequested())
+    if (options.legacyUninstall)
     {
         LegacyUninstall();
         // Terminate even if cleanup returned early.
@@ -461,9 +397,9 @@ bool CDirStatApp::InitInstance()
     // A quiet export requires valid targets. Only a duplicate report needs duplicate detection.
     if (hideApp)
     {
-        if (cmdInfo.GetPath().empty() || cmdInfo.HasInvalidPath()) ExitProcess(1);
+        if (options.targets.empty() || options.invalidPath) ExitProcess(1);
         m_nCmdShow = SW_HIDE;
-        COptions::ScanForDuplicates = !m_saveDupesToPath.empty();
+        COptions::ScanForDuplicates = m_report.id == ID_SAVE_DUPLICATES;
     }
 
     m_model = std::make_unique<CWinDirStatModel>();
@@ -541,14 +477,14 @@ bool CDirStatApp::InitInstance()
     }
 
     // Load results if specified via command line
-    if (!m_loadFromPath.empty())
+    if (m_report.id == ID_LOAD_RESULTS)
     {
-        if (auto* root = LoadResults(m_loadFromPath)) m_model->OpenLoadedScan(root);
+        if (auto* root = LoadResults(m_report.path)) m_model->OpenLoadedScan(root);
         return true;
     }
 
     // Fall back to the picker only for interactive scans.
-    if (cmdInfo.GetPath().empty() || !m_model->StartScan(cmdInfo.GetPath()))
+    if (options.targets.empty() || !m_model->StartScan(options.targets))
     {
         if (hideApp) ExitProcess(1);
         OnSelectScanRoots();
