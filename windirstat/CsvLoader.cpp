@@ -336,8 +336,19 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
 
     std::array<size_t, FIELD_COUNT> orderMap{};
     size_t requiredFields = 0;
-    for (std::vector<std::wstring_view> fields; ReadReportLine(reader, linebuf, line); fields.clear())
+    for (std::vector<std::wstring_view> fields; std::getline(reader, linebuf); fields.clear())
     {
+        // Decode the entire record, rejecting embedded terminators and invalid UTF-8.
+        if (linebuf.ends_with('\r')) linebuf.pop_back();
+        if (linebuf.empty()) continue;
+        if (linebuf.size() > INT_MAX || linebuf.contains('\0') || linebuf.contains('\x1a')) return nullptr;
+        const auto length = static_cast<int>(linebuf.size());
+        line.resize_and_overwrite(linebuf.size(), [&](wchar_t* data, size_t)
+        {
+            return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, linebuf.data(), length, data, length);
+        });
+        if (line.empty()) return nullptr;
+
         // Parse all fields
         for (size_t pos = 0; ; ++pos) [[msvc::forceinline_calls]]
         {
