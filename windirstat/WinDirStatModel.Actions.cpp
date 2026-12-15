@@ -1125,8 +1125,8 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     using VisualInfo = struct { bool wasExpanded; bool isSelected; };
     std::unordered_map<CItem*, VisualInfo> visualInfo;
 
-    // Both pruning and enumeration use the same filter cutoffs for this refresh.
-    CFiltering::CompileFilters();
+    // Refresh the time-dependent cutoff without recompiling unchanged patterns.
+    CFiltering::UpdateAgeCutoff();
 
     // Volume details do not change during one refresh, so the lookups below share them per volume
     std::unordered_map<const CItem*, FinderBasicContext> volumeContexts;

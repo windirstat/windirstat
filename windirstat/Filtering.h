@@ -39,6 +39,7 @@ public:
     static int MaximumSize(int units);
     static int MaximumAgeDays();
     static void CompileFilters();
+    static void UpdateAgeCutoff();
     static std::optional<std::wstring> ValidateFilters(std::wstring_view text, bool useRegex, bool pathFilter);
     static bool IsFilterActive() { return FilterActive; }
     static bool HasDirectoryIncludes() { return !IncludeDirsRegex.empty(); }

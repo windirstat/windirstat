@@ -230,21 +230,21 @@ void CFiltering::CompileFilters()
     COptions::FilteringMaxAgeDays = std::clamp(COptions::FilteringMaxAgeDays.Obj(), 0, MaximumAgeDays());
     SizeThreshold = static_cast<ULONGLONG>(COptions::FilteringSizeMinimum) << (10 * units);
 
-    // Calculate the FILETIME cutoff for max-age filtering
-    MaxAgeFileTimeCutoff = {};
-    if (COptions::FilteringMaxAgeDays > 0)
-    {
-        const auto now = std::bit_cast<ULONGLONG>(CurrentSystemFileTime());
-        const auto age = COptions::FilteringMaxAgeDays.Obj() * wds::FileTimeTicksPerDay;
-        MaxAgeFileTimeCutoff = std::bit_cast<FILETIME>(now - age);
-    }
-
-    // Cache whether any filter is active so callers can short-circuit cheaply
+    // Cache whether any filter is active so callers can short-circuit cheaply.
     FilterActive = HasDirectoryFilters() || !ExcludeFilesRegex.empty() || !IncludeFilesRegex.empty() ||
-        SizeThreshold != 0 || std::bit_cast<ULONGLONG>(MaxAgeFileTimeCutoff) != 0;
+        SizeThreshold != 0 || COptions::FilteringMaxAgeDays > 0;
 
-    // Rebuild toolbar to reflect status
-    if (auto* frame = CMainFrame::Get(); frame != nullptr) frame->RebuildToolBar();
+    // Rebuild the toolbar to reflect the applied filters.
+    if (auto* frame = CMainFrame::Get()) frame->RebuildToolBar();
+}
+
+void CFiltering::UpdateAgeCutoff()
+{
+    // Pruning and enumeration use one reference time for the whole scan.
+    const auto days = COptions::FilteringMaxAgeDays.Obj();
+    const auto age = days * wds::FileTimeTicksPerDay;
+    const auto now = std::bit_cast<ULONGLONG>(CurrentSystemFileTime());
+    MaxAgeFileTimeCutoff = std::bit_cast<FILETIME>(age && age < now ? now - age : 0ull);
 }
 
 std::wstring_view CFiltering::TrimDirectoryPath(std::wstring_view path)
