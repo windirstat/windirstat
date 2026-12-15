@@ -19,6 +19,7 @@ public:
     void SortItems() override;
     void OnChildrenAdded(const CTreeListItem* parent, std::span<CTreeListItem* const> children) override;
     void OnItemsRemoved(const std::unordered_set<const CTreeListItem*>& items) override;
+    void OnRemovingAllChildren(const CTreeListItem* parent) override;
     CItem* GetFilesNode(const CItem* folder) const;
     void SetGroupFiles(bool group);
     static CFileTreeControl* Get() { return m_singleton; }
@@ -28,6 +29,7 @@ protected:
     void AfterDeleteAllItems() override { m_filesNodes.clear(); m_lastFilesNode = {}; }
     CItem* GatherFiles(CItem* folder, std::vector<CWdsListItem*>* others = nullptr);
     void RefreshFilesNodes();
+    void DiscardHiddenFilesNodes();
     CItem* HitTestHardlink(CPoint point) const;
     bool GetPortionToolTip(CPoint point, CRect& rect, std::wstring& text) const;
     void ClearPortionToolTip();
@@ -39,7 +41,7 @@ protected:
     CRect m_portionToolTipRect;
     std::wstring m_portionToolTipText;
 
-    // Folders shown with their files grouped under a <Files> node, which persists for the shown tree
+    // Keep collapsed groups available for child reselection until the tree changes.
     std::unordered_map<const CItem*, std::unique_ptr<CItem>> m_filesNodes;
     mutable std::pair<const CItem*, CItem*> m_lastFilesNode{}; // Sorting looks up the same folder repeatedly
 

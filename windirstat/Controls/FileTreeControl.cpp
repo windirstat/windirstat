@@ -142,6 +142,8 @@ void CFileTreeControl::OnChildrenAdded(const CTreeListItem* parent, const std::s
 
 void CFileTreeControl::OnItemsRemoved(const std::unordered_set<const CTreeListItem*>& items)
 {
+    if (items.empty()) return DiscardHiddenFilesNodes();
+
     // Unlist removed files from the shown <Files> nodes and remove the nodes left empty
     std::vector<const CTreeListItem*> emptied;
     for (const auto& node : m_filesNodes | std::views::values)
@@ -152,11 +154,27 @@ void CFileTreeControl::OnItemsRemoved(const std::unordered_set<const CTreeListIt
         if (files.empty()) emptied.push_back(node.get());
         else node->UpdateNodeTotals();
     }
-    if (emptied.empty()) return CTreeListControl::OnItemsRemoved(items);
+    if (emptied.empty()) CTreeListControl::OnItemsRemoved(items);
+    else
+    {
+        auto rows = items;
+        rows.insert_range(emptied);
+        CTreeListControl::OnItemsRemoved(rows);
+    }
+    DiscardHiddenFilesNodes();
+}
 
-    auto rows = items;
-    rows.insert_range(emptied);
-    CTreeListControl::OnItemsRemoved(rows);
+void CFileTreeControl::OnRemovingAllChildren(const CTreeListItem* parent)
+{
+    CTreeListControl::OnRemovingAllChildren(parent);
+    DiscardHiddenFilesNodes();
+}
+
+void CFileTreeControl::DiscardHiddenFilesNodes()
+{
+    // Detach rows first so focus can still follow their parents. Collapsed groups can also refer to deleted items.
+    m_lastFilesNode = {};
+    std::erase_if(m_filesNodes, [](const auto& entry) { return !entry.second->IsVisible(); });
 }
 
 bool CFileTreeControl::GetPortionToolTip(const CPoint point, CRect& rect, std::wstring& text) const

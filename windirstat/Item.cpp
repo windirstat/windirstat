@@ -372,7 +372,7 @@ void CItem::RemoveChildren(const std::unordered_set<CItem*>& children)
             if (child->GetParent()->IsVisible()) rows.insert(child);
             parents.insert(child->GetParent());
         }
-        if (!rows.empty()) CFileTreeControl::Get()->OnItemsRemoved(rows);
+        if (auto* tree = CFileTreeControl::Get()) tree->OnItemsRemoved(rows);
 
         for (CItem* parent : parents)
             std::erase_if(parent->GetFolderInfo()->m_children, [&](CItem* child) { return children.contains(child); });

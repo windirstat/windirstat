@@ -99,7 +99,7 @@ public:
     virtual void OnChildrenAdded(const CTreeListItem* parent, std::span<CTreeListItem* const> children);
     void OnChildRemoved(const CTreeListItem* parent, const CTreeListItem* child);
     virtual void OnItemsRemoved(const std::unordered_set<const CTreeListItem*>& items);
-    void OnRemovingAllChildren(const CTreeListItem* parent);
+    virtual void OnRemovingAllChildren(const CTreeListItem* parent);
     CTreeListItem* GetItem(const int i) const { return static_cast<CTreeListItem*>(CWdsListControl::GetItem(i)); }
     bool IsItemSelected(const CTreeListItem* item) const;
     void SelectItem(const CTreeListItem* item, bool deselect = false, bool focus = false, bool scroll = false);
