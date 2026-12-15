@@ -88,16 +88,14 @@ std::optional<CPropertyPage::ValidationError> CPageFiltering::PrepareSettings()
     m_filtersChanged = false;
     int filteringSizeMinimum = 0, filteringSizeUnits = 0, filteringSizeComparison = 0;
     int filteringMaxAgeDays = 0, filteringMaxAgeComparison = 0;
-    if (auto error = ReadSelection(IDC_FILTERING_MIN_UNITS, filteringSizeUnits, 0, 4)) return error;
+    if (auto error = ReadSelection(IDC_FILTERING_MIN_UNITS, filteringSizeUnits,
+        COptions::FilteringSizeUnits.Min(), COptions::FilteringSizeUnits.Max())) return error;
     if (auto error = ReadSelection(IDC_FILTERING_SIZE_COMPARISON, filteringSizeComparison, 0, 1)) return error;
     if (auto error = ReadSelection(IDC_FILTERING_MAX_AGE_COMPARISON, filteringMaxAgeComparison, 0, 1)) return error;
-    // Bound both inputs before converting units to bytes and days to a FILETIME cutoff.
-    const int maximumSize = static_cast<int>(std::min<ULONGLONG>(INT_MAX,
-        ULLONG_MAX >> (10 * filteringSizeUnits)));
-    const auto now = std::bit_cast<ULONGLONG>(CurrentSystemFileTime());
-    const int maximumAge = static_cast<int>(now / wds::FileTimeTicksPerDay);
-    if (auto error = ReadInteger(IDC_FILTERING_SIZE_MIN, filteringSizeMinimum, 0, maximumSize)) return error;
-    if (auto error = ReadInteger(IDC_FILTERING_MAX_AGE_DAYS, filteringMaxAgeDays, 0, maximumAge)) return error;
+    if (auto error = ReadInteger(IDC_FILTERING_SIZE_MIN, filteringSizeMinimum, 0,
+        CFiltering::MaximumSize(filteringSizeUnits))) return error;
+    if (auto error = ReadInteger(IDC_FILTERING_MAX_AGE_DAYS, filteringMaxAgeDays, 0,
+        CFiltering::MaximumAgeDays())) return error;
     const bool filteringUseRegex = IsChecked(IDC_FILTERING_USE_REGEX);
     const auto patterns = ReadBinds(FilterBindings).value();
 

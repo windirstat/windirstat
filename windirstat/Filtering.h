@@ -36,6 +36,8 @@ class CFiltering final
 public:
     CFiltering() = delete;
 
+    static int MaximumSize(int units);
+    static int MaximumAgeDays();
     static void CompileFilters();
     static std::optional<std::wstring> ValidateFilters(std::wstring_view text, bool useRegex, bool pathFilter);
     static bool IsFilterActive() { return FilterActive; }

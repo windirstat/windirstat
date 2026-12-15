@@ -172,6 +172,16 @@ std::optional<std::wstring> CFiltering::ValidateFilters(
     return {};
 }
 
+int CFiltering::MaximumSize(const int units)
+{
+    return static_cast<int>(std::min<ULONGLONG>(INT_MAX, ULLONG_MAX >> (10 * units)));
+}
+
+int CFiltering::MaximumAgeDays()
+{
+    return static_cast<int>(std::bit_cast<ULONGLONG>(CurrentSystemFileTime()) / wds::FileTimeTicksPerDay);
+}
+
 void CFiltering::CompileFilters()
 {
     IncludeDirsAnchors.clear();
@@ -214,9 +224,11 @@ void CFiltering::CompileFilters()
     compile(COptions::FilteringIncludeDirs.Obj(), IncludeDirsRegex, Target::IncludedDirectory);
     compile(COptions::FilteringIncludeFiles.Obj(), IncludeFilesRegex, Target::File);
 
-    // Size units advance in powers of 1024.
-    const auto shift = 10 * COptions::FilteringSizeUnits.Obj();
-    SizeThreshold = static_cast<ULONGLONG>(COptions::FilteringSizeMinimum) << shift;
+    // Apply the dialog bounds to persisted filters before converting units.
+    const int units = COptions::FilteringSizeUnits;
+    COptions::FilteringSizeMinimum = std::clamp(COptions::FilteringSizeMinimum.Obj(), 0, MaximumSize(units));
+    COptions::FilteringMaxAgeDays = std::clamp(COptions::FilteringMaxAgeDays.Obj(), 0, MaximumAgeDays());
+    SizeThreshold = static_cast<ULONGLONG>(COptions::FilteringSizeMinimum) << (10 * units);
 
     // Calculate the FILETIME cutoff for max-age filtering
     MaxAgeFileTimeCutoff = {};

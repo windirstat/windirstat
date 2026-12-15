@@ -287,6 +287,15 @@ function Test-FilterBoundaries {
             Assert-ScanSnapshot $rows @($snapshot | Where-Object { $_.Path -in $expectedPaths }) $root -Physical
         }
     }
+    # Persisted limits follow the same bounds as the filter dialog.
+    $runner = New-TestRunner @{ Options = @{ FilteringSizeMinimum = 16777216; FilteringSizeUnits = 4 } }
+    $rows = Invoke-ScanReport $runner @($root) 'oversized-filter'
+    Assert-Equal @(Get-ReportFiles $rows).Count 0 'A size threshold beyond the byte range does not wrap to zero'
+    $runner = New-TestRunner @{ Options = @{ FilteringSizeMinimum = -1; FilteringSizeUnits = -1
+        FilteringMaxAgeDays = [int]::MaxValue; FilteringMaxAgeComparison = 1 } }
+    $rows = Invoke-ScanReport $runner @($root) 'invalid-filter'
+    Assert-ScanSnapshot $rows $snapshot $root -Physical
+
     $root = Join-Path $Context.Fixture 'age'
     $recent = New-TestFile (Join-Path $root 'recent.bin') 17
     $old = New-TestFile (Join-Path $root 'old.bin') 31
