@@ -313,6 +313,8 @@ function Test-MalformedReportType {
         $badRoot = $local[0].PSObject.Copy()
         $badRoot.Name = ''
         $unnamed = ConvertTo-TestReport @($badRoot, $local[1]) $format
+        $interrupted = $valid.Insert($valid.LastIndexOf([char]13), [string][char]26)
+        Assert-ReportImport $runner 'interrupted.csv' $interrupted $Context.Fixture -Reject
         Assert-ReportImport $runner 'empty-name.csv' $unnamed $Context.Fixture -Reject
         Assert-ReportImport $runner 'missing-comma.csv' ($validRemote -replace ',$', ' ') $uri -Reject
     }

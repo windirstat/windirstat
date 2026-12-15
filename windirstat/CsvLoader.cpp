@@ -336,19 +336,8 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
 
     std::array<size_t, FIELD_COUNT> orderMap{};
     size_t requiredFields = 0;
-    for (std::vector<std::wstring_view> fields; std::getline(reader, linebuf); fields.clear())
+    for (std::vector<std::wstring_view> fields; ReadReportLine(reader, linebuf, line); fields.clear())
     {
-        if (linebuf.empty()) continue;
-
-        // Convert to wide string
-        const size_t bufferSize = std::min<size_t>(linebuf.size() + 1, INT_MAX);
-        int written = 0;
-        line.resize_and_overwrite(bufferSize, [&](wchar_t* data, const size_t capacity) noexcept {
-            written = MultiByteToWideChar(CP_UTF8, 0, linebuf.c_str(), -1, data, static_cast<int>(capacity));
-            return written ? static_cast<size_t>(written - 1) : 0uz;
-        });
-        if (written == 0) continue;
-
         // Parse all fields
         for (size_t pos = 0; ; ++pos) [[msvc::forceinline_calls]]
         {
@@ -423,7 +412,7 @@ static CItem* LoadResultsJson(std::ifstream& reader)
 CItem* LoadResults(const std::wstring& path)
 {
     std::unique_ptr<char[]> buffer;
-    std::ifstream reader(path);
+    std::ifstream reader(path, std::ios::binary);
     if (!reader.is_open()) return nullptr;
     buffer = std::make_unique_for_overwrite<char[]>(wds::Mi);
     reader.rdbuf()->pubsetbuf(buffer.get(), wds::Mi);
