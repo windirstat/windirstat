@@ -131,6 +131,46 @@ function Test-DeduplicateGroups {
     Assert-ScanSnapshot (Save-AppReport $app 'after-dedup') (Get-DiskSnapshot $root) $root -Physical
 }
 
+function Test-SetFolderDates {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    $folder = Join-Path $root 'selected'
+    $middle = Join-Path $folder 'middle'
+    $deep = Join-Path $middle 'deep'
+    $empty = Join-Path $folder 'empty'
+    $leaf = [IO.Directory]::CreateDirectory((Join-Path $empty 'leaf')).FullName
+    $sibling = Join-Path $root 'sibling'
+    $direct = New-TestFile (Join-Path $folder 'direct.txt')
+    $nested = New-TestFile (Join-Path $deep 'newest.txt') 0
+    $older = New-TestFile (Join-Path $sibling 'older.txt')
+    $original = [IO.File]::GetLastWriteTimeUtc($direct)
+    $newest = $original.AddDays(1).AddTicks(1234)
+    [IO.File]::SetLastWriteTimeUtc($nested, $newest)
+    [IO.Directory]::SetCreationTimeUtc($empty, $original.AddDays(2))
+    [IO.Directory]::SetCreationTimeUtc($leaf, $original.AddDays(3))
+    foreach ($path in $folder, $middle, $deep, $empty, $leaf, $sibling) {
+        [IO.Directory]::SetLastWriteTimeUtc($path, $original.AddDays(4))
+    }
+    [IO.Directory]::SetLastWriteTimeUtc($root, $original)
+
+    $app = Start-TestApp @($root) -Hidden
+    $list = Get-AppListWithRow $app 'selected' 'The scanned folder is available for date changes'
+    Select-AppRows $app $list @('selected', 'sibling')
+    Invoke-AppCommand $app 'ID_TOOLS_SET_DATES' -Wait
+    foreach ($path in $folder, $middle, $deep) {
+        Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($path)) $newest "Newest nested file sets the date of $path"
+    }
+    Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($sibling)) $original 'Sibling uses only its own files'
+    Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($empty)) $original.AddDays(2) 'Parent uses its creation time'
+    Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($leaf)) $original.AddDays(3) 'Empty leaf uses its creation time'
+    Assert-Equal ([IO.Directory]::GetLastWriteTimeUtc($root)) $original 'Unselected parent keeps its date'
+    foreach ($path in $direct, $older) {
+        Assert-Equal ([IO.File]::GetLastWriteTimeUtc($path)) $original "File date is unchanged for $path"
+    }
+    Assert-Equal ([IO.File]::GetLastWriteTimeUtc($nested)) $newest 'Newest file keeps its date'
+    Assert-RefreshTimestamps $app $list $root $folder 'Last Change matches a fresh scan after setting folder dates'
+}
+
 function Test-CleanupReparseReplacement {
     param($Context, $Case)
     $root = New-TestTree
@@ -190,6 +230,9 @@ Register-Scenario interaction.exclude-extension Interaction 'Extension exclusion
 Register-Scenario interaction.dedup-groups Interaction `
     'Hardlink deduplication retains independent sources within multiple hash groups' `
     Test-DeduplicateGroups -Tags Filesystem -Requires Windows,Desktop,Ntfs
+Register-Scenario interaction.set-folder-dates Interaction `
+    'Folder dates follow the newest file in each subtree or the folder creation time' `
+    Test-SetFolderDates -Tags Filesystem -Requires Windows,NativeLists,Ntfs
 Register-Scenario interaction.cleanup-reparse Interaction `
     'Empty-folder cleanup rechecks reparse boundaries after external replacement' `
     Test-CleanupReparseReplacement -Tags Filesystem,External -Requires Windows,Desktop,Ntfs

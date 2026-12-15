@@ -220,7 +220,7 @@ public:
     void SetReparseTag(DWORD reparseType) noexcept;
     std::wstring GetOwner(bool force = false) const;
     void UpwardUpdateLastChange(const FILETIME& t) noexcept;
-    void UpwardRecalcLastChange(const std::function<FinderBasicContext*(const CItem*)>& volumeContext);
+    void UpwardRecalcLastChange(std::unordered_map<const CItem*, FinderBasicContext>& folderContexts);
 
     // Paths & Names
     std::wstring GetName(bool stripDrivePrefix = false) const noexcept;

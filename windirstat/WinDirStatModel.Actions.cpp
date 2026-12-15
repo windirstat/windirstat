@@ -1397,11 +1397,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         }
 
         // Recalculate each refreshed folder after workers have supplied the final child timestamps.
-        for (CItem* parent : recalcParents) parent->UpwardRecalcLastChange([&](const CItem* item)
-        {
-            const CItem* root = item->GetVolumeRoot();
-            return &folderContexts.try_emplace(root, root).first->second;
-        });
+        for (CItem* parent : recalcParents) parent->UpwardRecalcLastChange(folderContexts);
 
         // Account for virtual disk space that no WSL file uses
         CItem::UpdateWslDiskItems(items, std::move(affectedWslRoots), !wslDisks.empty());
@@ -1657,49 +1653,99 @@ void CWinDirStatModel::OnCreateHardlink()
     RefreshItem(selected);
 }
 
+static void SetFolderLastWriteTime(CItem* item, const FILETIME newestFile, const FILETIME newestFolder)
+{
+    // Read and update the directory itself, leaving files and link targets untouched.
+    const SmartPointer handle(CloseHandle, CreateFile(item->GetPathLong().c_str(),
+        FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!handle.IsValid() || !GetFileInformationByHandle(handle, &info) ||
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) return;
+
+    // The folder's own creation time is a local fallback. Last Change also includes subfolder dates.
+    const FILETIME date = item->GetFilesCount() == 0 ? info.ftCreationTime : newestFile;
+    if (date == FILETIME{} || (date != info.ftLastWriteTime && !SetFileTime(handle, nullptr, nullptr, &date))) return;
+    item->SetLastChange(std::max(date, newestFolder));
+}
+
 void CWinDirStatModel::OnToolsSetDates()
 {
     if (!ConfirmOperation(IDS_MENU_SET_DATES, COptions::ShowSetDatesPrompt)) return;
 
-    // Collect filesystem directories while excluding virtual shell items.
-    CWaitCursor wc;
-    std::vector<CItem*> directories;
-    auto stack = GetAllSelected();
-    if (stack.empty()) stack = { GetRootItem() };
-    while (!stack.empty())
-    {
-        CItem* item = stack.back();
-        stack.pop_back();
-        if (!item->SupportsFilesystemApis()) continue;
-        if (item->IsTypeOrFlag(IT_DIRECTORY))
-        {
-            directories.push_back(item);
-        }
-        if (item->HasChildren())
-        {
-            stack.append_range(item->GetChildren());
-        }
-    }
+    // Count selected subtrees once and leave virtual sources out of the filesystem operation.
+    auto roots = GetAllSelected();
+    if (roots.empty()) roots.push_back(GetRootItem());
+    CItem::PruneNested(roots);
+    if (roots.size() == 1 && roots.front()->IsTypeOrFlag(IT_MYCOMPUTER)) roots = roots.front()->GetChildren();
+    std::erase_if(roots, [](const CItem* item) { return !item->SupportsFilesystemApis() || item->IsLeaf(); });
 
-    CProgressDlg(directories.size(), CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
-    {
-        for (const CItem* item : directories)
-        {
-            if (pdlg->IsCancelled()) break;
+    ULONGLONG total = 0;
+    for (const CItem* root : roots) total += root->GetFoldersCount() + root->IsTypeOrFlag(IT_DIRECTORY);
+    if (!total) return;
 
-            const FILETIME lastChange = item->GetLastChange();
-            if (std::bit_cast<std::uint64_t>(lastChange) != 0)
+    CProgressDlg(total, CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
+    {
+        // Walk bottom up, keeping only the current path and separating file dates from the Last Change column.
+        struct Folder
+        {
+            CItem* item;
+            size_t nextChild = 0;
+            FILETIME newestFile{};
+            FILETIME newestFolder{};
+        };
+        std::vector<Folder> stack;
+        std::unordered_set<CItem*> recalcParents;
+        for (CItem* root : roots)
+        {
+            stack.push_back({ root });
+            while (!stack.empty() && !pdlg->IsCancelled())
             {
-                std::error_code ec;
-                std::filesystem::last_write_time(
-                    item->GetPathLong(),
-                    std::filesystem::file_time_type{std::chrono::file_clock::duration(std::bit_cast<std::int64_t>(lastChange))},
-                    ec
-                );
+                auto& folder = stack.back();
+                CItem* item = folder.item;
+                const auto& children = item->GetChildren();
+                if (folder.nextChild < children.size())
+                {
+                    CItem* child = children[folder.nextChild++];
+                    if (child->IsTypeOrFlag(IT_FILE))
+                        folder.newestFile = std::max(folder.newestFile, child->GetLastChange());
+                    else if (child->IsTypeOrFlag(IT_DIRECTORY) && child->SupportsFilesystemApis())
+                        stack.push_back({ child });
+                    continue;
+                }
+
+                if (item->IsTypeOrFlag(IT_DIRECTORY))
+                {
+                    SetFolderLastWriteTime(item, folder.newestFile, folder.newestFolder);
+                    pdlg->Increment();
+                }
+
+                // Propagate file dates even when the folder itself could not be updated.
+                const FILETIME newestFile = folder.newestFile;
+                stack.pop_back();
+                if (!stack.empty())
+                {
+                    auto& parent = stack.back();
+                    parent.newestFile = std::max(parent.newestFile, newestFile);
+                    parent.newestFolder = std::max(parent.newestFolder, item->GetLastChange());
+                }
             }
-            pdlg->Increment();
+
+            // Include unfinished ancestors when cancellation interrupts a branch.
+            if (root->IsTypeOrFlag(IT_DRIVE)) recalcParents.insert(root);
+            else if (root->GetParent()) recalcParents.insert(root->GetParent());
+            if (pdlg->IsCancelled())
+            {
+                for (const auto& folder : stack) recalcParents.insert(folder.item);
+                break;
+            }
         }
+
+        // Reconcile shared parents once without rescanning the selected subtrees.
+        std::unordered_map<const CItem*, FinderBasicContext> folderContexts;
+        for (CItem* parent : recalcParents) parent->UpwardRecalcLastChange(folderContexts);
     }).ShowModal();
+    CFileTreeControl::Get()->SortItems();
 }
 
 void CWinDirStatModel::OnCleanupRemoveEmpty()

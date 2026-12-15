@@ -692,7 +692,7 @@ void CItem::UpwardUpdateLastChange(const FILETIME& t) noexcept
     }
 }
 
-void CItem::UpwardRecalcLastChange(const std::function<FinderBasicContext*(const CItem*)>& volumeContext)
+void CItem::UpwardRecalcLastChange(std::unordered_map<const CItem*, FinderBasicContext>& folderContexts)
 {
     // recalculate this folder and its ancestors from their own time on disk and their remaining children,
     // read as a new scan does: a folder from the listing of its parent, a drive from its own handle
@@ -701,7 +701,9 @@ void CItem::UpwardRecalcLastChange(const std::function<FinderBasicContext*(const
         FILETIME newMax{};
         if (p->SupportsFilesystemApis() && p->IsTypeOrFlag(IT_DIRECTORY))
         {
-            if (FinderBasic finder(true, volumeContext(p)); finder.FindFile(p->GetPath())) newMax = finder.GetLastWriteTime();
+            const CItem* root = p->GetVolumeRoot();
+            FinderBasic finder(true, &folderContexts.try_emplace(root, root).first->second);
+            if (finder.FindFile(p->GetPath())) newMax = finder.GetLastWriteTime();
         }
         else if (p->SupportsFilesystemApis() && p->IsTypeOrFlag(IT_DRIVE))
         {
