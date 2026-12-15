@@ -1158,11 +1158,13 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         DWORD attributes, reparseTag;
         FILETIME modified;
         ULONGLONG physical, logical, index;
+        bool ignored;
     };
     const auto snapshot = [](const FinderBasic& finder)
     {
         return ListedEntry{ std::wstring(finder.GetFileName()), finder.GetAttributes(), finder.GetReparseTag(),
-            finder.GetLastWriteTime(), finder.GetFileSizePhysical(), finder.GetFileSizeLogical(), finder.GetIndex() };
+            finder.GetLastWriteTime(), finder.GetFileSizePhysical(), finder.GetFileSizeLogical(), finder.GetIndex(),
+            COptions::ExcludeDropboxIgnored && finder.HasIgnoredStream() };
     };
     std::unordered_map<const CItem*, std::unordered_map<std::wstring, ListedEntry>> listings;
     for (CItem* item : items)
@@ -1193,13 +1195,37 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         }
         return found || finder.GetResult().outcome != ScanOutcome::Complete;
     });
+
     // Use the same directory record for filtering and accounting.
-    const auto applyEntry = [](CItem* item, const ListedEntry& entry)
+    std::vector<std::pair<CItem*, CItem*>> replacements;
+    const auto applyEntry = [&](CItem* item, const ListedEntry& entry)
     {
-        if (!item->IsTypeOrFlag(IT_FILE)) return true;
-        if (CFiltering::IsFilterActive() && CFiltering::IsFilteredOut(entry.name,
+        const bool directory = (entry.attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        const bool hidden = (entry.attributes & FILE_ATTRIBUTE_HIDDEN) != 0;
+        const bool system = (entry.attributes & FILE_ATTRIBUTE_SYSTEM) != 0;
+        if (!item->IsScanRoot() && (entry.ignored ||
+            hidden && (directory ? COptions::ExcludeHiddenDirectory : COptions::ExcludeHiddenFile) ||
+            hidden && system && (directory ? COptions::ExcludeProtectedDirectory : COptions::ExcludeProtectedFile) ||
+            !directory && COptions::ExcludeSymbolicLinksFile && entry.reparseTag == IO_REPARSE_TAG_SYMLINK))
+            return false;
+        if (directory ? CFiltering::IsFilteredOut(item->GetPath()) : CFiltering::IsFilteredOut(entry.name,
             CFiltering::HasDirectoryIncludes() ? item->GetPath() : std::wstring{}, entry.logical, entry.modified))
             return false;
+
+        // A directory owns inline child storage, so a change of kind needs a new item.
+        if (directory != item->IsTypeOrFlag(IT_DIRECTORY))
+        {
+            if (item->IsScanRoot()) return false;
+            auto* replacement = CItem::Create(directory ? IT_DIRECTORY : IT_FILE, entry.name, entry.modified,
+                directory ? 0 : entry.physical, directory ? 0 : entry.logical, entry.index, entry.attributes, 0, 0);
+            replacement->SetReparseTag(entry.reparseTag);
+            replacements.emplace_back(item->GetParent(), replacement);
+            return false;
+        }
+        item->SetReparseType(ITRP_NONE);
+        item->SetReparseTag(entry.reparseTag);
+        item->SetAttributes(entry.attributes);
+        if (directory) return true;
 
         item->ExtensionDataRemove();
         item->UpwardSubtractSizePhysical(item->GetSizePhysicalRaw());
@@ -1207,7 +1233,6 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         item->UpwardAddSizePhysical(entry.physical);
         item->UpwardAddSizeLogical(entry.logical);
         item->SetLastChange(entry.modified);
-        item->SetAttributes(entry.attributes);
         item->SetIndex(entry.index);
         item->ExtensionDataAdd();
         return true;
@@ -1215,12 +1240,12 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     const auto keepItem = [&](CItem* item)
     {
         if (missingRemote.contains(item)) return false;
-        // Virtual items and folders use model paths. Files are filtered using this refresh's size and timestamp.
-        if ((!item->IsTypeOrFlag(IT_FILE) || !item->SupportsFilesystemApis()) && CFiltering::IsFilteredOut(item))
-            return false;
-        if (item->IsTypeOrFlag(ITF_REMOTE) || item->IsWslRoot() || !item->IsTypeOrFlag(IT_FILE, IT_DIRECTORY, IT_DRIVE))
-            return true;
-        if (item->IsTypeOrFlag(ITF_MTP)) return FinderMtp::DoesFileExist(item);
+        if (!item->SupportsFilesystemApis() || item->IsWslRoot() || !item->IsTypeOrFlag(IT_FILE, IT_DIRECTORY))
+        {
+            if (CFiltering::IsFilteredOut(item)) return false;
+            if (item->IsTypeOrFlag(ITF_MTP)) return FinderMtp::DoesFileExist(item);
+            if (!item->IsTypeOrFlag(IT_DRIVE)) return true;
+        }
 
         // A drive root has no entry of its own to look up, so open the root and keep it unless it is gone.
         if (item->IsTypeOrFlag(IT_DRIVE))
@@ -1311,6 +1336,13 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     // Remove vanished items from the list so we do not rescan them.
     std::erase_if(items, [&](CItem* item) { return vanished.contains(item); });
     CItem::RemoveChildren(vanished);
+    for (auto [parent, child] : replacements)
+    {
+        parent->AddChild(child);
+        parent->UpwardAddCounts(child->IsLeaf(), !child->IsLeaf());
+        child->ExtensionDataAdd();
+        items.push_back(child);
+    }
     InvalidateSelectionCache();
 
     std::unordered_map<const CItem*, FinderBasicContext> folderContexts;
@@ -1322,7 +1354,8 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         item->SetScanResult({});
 
         // Skip any items we should not follow
-        if (!item->IsTypeOrFlag(ITF_ROOTITEM) && !CDirStatApp::Get()->IsFollowingAllowed(item->GetReparseTag()))
+        if (item->IsTypeOrFlag(IT_DIRECTORY) && !item->IsScanRoot() &&
+            !CDirStatApp::Get()->IsFollowingAllowed(item->GetReparseTag()))
         {
             item->SetScanResult({ ScanOutcome::Complete, {} });
             continue;

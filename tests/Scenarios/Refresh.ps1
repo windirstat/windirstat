@@ -120,6 +120,23 @@ function Test-RefreshManyFiles {
     Assert-True (-not [TestDesktop]::IsWindowVisible($app.Window)) 'Large refresh checks leave the window hidden'
 }
 
+function Test-RefreshReplacements {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    $file = New-TestFile (Join-Path $root 'was-file') 1024
+    $folder = Join-Path $root 'was-folder'
+    $old = New-TestFile (Join-Path $folder 'old.bin') 2048
+    $app = Start-TestApp @($root)
+    Select-AppRows $app (Get-AppList $app -AllFiles) @('was-file', 'was-folder')
+    [IO.File]::Delete($file)
+    [IO.File]::Delete($old)
+    [IO.Directory]::Delete($folder)
+    New-TestFile (Join-Path $file 'new.bin') 4096 | Out-Null
+    New-TestFile $folder 8192 | Out-Null
+    Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
+    Assert-ScanSnapshot (Save-AppReport $app 'replaced') (Get-DiskSnapshot $root) $root -Physical
+}
+
 function Test-RemovedRootRefresh {
     param($Context, $Case)
     $root = New-TestTree
@@ -150,6 +167,9 @@ Register-Scenario interaction.refresh-timestamps Interaction `
 Register-Scenario interaction.refresh-many-files Interaction `
     'Refreshing many selected files removes deleted ones without blocking and keeps case-renamed survivors' `
     Test-RefreshManyFiles -Tags External -Requires Windows,NativeLists
+Register-Scenario interaction.refresh-replacements Interaction `
+    'Refresh replaces files with folders and folders with files' `
+    Test-RefreshReplacements -Tags External -Requires Windows,Desktop
 Register-Scenario interaction.removed-root Interaction `
     'Refreshing a vanished multi-root selection preserves surviving roots' `
     Test-RemovedRootRefresh -Tags External,Race -Requires Windows,Desktop
