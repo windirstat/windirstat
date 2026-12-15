@@ -1154,10 +1154,11 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     };
     struct ListedEntry { std::wstring name; bool included = true; };
     std::unordered_map<const CItem*, std::unordered_map<std::wstring, ListedEntry>> listings;
-    const auto includeFile = [](const FinderBasic& finder)
+    const auto includeFile = [](const CItem* parent, const FinderBasic& finder)
     {
         return !CFiltering::IsFilterActive() || finder.IsDirectory() || !CFiltering::IsFilteredOut(
-            finder.GetFileName(), CFiltering::HasDirectoryIncludes() ? finder.GetFilePath() : std::wstring(),
+            finder.GetFileName(), CFiltering::HasDirectoryIncludes() ?
+                (std::filesystem::path(parent->GetPath()) / finder.GetFileName()).native() : std::wstring(),
             finder.GetFileSizeLogical(), finder.GetLastWriteTime());
     };
     for (CItem* item : items)
@@ -1184,7 +1185,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             const std::wstring folded = fold(finder.GetFileName());
             if (folded.empty()) return true;
             if (const auto name = names.find(folded); name != names.end() && name->second.name.empty())
-                name->second = { std::wstring(finder.GetFileName()), includeFile(finder) };
+                name->second = { std::wstring(finder.GetFileName()), includeFile(parent, finder) };
         }
         return found || finder.GetResult().outcome != ScanOutcome::Complete;
     });
@@ -1217,7 +1218,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
         // Retain inaccessible filesystem items so enumeration can report their failure.
         FinderBasic finder(true, volumeContext(item));
-        if (finder.FindFile(item->GetPath())) return includeFile(finder);
+        if (finder.FindFile(item->GetPath())) return includeFile(item->GetParent(), finder);
         return finder.GetResult().outcome != ScanOutcome::Missing;
     };
 
