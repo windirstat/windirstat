@@ -50,7 +50,13 @@ function Start-TestApp {
         [TestDesktop]::KeepVisible($app.Window)
         [TestDesktop]::Activate($app.Window, $true)
     }
-    if (-not $DuringScan -and ($Roots.Count -or $Report)) { Wait-AppIdle $app }
+    if (-not $DuringScan -and ($Roots.Count -or $Report)) {
+        Wait-AppIdle $app
+        # The main window can be idle before a requested scan starts.
+        if ($Roots.Count) {
+            Wait-Until { (Get-AppCommandState $app 'ID_SAVE_RESULTS').Enabled } 'The initial scan finishes' | Out-Null
+        }
+    }
     return $app
 }
 
