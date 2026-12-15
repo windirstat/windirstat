@@ -1185,27 +1185,15 @@ void CItem::UpdateStatsFromDisk()
     // Remote metadata is supplied by its enumeration backend.
     if (!SupportsFilesystemApis()) return;
 
-    if (IsTypeOrFlag(IT_DIRECTORY, IT_FILE))
+    if (IsTypeOrFlag(IT_DIRECTORY))
     {
         FinderBasic finder(true);
-        // A scan root stores its full path as its name, so it must be looked up without a name filter
-        if (finder.FindFile(GetFolderPath(), IsScanRoot() ? std::wstring_view{} : GetNameView(), GetAttributes()))
+        if (finder.FindFile(GetPath()))
         {
             SetLastChange(finder.GetLastWriteTime());
             SetAttributes(finder.GetAttributes());
-
-            if (IsTypeOrFlag(IT_FILE))
-            {
-                ExtensionDataRemove();
-                UpwardSubtractSizePhysical(GetSizePhysicalRaw());
-                UpwardSubtractSizeLogical(GetSizeLogical());
-                UpwardAddSizePhysical(finder.GetFileSizePhysical());
-                UpwardAddSizeLogical(finder.GetFileSizeLogical());
-                SetIndex(finder.GetIndex());
-                ExtensionDataAdd();
-            }
         }
-        else if (IsScanRoot() && GetAttributes() == INVALID_FILE_ATTRIBUTES)
+        else if (GetAttributes() == INVALID_FILE_ATTRIBUTES)
         {
             // Correct potentially invalid attributes on root items
             if (const DWORD attr = GetFileAttributes(GetPathLong().c_str()); attr != INVALID_FILE_ATTRIBUTES)
@@ -1453,7 +1441,6 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
         else if (item->IsTypeOrFlag(IT_FILE))
         {
             // Only used for refreshes
-            item->UpdateStatsFromDisk();
             CFileDupeControl::Get()->ProcessDuplicate(item, queue);
             CFileTopControl::Get()->ProcessTop(item);
             item->SetDone();

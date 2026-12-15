@@ -1152,15 +1152,19 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             folded.data(), static_cast<int>(folded.size()), nullptr, nullptr, 0) == 0) folded.clear();
         return folded;
     };
-    struct ListedEntry { std::wstring name; bool included = true; };
-    std::unordered_map<const CItem*, std::unordered_map<std::wstring, ListedEntry>> listings;
-    const auto includeFile = [](const CItem* parent, const FinderBasic& finder)
+    struct ListedEntry
     {
-        return !CFiltering::IsFilterActive() || finder.IsDirectory() || !CFiltering::IsFilteredOut(
-            finder.GetFileName(), CFiltering::HasDirectoryIncludes() ?
-                (std::filesystem::path(parent->GetPath()) / finder.GetFileName()).native() : std::wstring(),
-            finder.GetFileSizeLogical(), finder.GetLastWriteTime());
+        std::wstring name;
+        DWORD attributes, reparseTag;
+        FILETIME modified;
+        ULONGLONG physical, logical, index;
     };
+    const auto snapshot = [](const FinderBasic& finder)
+    {
+        return ListedEntry{ std::wstring(finder.GetFileName()), finder.GetAttributes(), finder.GetReparseTag(),
+            finder.GetLastWriteTime(), finder.GetFileSizePhysical(), finder.GetFileSizeLogical(), finder.GetIndex() };
+    };
+    std::unordered_map<const CItem*, std::unordered_map<std::wstring, ListedEntry>> listings;
     for (CItem* item : items)
     {
         const CItem* parent = item->GetParent();
@@ -1185,11 +1189,30 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             const std::wstring folded = fold(finder.GetFileName());
             if (folded.empty()) return true;
             if (const auto name = names.find(folded); name != names.end() && name->second.name.empty())
-                name->second = { std::wstring(finder.GetFileName()), includeFile(parent, finder) };
+                name->second = snapshot(finder);
         }
         return found || finder.GetResult().outcome != ScanOutcome::Complete;
     });
-    const auto keepItem = [&](const CItem* item)
+    // Use the same directory record for filtering and accounting.
+    const auto applyEntry = [](CItem* item, const ListedEntry& entry)
+    {
+        if (!item->IsTypeOrFlag(IT_FILE)) return true;
+        if (CFiltering::IsFilterActive() && CFiltering::IsFilteredOut(entry.name,
+            CFiltering::HasDirectoryIncludes() ? item->GetPath() : std::wstring{}, entry.logical, entry.modified))
+            return false;
+
+        item->ExtensionDataRemove();
+        item->UpwardSubtractSizePhysical(item->GetSizePhysicalRaw());
+        item->UpwardSubtractSizeLogical(item->GetSizeLogical());
+        item->UpwardAddSizePhysical(entry.physical);
+        item->UpwardAddSizeLogical(entry.logical);
+        item->SetLastChange(entry.modified);
+        item->SetAttributes(entry.attributes);
+        item->SetIndex(entry.index);
+        item->ExtensionDataAdd();
+        return true;
+    };
+    const auto keepItem = [&](CItem* item)
     {
         if (missingRemote.contains(item)) return false;
         // Virtual items and folders use model paths. Files are filtered using this refresh's size and timestamp.
@@ -1211,14 +1234,14 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         {
             if (const auto name = listing->second.find(fold(item->GetNameView())); name != listing->second.end())
             {
-                if (name->second.name == item->GetNameView()) return name->second.included;
+                if (name->second.name == item->GetNameView()) return applyEntry(item, name->second);
                 if (name->second.name.empty()) return false;
             }
         }
 
         // Retain inaccessible filesystem items so enumeration can report their failure.
         FinderBasic finder(true, volumeContext(item));
-        if (finder.FindFile(item->GetPath())) return includeFile(item->GetParent(), finder);
+        if (finder.FindFile(item->GetPath())) return applyEntry(item, snapshot(finder));
         return finder.GetResult().outcome != ScanOutcome::Missing;
     };
 
