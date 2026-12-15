@@ -20,12 +20,13 @@ function Invoke-Linux {
 }
 
 function Invoke-Runner {
-    param([string[]] $Arguments = @("$root/tree"), [switch] $CloseOutput)
+    param([string[]] $Arguments = @("$root/tree"), [switch] $CloseOutput, [switch] $LowLimit)
     $info = [Diagnostics.ProcessStartInfo]@{
         FileName = if ($IsWindows) { 'wsl.exe' } else { '/bin/sh' }
         UseShellExecute = $false; RedirectStandardOutput = $true; RedirectStandardError = $true; CreateNoWindow = $true
     }
-    $command = @('-c', 'exec "$@"', 'wds-runner-test')
+    $launch = if ($LowLimit) { 'ulimit -Sn 16 && ulimit -Hn 64 && exec "$@"' } else { 'exec "$@"' }
+    $command = @('-c', $launch, 'wds-runner-test')
     if ($Emulator) { $command += $Emulator }
     $command += @("$root/runner") + $Arguments
     if ($IsWindows) { $command = @('--distribution', $Distro, '--user', 'root', '--exec', '/bin/sh') + $command }
@@ -77,6 +78,10 @@ function Read-Scan {
                 if ($type -eq 1 -and $flags -eq 0) { $paths[$inode] = $entry }
                 $entries.Add($entry)
             }
+            elseif ($kind -eq 2) {
+                [void]$reader.ReadBytes(3)
+                throw "Scan failed with errno $($reader.ReadUInt32()) at inode $($reader.ReadUInt64())."
+            }
             elseif ($kind -eq 3) {
                 [void]$reader.ReadBytes(3)
                 [void]$reader.ReadUInt32(); $value = $reader.ReadUInt64()
@@ -115,6 +120,11 @@ for branch in 1 2 3 4; do
     i=0
     while [ "$i" -lt 5000 ]; do printf x > "$r/tree/bulk$branch/file$i"; i=$((i+1)); done
 done
+i=0
+while [ "$i" -lt 160 ]; do
+    mkdir -p "$r/branches/$i/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/s/t"
+    i=$((i+1))
+done
 cd "$r/tree/deep"
 i=0
 while [ "$i" -lt 80 ]; do
@@ -128,10 +138,12 @@ printf deep > leaf
         'The deep path was not scanned.'
     Assert-True (@($scan | Where-Object { $_.Path -like 'bulk*/*' -and $_.Size -eq 1 }).Count -eq 20000) `
         'Concurrent output lost or split records.'
+    $branches = Read-Scan (Invoke-Runner @("$root/branches") -LowLimit)
+    Assert-True ($branches.Count -eq 1 + 160 * 21) 'The descriptor limit truncated a branch.'
     $closed = Invoke-Runner @('--self-delete', "$root/tree") -CloseOutput
     Assert-True ($closed.Code -ne 0) 'The runner did not fail when its consumer disconnected.'
     Invoke-Linux 'test ! -e "$1/runner"' @($root) | Out-Null
-    Write-Host 'PASS: concurrent streams, deep paths, consumer disconnect, and self-deletion.'
+    Write-Host 'PASS: concurrent streams, deep paths, descriptor limits, consumer disconnect, and self-deletion.'
 }
 finally {
     Invoke-Linux @'

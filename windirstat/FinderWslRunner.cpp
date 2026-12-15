@@ -8,6 +8,7 @@
 // FinderWsl.cpp consumes the stream described by FinderWslProtocol.h.
 
 #include "FinderWslProtocol.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <span>
@@ -22,6 +23,7 @@
 #include <linux/limits.h>
 #include <linux/mman.h>
 #include <linux/openat2.h>
+#include <linux/resource.h>
 #include <linux/sched.h>
 #include <linux/stat.h>
 
@@ -126,7 +128,7 @@ struct Task
 static constinit std::array<Worker, 64> workers{};
 static constinit atomic_int outputLock, queueLock, queueChanged;
 static constinit std::array<Task, 128> tasks{};
-static constinit size_t taskCount, pending;
+static constinit size_t taskCount, pending, taskLimit;
 static constinit uint64_t rootMount;
 
 static void Lock(atomic_int* lock)
@@ -146,7 +148,7 @@ static void Unlock(atomic_int* lock)
 static bool Submit(long descriptor, uint64_t inode)
 {
     Lock(&queueLock);
-    const bool submitted = taskCount < tasks.size();
+    const bool submitted = taskCount < taskLimit;
     if (submitted)
     {
         tasks[taskCount++] = Task{ descriptor, inode };
@@ -403,6 +405,17 @@ __asm__(".text\nStartWorker:\n"
     }
     if (argc != argument + 1) Fail();
 
+    // A queued directory and each level of a worker's local walk hold an open descriptor.
+    rlimit64 limit{ 1024, 1024 };
+    if (SystemCall(__NR_prlimit64, 0, RLIMIT_NOFILE, 0, (long)&limit, 0, 0) == 0)
+    {
+        const rlimit64 raised{ std::min<uint64_t>(limit.rlim_max, 65536), limit.rlim_max };
+        if (raised.rlim_cur > limit.rlim_cur &&
+            SystemCall(__NR_prlimit64, 0, RLIMIT_NOFILE, (long)&raised, 0, 0, 0) == 0) limit = raised;
+    }
+    const size_t workerLimit = std::clamp<size_t>(limit.rlim_cur / 128, 1, workers.size());
+    taskLimit = std::min(tasks.size(), workerLimit * 2);
+
     const long descriptor = OpenDirectory(AT_FDCWD, argv[argument], true);
     struct statx root;
     if (descriptor < 0 || GetStatus(descriptor, "", &root) < 0) Fail();
@@ -417,7 +430,7 @@ __asm__(".text\nStartWorker:\n"
     unsigned processors = 0;
     SystemCall(__NR_sched_getaffinity, 0, sizeof(affinity), (long)affinity.data(), 0, 0, 0);
     for (const uint64_t bits : affinity) processors += std::popcount(bits);
-    const unsigned wanted = processors == 0 ? 1 : processors > 32 ? 64 : processors * 2;
+    const size_t wanted = std::clamp<size_t>(processors * 2, 1, workerLimit);
     unsigned started = 1;
     for (; started < wanted; ++started)
     {
