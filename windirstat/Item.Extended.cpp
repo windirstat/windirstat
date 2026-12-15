@@ -9,11 +9,6 @@
 #include "FinderBasic.h"
 #include "FinderWsl.h"
 
-static constexpr wchar_t AsciiLower(const wchar_t value) noexcept
-{
-    return value >= L'A' && value <= L'Z' ? value + (L'a' - L'A') : value;
-}
-
 static constexpr bool StartsWithNoCase(const std::wstring_view value, const std::wstring_view prefix) noexcept
 {
     if (value.size() < prefix.size()) return false;

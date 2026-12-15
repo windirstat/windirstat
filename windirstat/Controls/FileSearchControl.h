@@ -23,7 +23,8 @@ struct SearchCriteria
     std::optional<ULONGLONG> physicalMinimum;
     std::optional<ULONGLONG> physicalMaximum;
     std::wstring owner;
-    std::wregex termRegex;
+    std::optional<std::wregex> termRegex;
+    wchar_t regexInitial = 0;
 
     bool CompilePattern();
     bool MatchesSize(const CItem* item) const;

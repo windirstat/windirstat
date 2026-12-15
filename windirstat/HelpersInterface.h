@@ -59,6 +59,11 @@ std::wstring EscapeGlobLiteral(std::wstring_view value);
 std::wstring GlobToRegex(std::wstring_view glob);
 
 // String helpers
+constexpr wchar_t AsciiLower(const wchar_t value) noexcept
+{
+    return value >= L'A' && value <= L'Z' ? value + (L'a' - L'A') : value;
+}
+
 void ReplaceString(std::wstring& subject, std::wstring_view search, std::wstring_view replace);
 std::wstring& TrimString(std::wstring& s, wchar_t c = L' ', bool endOnly = false) noexcept;
 std::wstring MakeLower(std::wstring lower);

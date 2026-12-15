@@ -1,9 +1,16 @@
 ﻿function Test-SearchRecovery {
     param($Context, $Case)
     $root = New-TestTree
+    New-TestFile (Join-Path $root 'alpha\selected-a-bin') 17 | Out-Null
     $app = Start-TestApp @($root)
     Get-AppList $app -AllFiles | Out-Null
-    $list = Invoke-AppSearch $app 'selected-[ab]\.bin$' -Regex -Folders $false
+    $list = Invoke-AppSearch $app 'LECTED-A.B' -Folders $false
+    Assert-Sequence (Get-AppListPaths $list) @((Join-Path $root 'alpha\selected-a.bin')) `
+        'Plain text matches a substring regardless of case and treats the dot literally'
+    $list = Invoke-AppSearch $app '^x?selected-b\.bin$' -Regex -Folders $false
+    Assert-Sequence (Get-AppListPaths $list) @((Join-Path $root 'alpha\selected-b.bin')) `
+        'An anchored regex can skip an optional initial character'
+    $list = Invoke-AppSearch $app 'LECTED-[ab]\.bin$' -Regex -Folders $false
     $expected = @((Join-Path $root 'alpha\selected-a.bin'), (Join-Path $root 'alpha\selected-b.bin') | Sort-Object)
     Wait-Until {
         $names = [NativeListViewHelper]::GetItemTexts($list)
@@ -11,7 +18,7 @@
     } 'The search exposes both matching files beneath its summary row' | Out-Null
     $valid = @([NativeListViewHelper]::GetItemTexts($list))
     Assert-Sequence @($valid | Where-Object { [IO.Path]::IsPathFullyQualified($_) } | Sort-Object) $expected `
-        'Regex search observes exactly the matching files in the existing scanned model'
+        'An unanchored regex matches inside names regardless of case'
     $dialog = Open-AppDialog $app 'ID_SEARCH' 'IDC_SEARCH_TERM'
     [void] [NativeListViewHelper]::FocusWindow((Get-DialogControl $dialog 'IDC_SEARCH_TERM'))
     Invoke-AppKeys $app '^a[' -Window $dialog

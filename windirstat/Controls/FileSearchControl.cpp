@@ -20,15 +20,24 @@ bool CFileSearchControl::GetAscendingDefault(const int column)
 
 bool SearchCriteria::CompilePattern()
 {
-    // Size and owner searches can omit the name pattern.
-    if (term.empty()) return true;
+    // Only regex and glob syntax, including bracket escapes, need a compiled pattern.
+    termRegex.reset();
+    regexInitial = 0;
+    if (term.empty() || (!regex && term.find_first_of(L"*?[") == term.npos)) return true;
+
+    // A leading letter or digit is required unless a quantifier or another branch can bypass it.
+    const auto pattern = std::wstring_view(term).substr(term.starts_with(L'^'));
+    if (regex && !pattern.empty() && pattern.front() < 128 && std::iswalnum(pattern.front()) &&
+        !pattern.contains(L'|') && (pattern.size() == 1 || !std::wstring_view(L"*?{").contains(pattern[1])))
+        regexInitial = AsciiLower(pattern.front());
+
     auto flags = std::regex_constants::optimize;
     if (!caseSensitive) flags |= std::regex_constants::icase;
 
     try
     {
-        if (regex) termRegex.assign(term, flags);
-        else termRegex.assign(GlobToRegex(term), flags);
+        if (regex) termRegex.emplace(term, flags);
+        else termRegex.emplace(GlobToRegex(term), flags);
         return true;
     }
     catch (const std::regex_error&) { return false; }
@@ -60,8 +69,22 @@ bool SearchCriteria::Matches(const CItem* item) const
     {
         const auto matchesName = [this](const std::wstring_view name)
         {
-            return wholePhrase ? std::regex_match(name.begin(), name.end(), termRegex) :
-                std::regex_search(name.begin(), name.end(), termRegex);
+            // Reject impossible starts before invoking the regex engine. Let it handle non-ASCII case folding.
+            if (regexInitial)
+            {
+                const auto starts = wholePhrase || term.front() == L'^' ? name.substr(0, 1) : name;
+                const auto possible = [this](wchar_t c) { return c >= 128 || AsciiLower(c) == regexInitial; };
+                if (std::ranges::none_of(starts, possible)) return false;
+            }
+
+            if (termRegex) return wholePhrase ? std::regex_match(name.begin(), name.end(), *termRegex) :
+                std::regex_search(name.begin(), name.end(), *termRegex);
+
+            // Keep the common ASCII comparisons inline while preserving wide-character case mapping.
+            if (wholePhrase && name.size() != term.size()) return false;
+            if (caseSensitive) return name.contains(term);
+            const auto lower = [](wchar_t c) { return c < 128 ? AsciiLower(c) : std::towlower(c); };
+            return std::ranges::contains_subrange(name, term, {}, lower, lower);
         };
         if (item->IsTypeOrFlag(ITF_REMOTE) ? !matchesName(item->GetName()) : !matchesName(item->GetNameView()))
             return false;
