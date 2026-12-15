@@ -303,10 +303,12 @@ void CWinDirStatModel::OnSaveReport(const UINT commandId) const
 {
     const auto path = ChooseReportPath(CDialog::FilePickerMode::Save);
     if (!path) return;
+    bool saved = false;
     CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
     {
-        WriteReport(commandId, *path, false);
+        saved = WriteReport(commandId, *path, false);
     }).ShowModal();
+    if (!saved) DisplayError(*path + L"\n\n" + TranslateError(ERROR_WRITE_FAULT));
 }
 
 void CWinDirStatModel::OnLoadResults()
