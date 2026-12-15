@@ -527,32 +527,6 @@ public static class NativeListViewHelper
 
     public static string[] GetTabTexts(IntPtr tab) => GetControlTexts(tab, 0, 64, true);
 
-    public static int[] GetTabRectangle(IntPtr tab, int index)
-    {
-        GetWindowThreadProcessId(tab, out uint processId);
-        IntPtr process = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, false, processId);
-        if (process == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
-        IntPtr remote = IntPtr.Zero;
-        bool releaseRemote = true;
-        try
-        {
-            remote = AllocateRemote(process, 16);
-            if (SendBounded(tab, 0x130A, (IntPtr)index, remote) == IntPtr.Zero)
-                throw new InvalidOperationException("Could not read the requested tab rectangle.");
-            var bytes = new byte[16];
-            if (!ReadProcessMemory(process, remote, bytes, (UIntPtr)16, out UIntPtr read) || read.ToUInt64() != 16)
-                throw new Win32Exception(Marshal.GetLastWin32Error());
-            return new[] { BitConverter.ToInt32(bytes, 0), BitConverter.ToInt32(bytes, 4),
-                BitConverter.ToInt32(bytes, 8), BitConverter.ToInt32(bytes, 12) };
-        }
-        catch (TimeoutException) { releaseRemote = false; throw; }
-        finally
-        {
-            if (releaseRemote && remote != IntPtr.Zero) VirtualFreeEx(process, remote, UIntPtr.Zero, MEM_RELEASE);
-            CloseHandle(process);
-        }
-    }
-
     private static string[] GetControlTexts(IntPtr listView, int column, int maximum, bool tabs)
     {
         int count = tabs ? SendBounded(listView, 0x1304, IntPtr.Zero, IntPtr.Zero).ToInt32() : GetItemCount(listView);

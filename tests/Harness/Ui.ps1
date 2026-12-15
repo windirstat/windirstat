@@ -356,7 +356,15 @@ function Invoke-AppKeys {
 
 function Select-SettingsPage {
     param([IntPtr] $Dialog, [string] $Name)
-    Select-DialogTab $Dialog $Name 0xCAFE
+    $tab = [TestDesktop]::GetDlgItem($Dialog, 0xCAFE)
+    $names = [NativeListViewHelper]::GetTabTexts($tab)
+    $index = [Array]::FindIndex($names, [Predicate[string]]{ param($Label); $Label.Trim() -eq $Name })
+    if ($index -lt 0) { throw "Settings tab '$Name' is missing. Tabs: $($names -join '; ')" }
+
+    # TCM_SETCURFOCUS selects the page without relying on the painted tab positions.
+    [void][TestDesktop]::Message($tab, 0x1330, $index)
+    Wait-Until { [TestDesktop]::Message($tab, 0x130B).ToInt32() -eq $index } "Settings tab '$Name' becomes active" |
+        Out-Null
 }
 
 function Assert-CloudConnectionFields {
@@ -419,21 +427,6 @@ function Select-CloudRecent {
     $list = Get-DialogControl $Dialog 'IDC_REMOTE_RECENT'
     Assert-True ([NativeListViewHelper]::SelectItems($list, [int[]]@($Index))) `
         'The requested recent connection is selected'
-}
-
-function Select-DialogTab {
-    param([IntPtr] $Dialog, [string] $Name, [int] $ControlId = (Get-ResourceId 'IDC_TAB'))
-    $tab = [TestDesktop]::GetDlgItem($Dialog, $ControlId)
-    $names = [NativeListViewHelper]::GetTabTexts($tab)
-    $index = [Array]::FindIndex($names, [Predicate[string]]{ param($Label); $Label.Trim() -eq $Name })
-    if ($index -lt 0) { throw "Dialog tab '$Name' is missing. Tabs: $($names -join '; ')" }
-    $rect = [NativeListViewHelper]::GetTabRectangle($tab, $index)
-    $point = (([TestDesktop]::ClientSize($tab)[1] / 2 -as [int]) -shl 16) -bor
-        (($rect[0] + $rect[2]) / 2 -as [int])
-    [void] [TestDesktop]::PostMessage($tab, 0x0201, [IntPtr]1, [IntPtr]$point)
-    [void] [TestDesktop]::PostMessage($tab, 0x0202, [IntPtr]::Zero, [IntPtr]$point)
-    Wait-Until { [TestDesktop]::Message($tab, 0x130B).ToInt32() -eq $index } "Dialog tab '$Name' becomes active" |
-        Out-Null
 }
 
 function Get-DialogControl {
