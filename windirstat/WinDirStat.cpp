@@ -263,6 +263,7 @@ public:
             for (MSG msg; PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE);) DispatchMessage(&msg);
         }
         CoRevokeClassObject(cookie);
+        server.m_selection.Release();
         return std::move(server.m_arguments);
     }
 };
