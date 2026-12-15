@@ -1333,6 +1333,9 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         }
     }
 
+    // Include the parents of vanished items when reconciling incomplete scans.
+    auto parents = CItem::CollectParents(items);
+
     // Remove vanished items from the list so we do not rescan them.
     std::erase_if(items, [&](CItem* item) { return vanished.contains(item); });
     CItem::RemoveChildren(vanished);
@@ -1373,7 +1376,8 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     }
 
     // Discover WSL disks and start the workers off the UI thread.
-    m_thread = std::jthread([this, items = std::move(items), visualInfo = std::move(visualInfo),
+    m_thread = std::jthread([this, items = std::move(items), parents = std::move(parents),
+        visualInfo = std::move(visualInfo),
         recalcParents = std::move(recalcParents), affectedWslRoots = std::move(affectedWslRoots),
         requestedWslDisks = std::move(requestedWslDisks), folderContexts = std::move(folderContexts)] () mutable
     {
@@ -1513,8 +1517,10 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         }
 
         // Recompute ancestor completeness after branch refreshes without hiding untouched failures.
-        for (auto* folder : CItem::CollectFolders(GetRootItem()) | std::views::reverse)
-            folder->ReconcileScanResult(stopReason == Stop);
+        for (auto* item : items)
+            for (auto* folder : CItem::CollectFolders(item) | std::views::reverse)
+                folder->ReconcileScanResult(stopReason == Stop);
+        for (auto* parent : parents) parent->ReconcileScanResult();
         constexpr size_t maxReported = 10;
         std::wstring scanErrors;
         std::unordered_set<std::wstring> reported;
