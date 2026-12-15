@@ -473,6 +473,22 @@ std::vector<CItem*> CItem::CollectFolders(CItem* root)
     return folders;
 }
 
+std::vector<CItem*> CItem::CollectParents(const std::span<CItem* const> items)
+{
+    // Append each new path from the highest unseen ancestor down, then process children first.
+    std::unordered_set<CItem*> seen;
+    std::vector<CItem*> parents;
+    for (auto* item : items)
+    {
+        const auto start = parents.size();
+        for (auto* p = item->GetParent(); p && seen.insert(p).second; p = p->GetParent())
+            parents.push_back(p);
+        std::ranges::reverse(std::span(parents).subspan(start));
+    }
+    std::ranges::reverse(parents);
+    return parents;
+}
+
 void CItem::ReconcileScanResult(const bool cancelled)
 {
     auto& outcome = GetFolderInfo()->m_scanOutcome;

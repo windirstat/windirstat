@@ -860,16 +860,20 @@ bool FinderRemote::PrepareRefresh(std::vector<CItem*>& items, std::unordered_set
     for (auto*& item : items) if (remote(item))
         for (auto* dir = item; dir != nullptr; dir = dir->GetParent())
             if (missing.contains(dir)) item = dir;
-    const std::unordered_set<const CItem*> selected(items.begin(), items.end());
+    std::vector<CItem*> branches;
     for (auto* item : items) if (remote(item))
     {
-        for (auto* dir = item->IsLeaf() ? item->GetParent() : item; dir != nullptr; dir = dir->GetParent())
-        {
-            FILETIME latest = ownTimes[dir];
-            if (!selected.contains(dir)) for (const auto* child : dir->GetChildren())
-                if (!selected.contains(child)) latest = (std::max)(latest, child->GetLastChange());
-            dir->SetLastChange(latest);
-        }
+        if (!item->IsLeaf()) item->SetLastChange(ownTimes[item]);
+        branches.push_back(item);
+    }
+    const std::unordered_set<const CItem*> selected(branches.begin(), branches.end());
+    for (auto* dir : CItem::CollectParents(branches))
+    {
+        if (selected.contains(dir)) continue;
+        FILETIME latest = ownTimes[dir];
+        for (const auto* child : dir->GetChildren())
+            if (!selected.contains(child)) latest = std::max(latest, child->GetLastChange());
+        dir->SetLastChange(latest);
     }
     return true;
 }

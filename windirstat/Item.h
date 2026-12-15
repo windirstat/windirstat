@@ -172,6 +172,7 @@ public:
     ScanResult GetScanResult() const;
     void SetScanResult(ScanResult result);
     static std::vector<CItem*> CollectFolders(CItem* root);
+    static std::vector<CItem*> CollectParents(std::span<CItem* const> items);
     void ReconcileScanResult(bool cancelled = false);
     bool HasShellIdentity() const noexcept;
     void AddChild(CItem* child, bool addOnly = false);
