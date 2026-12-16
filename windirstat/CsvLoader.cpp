@@ -181,7 +181,8 @@ static FILETIME FromTimeString(const std::wstring_view time)
     return ft;
 }
 
-// A distribution inside a multi-root report can be either a selected root or a host's virtual disk.
+// Report-only bits distinguish inherited failures and distributions embedded under a host folder.
+static constexpr auto InheritedScanError = static_cast<ITEMTYPE>(1u << 11);
 static constexpr auto EmbeddedWsl = static_cast<ITEMTYPE>(1u << 12);
 
 // The importer owns the entire tree until the reader reaches a valid end of report.
@@ -208,11 +209,6 @@ CItem* ImportedScan::Finish()
             item->SetSizePhysical(physical);
         }
         item->SortItemsBySize(COptions::TreeMapUseLogical);
-
-        // An incomplete flag belongs to this folder when none of its children account for it.
-        const bool partial = item->IsTypeOrFlag(ITF_SCANERROR) && std::ranges::none_of(item->GetChildren(),
-            [](const CItem* child) { return child->IsTypeOrFlag(ITF_SCANERROR); });
-        item->SetScanResult({ partial ? ScanOutcome::Partial : ScanOutcome::Complete, {} });
         item->ReconcileScanResult();
     }
     return m_root.release();
@@ -224,7 +220,7 @@ bool ImportedScan::Add(const auto& field)
     auto* const root = m_root.get();
     const auto namePath = field(FIELD_NAME);
     const auto stored = static_cast<ITEMTYPE>(wcstoull(field(FIELD_ATTRIBUTES_WDS).data(), nullptr, 16));
-    const auto type = stored & ~EmbeddedWsl;
+    const auto type = stored & ~(EmbeddedWsl | InheritedScanError);
     const bool isMtp = (type & ITF_MTP) != 0;
     const bool isRemote = (type & ITF_REMOTE) != 0;
 
@@ -305,11 +301,13 @@ bool ImportedScan::Add(const auto& field)
         if (FinderMtp::IsPath(namePath)) mtpPath = namePath;
         mtpName = FinderMtp::GetDisplayName(mtpPath);
     }
+    const auto index = field(FIELD_INDEX);
+    if (index.size() != 18 || !index.starts_with(L"0x") ||
+        index.find_first_not_of(L"0123456789ABCDEFabcdef", 2) != index.npos) return false;
     const auto logical = wcstoull(field(FIELD_SIZE_LOGICAL).data(), nullptr, 10);
     const auto physical = isRemote ? logical : wcstoull(field(FIELD_SIZE_PHYSICAL).data(), nullptr, 10);
     CItem* newitem = CItem::Create(type, mtpName.empty() ? displayName : std::wstring_view(mtpName),
-        FromTimeString(field(FIELD_LAST_CHANGE)), physical, logical,
-        wcstoull(field(FIELD_INDEX).data(), nullptr, 16), attrs,
+        FromTimeString(field(FIELD_LAST_CHANGE)), physical, logical, wcstoull(index.data(), nullptr, 16), attrs,
         wcstoul(field(FIELD_FILES).data(), nullptr, 10), wcstoul(field(FIELD_FOLDERS).data(), nullptr, 10));
     if (isMtpRoot)
         newitem->SetIndex(FinderMtp::RegisterPath(mtpPath, !mtpName.empty() ? mtpPath : std::wstring{}));
@@ -322,6 +320,8 @@ bool ImportedScan::Add(const auto& field)
 
     if (!newitem->IsLeaf())
     {
+        const bool partial = (type & ITF_SCANERROR) && !(stored & InheritedScanError);
+        newitem->SetScanResult({ partial ? ScanOutcome::Partial : ScanOutcome::Complete, {} });
         m_parents[std::wstring(namePath)] = newitem;
 
         // Also map drive letter without trailing backslash
@@ -562,6 +562,8 @@ ScanReport::Fields ScanReport::GetFields(const CItem* item, const char* unknownP
     // Omit scan bookkeeping and process-local MTP path registrations.
     auto type = item->GetRawType() & ~(ITF_HARDLINK | ITHASH_MASK | ITF_EXTDATA);
     if (item->IsWslRoot() && !item->IsScanRoot()) type = type | EmbeddedWsl;
+    if ((type & ITF_SCANERROR) && item->GetScanResult().outcome == ScanOutcome::Complete)
+        type = type | InheritedScanError;
     return { item->IsTypeOrFlag(IT_MYCOMPUTER) ? item->GetName() : item->GetPath(), std::move(physical), type,
         item->IsTypeOrFlag(ITF_MTP) ? 0 : item->GetIndex() };
 }
