@@ -1208,6 +1208,8 @@ void CItem::UpdateStatsFromDisk()
         {
             SetLastChange(finder.GetLastWriteTime());
             SetAttributes(finder.GetAttributes());
+            SetReparseTag(finder.GetReparseTag());
+            SetIndex(finder.GetIndex());
         }
         else if (GetAttributes() == INVALID_FILE_ATTRIBUTES)
         {

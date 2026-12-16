@@ -213,13 +213,12 @@ DeletionHandle OpenScannedEntry(const CItem* item, const std::wstring& path, con
         (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
         !GetFileInformationByHandleEx(handle, FileAttributeTagInfo, &tag, sizeof(tag))) return { CloseHandle };
 
-    // Paths pass only through symbolic links and mount points, so only those must match a link in the scan. A scan
-    // root is whatever its path reached, link or not, so only its type is compared.
+    // A selected root can itself be a link. Never traverse a link recorded as an ordinary directory.
     const bool link = tag.ReparseTag == IO_REPARSE_TAG_SYMLINK || tag.ReparseTag == IO_REPARSE_TAG_MOUNT_POINT;
     const ULONGLONG index = ULONGLONG{ info.nFileIndexHigh } << 32 | info.nFileIndexLow;
     if (bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == item->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE) &&
-        (item->IsScanRoot() || item->IsWslRoot() || (item->GetIndex() == 0 || item->GetIndex() == index) &&
-            link == item->IsTypeOrFlag(ITRP_SYMLINK, ITRP_MOUNT, ITRP_JUNCTION))) return handle;
+        (item->IsWslRoot() || item->GetIndex() == 0 || item->GetIndex() == index) &&
+        link == item->IsTypeOrFlag(ITRP_SYMLINK, ITRP_MOUNT, ITRP_JUNCTION)) return handle;
     handle.Release();
     SetLastError(ERROR_FILE_NOT_FOUND);
     return { CloseHandle };

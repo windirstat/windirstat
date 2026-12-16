@@ -1733,7 +1733,9 @@ void CWinDirStatModel::OnToolsSetDates()
         // Walk bottom up, keeping only the current path and separating file dates from the Last Change column.
         struct Folder
         {
+            explicit Folder(CItem* dir) : item(dir) {}
             CItem* item;
+            DeletionHandle pin = OpenScannedEntry(item, item->GetPathLong(), false, FILE_SHARE_READ);
             size_t nextChild = 0;
             FILETIME newestFile{};
             FILETIME newestFolder{};
@@ -1742,23 +1744,24 @@ void CWinDirStatModel::OnToolsSetDates()
         std::unordered_set<CItem*> recalcParents;
         for (CItem* root : roots)
         {
-            stack.push_back({ root });
+            stack.emplace_back(root);
             while (!stack.empty() && !pdlg->IsCancelled())
             {
                 auto& folder = stack.back();
                 CItem* item = folder.item;
                 const auto& children = item->GetChildren();
-                if (folder.nextChild < children.size())
+                if (folder.pin.IsValid() && folder.nextChild < children.size())
                 {
                     CItem* child = children[folder.nextChild++];
                     if (child->IsTypeOrFlag(IT_FILE))
                         folder.newestFile = std::max(folder.newestFile, child->GetLastChange());
-                    else if (child->IsTypeOrFlag(IT_DIRECTORY) && child->SupportsFilesystemApis())
-                        stack.push_back({ child });
+                    else if (child->IsTypeOrFlag(IT_DIRECTORY) && child->SupportsFilesystemApis() &&
+                        !child->IsWslRoot())
+                        stack.emplace_back(child);
                     continue;
                 }
 
-                if (item->IsTypeOrFlag(IT_DIRECTORY))
+                if (folder.pin.IsValid() && item->IsTypeOrFlag(IT_DIRECTORY))
                 {
                     SetFolderLastWriteTime(item, folder.newestFile, folder.newestFolder);
                     pdlg->Increment();
