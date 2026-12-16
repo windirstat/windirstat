@@ -226,6 +226,7 @@ public:
     // Paths & Names
     std::wstring GetName(bool stripDrivePrefix = false) const noexcept;
     std::wstring_view GetNameView(bool stripDrivePrefix = false) const noexcept;
+    void UpdateNameCase(std::wstring_view name) { if (name.size() == m_nameLen) SetName(name); }
     bool HasExtension(std::wstring_view extension) const noexcept;
     std::wstring GetExtension() const;
     std::wstring GetPath() const;

@@ -112,7 +112,7 @@ function Test-RefreshManyFiles {
 
     $expected = [Collections.Generic.HashSet[string]]::new([string[]]@(
         [IO.Directory]::GetFiles($folder) | ForEach-Object { [IO.Path]::GetFileName($_) }),
-        [StringComparer]::OrdinalIgnoreCase)
+        [StringComparer]::Ordinal)
     $actual = [string[]]([NativeListViewHelper]::GetItemTexts($list) -like 'file-*')
     Assert-True ($actual.Count -eq $expected.Count -and $expected.SetEquals($actual)) `
         'Refreshing many files keeps exactly the surviving files, including one renamed only in case'

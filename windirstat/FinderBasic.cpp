@@ -40,7 +40,6 @@ bool FinderBasic::FindNext()
             return NtQueryDirectoryFile(m_handle, nullptr, nullptr, nullptr, &IoStatusBlock,
                 directoryInfo.data(), bufferSize, infoClass, false, uSearch.Length ? &uSearch : nullptr, firstRun);
         };
-        bool haveFileIdBuffer = false;
         std::call_once(m_context->InitOnce, [&]
         {
             // Some network redirectors reject directory queries larger than 64 KiB.
@@ -60,10 +59,8 @@ bool FinderBasic::FindNext()
 
             if (!m_isUncPath)
             {
-                // Consume any entries returned by the capability probe before querying again.
-                const NTSTATUS status = queryDirectory(FileIdFullDirectoryInformation);
-                m_context->SupportsFileId = status == 0;
-                haveFileIdBuffer = status == 0 && IoStatusBlock.Information != 0;
+                // Only an unsupported information class disables file IDs for the volume.
+                m_context->SupportsFileId = true;
 
                 DWORD sectorsPerCluster, bytesPerSector, numberOfFreeClusters, totalNumberOfClusters;
                 if (GetDiskFreeSpace(m_base.c_str(), &sectorsPerCluster, &bytesPerSector,
@@ -78,8 +75,8 @@ bool FinderBasic::FindNext()
         constexpr NTSTATUS STATUS_NOT_SUPPORTED = static_cast<NTSTATUS>(0xC00000BBL);
 
         // Another finder can change the volume preference while this buffer is being consumed.
-        m_bufferHasFileId = haveFileIdBuffer || m_context->SupportsFileId;
-        NTSTATUS status = haveFileIdBuffer ? 0 : queryDirectory(
+        m_bufferHasFileId = m_context->SupportsFileId;
+        NTSTATUS status = queryDirectory(
             m_bufferHasFileId ? FileIdFullDirectoryInformation : FileFullDirectoryInformation);
 
         if (status == STATUS_INVALID_PARAMETER || status == STATUS_INVALID_INFO_CLASS || status == STATUS_NOT_SUPPORTED)

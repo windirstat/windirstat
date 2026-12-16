@@ -1222,9 +1222,11 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             replacements.emplace_back(item->GetParent(), replacement);
             return false;
         }
+        if (!item->IsScanRoot() && entry.name != item->GetNameView()) item->UpdateNameCase(entry.name);
         item->SetReparseType(ITRP_NONE);
         item->SetReparseTag(entry.reparseTag);
         item->SetAttributes(entry.attributes);
+        if (entry.index) item->SetIndex(entry.index);
         if (directory) return true;
 
         item->ExtensionDataRemove();
@@ -1233,7 +1235,6 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         item->UpwardAddSizePhysical(entry.physical);
         item->UpwardAddSizeLogical(entry.logical);
         item->SetLastChange(entry.modified);
-        item->SetIndex(entry.index);
         item->ExtensionDataAdd();
         return true;
     };
