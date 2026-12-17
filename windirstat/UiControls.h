@@ -88,6 +88,29 @@ public:
     int  DeleteString(const UINT i) { return static_cast<int>(SendNativeMessage(LB_DELETESTRING, static_cast<WPARAM>(i))); }
     int  GetCurSel() const { return static_cast<int>(SendNativeMessage(LB_GETCURSEL)); }
     int  SetCurSel(const int i) { return static_cast<int>(SendNativeMessage(LB_SETCURSEL, static_cast<WPARAM>(i))); }
+    void ResetContent() { SendNativeMessage(LB_RESETCONTENT); }
+
+    // Size the rows of an owner-drawn list box to its font, as a plain list box does
+    void FitItemHeight()
+    {
+        const HFONT font = reinterpret_cast<HFONT>(SendNativeMessage(WM_GETFONT));
+        const HDC dc = ::GetDC(m_hWnd);
+        if (font == nullptr || dc == nullptr)
+        {
+            if (dc != nullptr) ::ReleaseDC(m_hWnd, dc);
+            return;
+        }
+        const HGDIOBJ old = ::SelectObject(dc, font);
+        TEXTMETRICW metrics{};
+        const bool measured = ::GetTextMetricsW(dc, &metrics) != FALSE;
+        ::SelectObject(dc, old);
+        ::ReleaseDC(m_hWnd, dc);
+        if (measured) SendNativeMessage(LB_SETITEMHEIGHT, 0,
+            static_cast<LPARAM>(std::clamp(static_cast<int>(metrics.tmHeight + metrics.tmExternalLeading), 1, 255)));
+    }
+
+    // Used by owner-drawn list boxes (LBS_OWNERDRAWFIXED) so the selection stays readable in dark mode
+    void DrawItem(LPDRAWITEMSTRUCT pdis) override;
 };
 
 class CProgressCtrl : public CWnd

@@ -368,7 +368,9 @@ void CMainFrame::UpdatePaneText()
         }
         else if (fileSelectionText.empty())
         {
-            fileSelectionText = wds::chrStar + CWinDirStatModel::Get()->GetHighlightExtension();
+            const auto* model = CWinDirStatModel::Get();
+            fileSelectionText = model->IsHighlightGroup() ? model->GetHighlightExtension()
+                : wds::chrStar + model->GetHighlightExtension();
         }
     }
 
@@ -437,8 +439,16 @@ void CMainFrame::OnUpdateViewShowFileTypes(CCmdUI* pCmdUI) const
 void CMainFrame::OnUpdateViewGroupUnregisteredTypes(CCmdUI* pCmdUI) const
 {
     const CWinDirStatModel* model = CWinDirStatModel::Get();
-    pCmdUI->Enable(GetExtensionView()->IsShowTypes() && model->IsScanSettled());
+    // Category grouping supersedes unregistered grouping, so disable the older toggle while it is on
+    pCmdUI->Enable(GetExtensionView()->IsShowTypes() && model->IsScanSettled() && !COptions::GroupByCategory);
     pCmdUI->SetCheck(COptions::GroupUnregisteredTypes);
+}
+
+void CMainFrame::OnUpdateViewGroupByCategory(CCmdUI* pCmdUI) const
+{
+    const CWinDirStatModel* model = CWinDirStatModel::Get();
+    pCmdUI->Enable(GetExtensionView()->IsShowTypes() && model->IsScanSettled());
+    pCmdUI->SetCheck(COptions::GroupByCategory);
 }
 
 void CMainFrame::OnUpdateViewShowWatcher(CCmdUI* pCmdUI) const
@@ -594,10 +604,27 @@ void CMainFrame::OnViewShowFileTypes()
 
 void CMainFrame::OnViewGroupUnregisteredTypes() const
 {
-    if (!CWinDirStatModel::Get()->IsScanSettled()) return;
+    if (!CWinDirStatModel::Get()->IsScanSettled() || COptions::GroupByCategory) return;
     COptions::GroupUnregisteredTypes = !COptions::GroupUnregisteredTypes;
 
     // Recolor extensions so the unregistered group shares one color, then refresh the list and graph
+    CWinDirStatModel::Get()->RebuildExtensionData();
+    GetExtensionView()->OnUpdate(nullptr, MODEL_CHANGE_NONE, nullptr);
+    CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_TREEMAP_STYLE);
+}
+
+void CMainFrame::OnViewGroupByCategory() const
+{
+    if (!CWinDirStatModel::Get()->IsScanSettled()) return;
+    COptions::GroupByCategory = !COptions::GroupByCategory;
+    RegroupExtensions();
+}
+
+void CMainFrame::RegroupExtensions() const
+{
+    // Drop any highlight keyed by the old grouping, recolor so each group shares one
+    // color, then refresh the list and graph
+    CWinDirStatModel::Get()->SetHighlightExtension({});
     CWinDirStatModel::Get()->RebuildExtensionData();
     GetExtensionView()->OnUpdate(nullptr, MODEL_CHANGE_NONE, nullptr);
     CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_TREEMAP_STYLE);

@@ -224,7 +224,7 @@ bool CGraphView::IsExtensionHighlighted(const CItem* item)
     if (!item->TmiIsLeaf()) return false;
     const auto* model = CWinDirStatModel::Get();
 
-    if (model->IsHighlightUnregistered())
+    if (model->IsHighlightGroup())
     {
         return item->IsTypeOrFlag(IT_FILE)
             && model->GetHighlightExtensions().contains(item->GetExtension());
@@ -609,6 +609,7 @@ void CGraphView::OnContextMenu(WindowRef /*pWnd*/, const CPoint point)
         ID_TREEMAP_SELECT_PARENT,
         ID_TREEMAP_RESELECT_CHILD,
         ID_VIEW_GROUP_TYPES,
+        ID_VIEW_GROUP_CATEGORIES,
         ID_TREEMAP_SHOW_EXTENSIONS,
         ID_VIEW_ZOOM_ANIMATION,
         ID_TREEMAP_LOGICAL_SIZE,

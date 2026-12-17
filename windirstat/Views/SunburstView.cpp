@@ -63,9 +63,9 @@ void CSunburstView::DrawHighlightExtension(CDC* pDC)
 {
     const CWinDirStatModel* model = CWinDirStatModel::Get();
     const auto& extension = model->GetHighlightExtension();
-    if (const bool unregistered = model->IsHighlightUnregistered();
+    if (const bool group = model->IsHighlightGroup();
         !m_extensionOutlineItemsValid || extension != m_cachedHighlightExtension ||
-        unregistered != m_cachedHighlightUnregistered)
+        group != m_cachedHighlightGroup)
     {
         m_extensionOutlineItems.clear();
         m_sunburst.VisitItems([&](const CItem* item)
@@ -73,7 +73,7 @@ void CSunburstView::DrawHighlightExtension(CDC* pDC)
             if (IsExtensionHighlighted(item)) m_extensionOutlineItems.push_back(item);
         });
         m_cachedHighlightExtension = extension;
-        m_cachedHighlightUnregistered = unregistered;
+        m_cachedHighlightGroup = group;
         m_extensionOutlineItemsValid = true;
     }
 
@@ -150,7 +150,7 @@ void CSunburstView::ClearExtensionHighlightCache()
 {
     m_extensionOutlineItems.clear();
     m_cachedHighlightExtension.clear();
-    m_cachedHighlightUnregistered = false;
+    m_cachedHighlightGroup = false;
     m_extensionOutlineItemsValid = false;
 }
 
