@@ -228,10 +228,12 @@ void CListCtrl::OnMouseMove(const UINT nFlags, const CPoint point)
     CallDefaultHandler();
 }
 
-void CListCtrl::OnLButtonUp(UINT, CPoint)
+void CListCtrl::OnLButtonUp(UINT, const CPoint point)
 {
     if (IsDragSelecting())
     {
+        // Mouse movement may be coalesced before the button release reaches the list.
+        UpdateDragSelect(point);
         EndDragSelect();
         return;
     }
