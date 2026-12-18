@@ -77,6 +77,23 @@ std::optional<COLORREF> CDialog::PickColor(const COLORREF initial, WindowRef par
 // -----------------------------------------------------------------------------
 //  Cold toolbar and property-sheet setup
 // -----------------------------------------------------------------------------
+static constexpr int sheetMargin = 10;
+static constexpr int sheetTabHeight = 22;
+static constexpr int sheetTabGap = 4;
+static constexpr int sheetButtonHeight = 26;
+static constexpr int sheetButtonGap = 8;
+
+void CPropertyPage::InitializeLayout()
+{
+    // Size every page and the surrounding sheet at the same scale, including pages created on first use.
+    const HWND sheet = ::GetParent(m_hWnd);
+    const CRect page = GetWindowRect();
+    constexpr int extraHeight = 2 * sheetMargin + sheetTabHeight + sheetTabGap + sheetButtonGap + sheetButtonHeight;
+    FitDialogFont(sheet, page.Width() + ScaleForScreenDpi(2 * sheetMargin, sheet),
+        page.Height() + ScaleForScreenDpi(extraHeight, sheet));
+    CDialog::InitializeLayout();
+}
+
 bool CPropertyPage::Create(WindowRef parent)
 {
     if (m_hWnd != nullptr) return false;
@@ -263,13 +280,6 @@ bool CPropertySheet::OnEraseBkgnd(CDC* pDC) const
 bool CPropertySheet::OnInitDialog()
 {
     SetText(m_caption);
-    const int margin = ::ScaleForDpi(10, m_hWnd);
-    const int tabH = ::ScaleForDpi(22, m_hWnd);
-    const int tabGap = ::ScaleForDpi(4, m_hWnd);
-    const int btnW = ::ScaleForDpi(86, m_hWnd);
-    const int btnH = ::ScaleForDpi(26, m_hWnd);
-    const int btnGap = ::ScaleForDpi(8, m_hWnd);
-    const int gap = ::ScaleForDpi(8, m_hWnd);
 
     // Create only one page for initial sizing; creating every property page here
     // makes the settings dialog feel sluggish.
@@ -284,8 +294,14 @@ bool CPropertySheet::OnInitDialog()
         break;
     }
 
+    const int margin = ScaleForDpi(sheetMargin);
+    const int tabH = ScaleForDpi(sheetTabHeight);
+    const int tabGap = ScaleForDpi(sheetTabGap);
+    const int btnW = ScaleForDpi(86);
+    const int btnH = ScaleForDpi(sheetButtonHeight);
+    const int btnGap = ScaleForDpi(sheetButtonGap);
     const int clientW = margin + maxW + margin;
-    const int clientH = margin + tabH + tabGap + maxH + gap + btnH + margin;
+    const int clientH = margin + tabH + tabGap + maxH + btnGap + btnH + margin;
 
     // Resize the sheet to fit
     RECT rcWin{ 0, 0, clientW, clientH };
@@ -306,7 +322,7 @@ bool CPropertySheet::OnInitDialog()
             m_pageRect.Width(), m_pageRect.Height(), SWP_NOZORDER | SWP_NOACTIVATE);
 
     // Buttons (bottom-right: OK, Cancel, Apply)
-    const int btnY = pageY + maxH + gap;
+    const int btnY = pageY + maxH + btnGap;
     int bx = margin + maxW - 3 * btnW - 2 * btnGap;
     for (const auto& [id, text] : { std::pair{ IDOK, L"IDS_GENERIC_OK" },
         { IDCANCEL, L"IDS_GENERIC_CANCEL" }, { ID_APPLY_NOW, L"IDS_GENERIC_APPLY" } })

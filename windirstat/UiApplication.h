@@ -121,6 +121,7 @@ public:
         return CWnd::PreprocessMessage(pMsg);
     }
 
+    virtual void InitializeLayout() { InitializeDialogFontAndSize(m_hWnd); }
     virtual bool OnInitDialog() { return true; }
     virtual void OnOK() { CloseModal(IDOK); }
     virtual void OnCancel() { CloseModal(IDCANCEL); }
@@ -168,7 +169,7 @@ inline INT_PTR CALLBACK FrameworkDialogProc(HWND hWnd, const UINT msg, const WPA
 
         try
         {
-            InitializeDialogFontAndSize(hWnd);
+            pDlg->InitializeLayout();
             const bool result = pDlg->OnInitDialog();
             RemovePropW(hWnd, DialogSizeDeficitProperty);
             return result;
@@ -186,6 +187,7 @@ inline INT_PTR CALLBACK FrameworkDialogProc(HWND hWnd, const UINT msg, const WPA
     catch (...) {}
     if (msg == WM_NCDESTROY)
     {
+        RemovePropW(hWnd, DialogFontPercentProperty);
         pDlg->Detach();
         try { pDlg->PostNcDestroy(); }
         catch (...) {}

@@ -35,8 +35,16 @@ inline int GetWindowDpi(const HWND window = nullptr) noexcept
 inline int g_fontSizePercent = 100;
 inline int g_toolBarSizePercent = 100;
 
-inline int GetFontSizePercent() noexcept
+inline constexpr auto DialogFontPercentProperty = L"WdsDialogFontPercent";
+
+inline int GetFontSizePercent(const HWND window = nullptr) noexcept
 {
+    if (window)
+    {
+        const HWND root = GetAncestor(window, GA_ROOT);
+        const auto percent = reinterpret_cast<INT_PTR>(GetPropW(root, DialogFontPercentProperty));
+        if (percent > 0) return static_cast<int>(percent);
+    }
     return g_fontSizePercent;
 }
 
@@ -74,19 +82,20 @@ inline int ScaleForToolBarDpi(const int value, const HWND window = nullptr) noex
 
 inline int ScaleForDpi(const int value, const HWND window = nullptr) noexcept
 {
-    return MulDiv(value, GetWindowDpi(window) * GetFontSizePercent(), USER_DEFAULT_SCREEN_DPI * 100);
+    return MulDiv(value, GetWindowDpi(window) * GetFontSizePercent(window), USER_DEFAULT_SCREEN_DPI * 100);
 }
 
 inline int UnscaleForDpi(const int value, const HWND window = nullptr) noexcept
 {
-    return MulDiv(value, USER_DEFAULT_SCREEN_DPI * 100, GetWindowDpi(window) * GetFontSizePercent());
+    return MulDiv(value, USER_DEFAULT_SCREEN_DPI * 100, GetWindowDpi(window) * GetFontSizePercent(window));
 }
 
 bool IsWindowClass(HWND window, const wchar_t* name) noexcept;
 HFONT GetAppFont(HWND window = nullptr);
 void ApplyAppFont(HWND window, int oldPercent = 0);
 void ApplyMenuFont(HWND window);
-void InitializeDialogFontAndSize(HWND dialog);
+void FitDialogFont(HWND dialog, int clientWidth, int clientHeight);
+void InitializeDialogFontAndSize(HWND dialog, SIZE minimumDlu = {});
 
 // Window property holding the width and height clipped from a scaled dialog.
 inline constexpr auto DialogSizeDeficitProperty = L"WdsDialogSizeDeficit";

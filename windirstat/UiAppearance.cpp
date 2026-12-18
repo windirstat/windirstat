@@ -32,7 +32,7 @@ bool IsWindowClass(const HWND window, const wchar_t* name) noexcept
 HFONT GetAppFont(const HWND window)
 {
     const int dpi = GetWindowDpi(window);
-    const int percent = IsWindowClass(window, TOOLBARCLASSNAMEW) ? GetToolBarSizePercent() : GetFontSizePercent();
+    const int percent = IsWindowClass(window, TOOLBARCLASSNAMEW) ? GetToolBarSizePercent() : GetFontSizePercent(window);
     const std::pair key(dpi, percent);
     if (const auto found = s_appFonts.find(key); found != s_appFonts.end()) return found->second;
 
@@ -412,8 +412,9 @@ static void DrawScaledButton(const HWND window, const HDC dc)
     const SmartPointer theme(CloseThemeData, OpenThemeData(window, VSCLASS_BUTTON));
     SIZE nativeSize{ ScaleForScreenDpi(13, window), ScaleForScreenDpi(13, window) };
     if (theme.IsValid()) GetThemePartSize(theme, dc, part, themeState, nullptr, TS_TRUE, &nativeSize);
-    const int glyphWidth = MulDiv(nativeSize.cx, GetFontSizePercent(), 100);
-    const int glyphHeight = MulDiv(nativeSize.cy, GetFontSizePercent(), 100);
+    const int percent = GetFontSizePercent(window);
+    const int glyphWidth = MulDiv(nativeSize.cx, percent, 100);
+    const int glyphHeight = MulDiv(nativeSize.cy, percent, 100);
     CRect client;
     GetClientRect(window, &client);
     const bool rtl = (exStyle & WS_EX_LAYOUTRTL) != 0;
@@ -533,7 +534,7 @@ static LRESULT CALLBACK ScaledButtonSubclass(const HWND window, const UINT messa
     const WPARAM wParam, const LPARAM lParam, const UINT_PTR id, DWORD_PTR)
 {
     if (message == WM_NCDESTROY) RemoveWindowSubclass(window, ScaledButtonSubclass, id);
-    if (GetFontSizePercent() == 100)
+    if (GetFontSizePercent(window) == 100)
         return DefSubclassProc(window, message, wParam, lParam);
 
     if (message == WM_ERASEBKGND) return 1;
@@ -608,36 +609,62 @@ void ApplyAppFont(const HWND window, const int oldPercent)
     EnumChildWindows(window, NotifyFontSizeChangedCallback, oldPercent);
 }
 
-void InitializeDialogFontAndSize(const HWND dialog)
+void FitDialogFont(const HWND dialog, const int clientWidth, const int clientHeight)
+{
+    // Constrain only this dialog and its children. The frame and caption do not scale with application text.
+    const CRect work = GetWorkArea(dialog);
+    const CRect frame(dialog);
+    CRect client;
+    GetClientRect(dialog, &client);
+    const int width = work.Width() - frame.Width() + client.Width();
+    const int height = work.Height() - frame.Height() + client.Height();
+    if (width <= 0 || height <= 0 || clientWidth <= 0 || clientHeight <= 0) return;
+    const int percent = std::min(width * 100 / clientWidth, height * 100 / clientHeight);
+    if (percent < GetFontSizePercent())
+        SetPropW(dialog, DialogFontPercentProperty, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(percent)));
+}
+
+void InitializeDialogFontAndSize(const HWND dialog, const SIZE minimumDlu)
 {
     if (!IsWindow(dialog)) return;
 
-    const int percent = GetFontSizePercent();
-    if (percent != 100)
+    const auto style = GetWindowLongPtrW(dialog, GWL_STYLE);
+    const bool childDialog = (style & WS_CHILD) != 0;
+    const CRect windowRect(dialog);
+    CRect clientRect;
+    GetClientRect(dialog, &clientRect);
+    CRect content = clientRect;
+    std::vector<std::pair<HWND, CRect>> controls;
+    for (HWND control = GetWindow(dialog, GW_CHILD); control != nullptr; control = GetWindow(control, GW_HWNDNEXT))
     {
-        std::vector<std::pair<HWND, CRect>> controls;
-        for (HWND control = GetWindow(dialog, GW_CHILD); control != nullptr;
-            control = GetWindow(control, GW_HWNDNEXT))
-        {
-            CRect rect(control);
-            MapWindowPoints(nullptr, dialog, reinterpret_cast<LPPOINT>(&rect), 2);
-            controls.emplace_back(control, rect);
-            if (IsWindowClass(control, TRACKBAR_CLASSW))
-            {
-                const int length = static_cast<int>(SendMessageW(control, TBM_GETTHUMBLENGTH, 0, 0));
-                SetWindowLongPtrW(control, GWL_STYLE, GetWindowLongPtrW(control, GWL_STYLE) | TBS_FIXEDLENGTH);
-                SendMessageW(control, TBM_SETTHUMBLENGTH, MulDiv(length, percent, 100), 0);
-            }
-        }
+        CRect rect(control);
+        MapWindowPoints(nullptr, dialog, reinterpret_cast<LPPOINT>(&rect), 2);
+        controls.emplace_back(control, rect);
+    }
 
-        const CRect windowRect(dialog);
-        CRect clientRect;
-        GetClientRect(dialog, &clientRect);
-        const bool childDialog = (GetWindowLongPtrW(dialog, GWL_STYLE) & WS_CHILD) != 0;
+    if (!childDialog && (style & WS_THICKFRAME))
+    {
+        // Windows can clip the initial frame to the screen while leaving controls at their full template positions.
+        CRect margin(0, 0, 7, 7);
+        MapDialogRect(dialog, &margin);
+        for (const auto& [control, rect] : controls)
+        {
+            content.right = std::max(content.right, rect.right + margin.right);
+            content.bottom = std::max(content.bottom, rect.bottom + margin.bottom);
+        }
+        CRect minimum(0, 0, minimumDlu.cx, minimumDlu.cy);
+        MapDialogRect(dialog, &minimum);
+        FitDialogFont(dialog, minimum.Width() ? minimum.Width() : content.Width(),
+            minimum.Height() ? minimum.Height() : content.Height());
+    }
+
+    const int percent = GetFontSizePercent(dialog);
+    if (percent != 100 || (!childDialog && (style & WS_THICKFRAME)))
+    {
         const int width = childDialog ? MulDiv(windowRect.Width(), percent, 100) :
-            windowRect.Width() + MulDiv(clientRect.Width(), percent, 100) - clientRect.Width();
+            windowRect.Width() + MulDiv(content.Width(), percent, 100) - clientRect.Width();
         const int height = childDialog ? MulDiv(windowRect.Height(), percent, 100) :
-            windowRect.Height() + MulDiv(clientRect.Height(), percent, 100) - clientRect.Height();
+            windowRect.Height() + MulDiv(content.Height(), percent, 100) - clientRect.Height();
 
         // A top-level dialog stays within the work area; its layout reads the clipped amount to fit the controls.
         const CRect limit = childDialog ? CRect(0, 0, width, height) : GetWorkArea(dialog);
@@ -650,6 +677,12 @@ void InitializeDialogFontAndSize(const HWND dialog)
         HDWP positions = BeginDeferWindowPos(static_cast<int>(controls.size()));
         for (const auto& [control, rect] : controls)
         {
+            if (IsWindowClass(control, TRACKBAR_CLASSW))
+            {
+                const int length = static_cast<int>(SendMessageW(control, TBM_GETTHUMBLENGTH, 0, 0));
+                SetWindowLongPtrW(control, GWL_STYLE, GetWindowLongPtrW(control, GWL_STYLE) | TBS_FIXEDLENGTH);
+                SendMessageW(control, TBM_SETTHUMBLENGTH, MulDiv(length, percent, 100), 0);
+            }
             positions = DeferWindowPos(positions, control, nullptr,
                 MulDiv(rect.left, percent, 100), MulDiv(rect.top, percent, 100),
                 MulDiv(rect.Width(), percent, 100), MulDiv(rect.Height(), percent, 100),
