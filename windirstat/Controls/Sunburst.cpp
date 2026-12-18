@@ -8,8 +8,6 @@
 #include "Sunburst.h"
 #include "TreeMap.h"
 
-#include <numbers>
-
 namespace
 {
     constexpr double FULL_CIRCLE = 360.0;

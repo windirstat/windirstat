@@ -13,7 +13,6 @@
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "xmllite.lib")
-#pragma comment(lib, "crypt32.lib")
 
 struct RemoteInterrupted {};
 
