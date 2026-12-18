@@ -6,7 +6,6 @@
 
 #include "pch.h"
 
-#pragma comment(lib, "uxtheme.lib")
 #pragma comment(lib, "dwmapi.lib")
 
 using PreferredAppMode = enum : DWORD

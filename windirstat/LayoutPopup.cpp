@@ -9,8 +9,6 @@
 #include "DarkMode.h"
 #include "MainFrame.h"
 
-#include <algorithm>
-
 // Splitter structure, default positions, and proportions used by the preview cards.
 const std::array<CLayoutPopup::LayoutDef, LayoutCount> CLayoutPopup::LAYOUTS = []
 {

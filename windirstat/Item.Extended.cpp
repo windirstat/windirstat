@@ -38,9 +38,6 @@ static constexpr bool IsDriveAdministrativeSharePath(std::wstring_view path) noe
 static void CloseBCryptAlgHandle(const BCRYPT_ALG_HANDLE h) noexcept { BCryptCloseAlgorithmProvider(h, 0); }
 static void FreeXxHashState(XXH3_state_t* state) noexcept { XXH3_freeState(state); }
 
-#pragma comment(lib, "crypt32.lib")
-#pragma comment(lib, "bcrypt.lib")
-
 // --- CTreeListItem Interface ---
 
 bool CItem::DrawSubItem(const int subitem, CDC* pdc, CRect rc, const UINT state, int* width, int* focusLeft)

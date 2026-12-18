@@ -10,9 +10,6 @@
 #include <ktmw32.h>
 
 #pragma comment(lib,"ktmw32.lib")
-#pragma comment(lib,"powrprof.lib")
-#pragma comment(lib,"wbemuuid.lib")
-#pragma comment(lib,"virtdisk.lib")
 #pragma comment(lib,"mpr.lib")
 
 static NTSTATUS(NTAPI* NtSetInformationProcess)(HANDLE ProcessHandle, ULONG ProcessInformationClass,

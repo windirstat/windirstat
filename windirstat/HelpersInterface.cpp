@@ -14,8 +14,6 @@
 #include "Localization.h"
 #include "Version.h"
 
-#pragma comment(lib, "cabinet.lib")
-
 template<LCTYPE Type>
 static wchar_t GetLocaleSeparator() noexcept
 {
