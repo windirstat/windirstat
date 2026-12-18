@@ -673,11 +673,21 @@ HRESULT PerformFileOperation(IFileOperation* operation, const DWORD flags, const
                 const std::wstring target = Finder::MakeLongPathCompatible(path.m_pData);
                 auto [first, last] = m_files->equal_range(MakeLower(target));
 
+                // The shell can shorten deep descendants to 8.3 paths. Expand only for the lookup and
+                // still verify the identity of the path the shell is about to delete.
+                std::wstring expanded;
+                if (first == last && target.contains(L'~'))
+                {
+                    expanded = FinderWsl::ExpandShortNames(target);
+                    std::tie(first, last) = m_files->equal_range(MakeLower(expanded));
+                }
+
                 // Never accept a different sibling's identity when the shell supplied the exact spelling.
                 if (first != last && std::next(first) != last)
                 {
+                    const auto& spelling = expanded.empty() ? target : expanded;
                     const auto exact = std::find_if(first, last,
-                        [&](const auto& entry) { return entry.second->GetPathLong() == target; });
+                        [&](const auto& entry) { return entry.second->GetPathLong() == spelling; });
                     if (exact != last) { first = exact; last = std::next(exact); }
                 }
                 for (; first != last; ++first)
