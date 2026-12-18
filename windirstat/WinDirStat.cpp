@@ -603,11 +603,13 @@ void CDirStatApp::LegacyUninstall()
         }
     }
 
-    // Process all registry keys - query InstallLocation, clean up files, and delete registry keys
+    // Check both installer architectures, including when setup is running as a 32-bit process.
     for (const auto& regInfo : regKeys)
+    for (const REGSAM view : { KEY_WOW64_32KEY, KEY_WOW64_64KEY })
     {
         CRegKey key;
-        if (key.Open(regInfo.rootKey, regInfo.subKey.c_str(), KEY_READ) != ERROR_SUCCESS) continue;
+        if (key.Open(regInfo.rootKey, regInfo.subKey.c_str(), KEY_READ | KEY_WRITE | DELETE | view) != ERROR_SUCCESS)
+            continue;
 
         // Query InstallLocation
         std::array<WCHAR, MAX_PATH> installPath;
@@ -630,8 +632,10 @@ void CDirStatApp::LegacyUninstall()
             }
         }
 
-        // Delete registry key
-        SHDeleteKey(regInfo.rootKey, regInfo.subKey.c_str());
+        // Remove the entry and its children from the same registry view.
+        RegDeleteTreeW(key, nullptr);
+        key.Close();
+        RegDeleteKeyExW(regInfo.rootKey, regInfo.subKey.c_str(), view, 0);
     }
 
     // Remove shortcuts and start menu items for all users
