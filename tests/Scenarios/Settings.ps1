@@ -106,8 +106,19 @@ function Test-SettingsTransaction {
 
 function Test-ScaledDialogLayout {
     param($Context, $Case)
+    function Assert-DialogButtonVisible([IntPtr] $Dialog, [int] $Id, [string] $Name) {
+        $client = [TestDesktop]::ClientRectangle($Dialog)
+        $work = [System.Windows.Forms.Screen]::FromHandle($Dialog).WorkingArea
+        $button = [TestDesktop]::GetDlgItem($Dialog, $Id)
+        $rect = [TestDesktop]::Rectangle($button)
+        Assert-True ([TestDesktop]::IsWindowVisible($button) -and
+            $rect[0] -ge [Math]::Max($client[0], $work.Left) -and $rect[2] -le [Math]::Min($client[2], $work.Right) -and
+            $rect[1] -ge [Math]::Max($client[1], $work.Top) -and $rect[3] -le [Math]::Min($client[3], $work.Bottom)) `
+            "$Name keeps its action inside both the dialog and the working area"
+    }
     $app = Start-TestApp @((New-TestTree)) -Settings @{ Options = @{ FontSizePercent = 200; DarkMode = 1 } }
     $search = Open-AppDialog $app 'ID_SEARCH' 'IDC_SEARCH_TERM'
+    Assert-DialogButtonVisible $search 2 'Search'
     $client = [TestDesktop]::ClientRectangle($search)
     foreach ($control in [TestDesktop]::Children($search)) {
         if (-not [TestDesktop]::IsWindowVisible($control) -or
@@ -122,7 +133,17 @@ function Test-ScaledDialogLayout {
     Assert-True ($leftOption[2] -lt $rightOption[0]) 'Search option columns remain separated'
     Close-AppDialog $search
 
+    $about = Open-AppDialog $app 'ID_APP_ABOUT'
+    Assert-DialogButtonVisible $about 1 'About'
+    Close-AppDialog $about 1
+    if ((Get-AppCommandState $app 'ID_TOOLS_RECOVERY').Enabled) {
+        $recovery = Open-AppDialog $app 'ID_TOOLS_RECOVERY'
+        Assert-DialogButtonVisible $recovery 2 'Recover Deleted Files'
+        Close-AppDialog $recovery
+    }
+
     $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Assert-DialogButtonVisible $settings 1 'Settings'
     Select-SettingsPage $settings 'Advanced'
     [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_LARGEST_FILE_COUNT'), '')
     [void][TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)

@@ -611,6 +611,7 @@ public:
         CDialog(templateId), m_title(title) {}
 
     bool Create(WindowRef parent);
+    void InitializeLayout() override;
 
     struct ValidationError { HWND control; std::wstring message; };
     virtual std::optional<ValidationError> PrepareApply() { return {}; }

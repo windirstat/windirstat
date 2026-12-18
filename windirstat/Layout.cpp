@@ -73,7 +73,14 @@ void CLayout::OnInitDialog(const bool centerWindow)
     m_minimumDialogSize = m_dialog->GetWindowRect().Size();
     if (m_minimumDialogSize != m_originalDialogSize) OnSize();
 
-    if (m_placement) m_dialog->MoveWindow(*m_placement);
+    // A size saved on a larger desktop must not undo the fit above.
+    if (m_placement)
+    {
+        CRect saved(*m_placement);
+        saved.right = saved.left + std::min(work.Width(), std::max<int>(saved.Width(), m_minimumDialogSize.cx));
+        saved.bottom = saved.top + std::min(work.Height(), std::max<int>(saved.Height(), m_minimumDialogSize.cy));
+        m_dialog->MoveWindow(saved);
+    }
     if (centerWindow)
     {
         m_dialog->CenterWindow();

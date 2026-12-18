@@ -19,6 +19,8 @@ public:
     static std::span<const RouteEntry> Routes();
 
 protected:
+    // The list and the filter and destination fields can give up space before text needs to shrink.
+    void InitializeLayout() override { InitializeDialogFontAndSize(m_hWnd, { 460, 180 }); }
     bool OnInitDialog() override;
     void OnCancel() override;
     void OnOK() override {}
