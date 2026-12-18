@@ -41,6 +41,9 @@ public:
     int OnCreate(LPCREATESTRUCT lpCreateStruct);
     void OnSetFocus(WindowRef pOldWnd);
     void OnSize(UINT nType, int cx, int cy);
+    void OnHScroll(UINT code, UINT, WindowRef);
+    void OnVScroll(UINT code, UINT, WindowRef);
+    bool OnMouseWheel(UINT keys, short delta, CPoint);
     bool OnEraseBkgnd(CDC*) { return true; }
     HBRUSH OnCtlColor(CDC* pDC, WindowRef pWnd, UINT nCtlColor);
     void OnBtnRecalculate();
@@ -88,6 +91,7 @@ private:
     double GetScaleForSelection(int sel) const;
     double GetActiveUnitScale() const;
     void UpdateCostLabels() const;
+    void ScrollContent(int bar, UINT code, int lines = 1);
 
     std::vector<TierInfo> m_tiers;
     std::wstring m_monthSuffix;
@@ -103,6 +107,10 @@ private:
     CFont m_fontLeftPanelTitle;
 
     int m_lastUnitSel = 1;
+    CSize m_contentSize{};
+    CPoint m_scrollOffset{};
+    int m_wheelRemainder = 0;
+    bool m_layingOut = false;
     bool m_hasData = false;
     bool m_binsDirty = true;
 };
@@ -124,6 +132,9 @@ inline std::span<const RouteEntry> CStorageAnalyticsView::Routes()
         Route::Window<&OnCreate>(WM_CREATE),
         Route::Window<&OnSetFocus>(WM_SETFOCUS),
         Route::Window<&OnSize>(WM_SIZE),
+        Route::Window<&OnHScroll>(WM_HSCROLL),
+        Route::Window<&OnVScroll>(WM_VSCROLL),
+        Route::Window<&OnMouseWheel>(WM_MOUSEWHEEL),
         Route::Window<&OnEraseBkgnd>(WM_ERASEBKGND),
         Route::Window<&OnCtlColor>(WM_CTLCOLOR),
         Route::Control<&OnBtnRecalculate>(BN_CLICKED, RecalculateId),
