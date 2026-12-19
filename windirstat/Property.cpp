@@ -113,7 +113,12 @@ bool PersistedSettingStorage::WriteString(const std::wstring& section, const std
     const std::wstring& value) const
 {
     if (m_iniPath)
-        return WritePrivateProfileStringW(section.c_str(), entry.c_str(), value.c_str(), m_iniPath->c_str());
+    {
+        // INI profile reads discard unquoted boundary spaces.
+        const std::wstring stored = value.starts_with(L' ') || value.ends_with(L' ')
+            ? std::format(L"\"{}\"", value) : value;
+        return WritePrivateProfileStringW(section.c_str(), entry.c_str(), stored.c_str(), m_iniPath->c_str());
+    }
     if (value.size() >= std::numeric_limits<DWORD>::max() / sizeof(wchar_t)) return false;
 
     CRegKey key;
