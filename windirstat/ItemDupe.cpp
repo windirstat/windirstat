@@ -98,7 +98,7 @@ void CItemDupe::AddDupeItemChildren(std::span<CItemDupe* const> children)
         if (const auto* childItem = child->GetLinkedItem())
         {
             m_sizeLogical += childItem->GetSizeLogical();
-            m_sizePhysical += childItem->GetSizePhysical();
+            m_sizePhysical += childItem->GetSizePhysicalRaw();
         }
         child->SetParent(this);
     }
@@ -112,6 +112,12 @@ void CItemDupe::AddDupeItemChildren(std::span<CItemDupe* const> children)
     CFileDupeControl::Get()->OnChildrenAdded(this, rows);
 }
 
+void CItemDupe::RecalculatePhysicalSize()
+{
+    m_sizePhysical = 0;
+    for (auto* child : m_children) m_sizePhysical += child->GetLinkedItem()->GetSizePhysicalRaw();
+}
+
 void CItemDupe::RemoveDupeItemChildren(const std::unordered_set<const CTreeListItem*>& children)
 {
     // The control detaches all affected rows before pruning groups and their children.
@@ -122,7 +128,7 @@ void CItemDupe::RemoveDupeItemChildren(const std::unordered_set<const CTreeListI
         if (const auto* childItem = child->GetLinkedItem())
         {
             m_sizeLogical -= childItem->GetSizeLogical();
-            m_sizePhysical -= childItem->GetSizePhysical();
+            m_sizePhysical -= childItem->GetSizePhysicalRaw();
         }
         delete child;
         m_captionDirty = true;

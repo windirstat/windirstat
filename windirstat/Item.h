@@ -282,7 +282,7 @@ public:
 
     // WSL trees and the virtual disks shown as the distribution's files
     void AdjustWslHardlinks(bool restore, const std::vector<CItem*>& refreshed = {});
-    static void UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_set<CItem*> roots, bool disksShown);
+    static bool UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_set<CItem*> roots, bool disksShown);
 
     // Hardlinks & Hashing
     void CreateHardlinksItem();

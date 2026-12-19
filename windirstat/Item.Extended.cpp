@@ -737,7 +737,7 @@ void CItem::AdjustWslHardlinks(const bool restore, const std::vector<CItem*>& re
     }
 }
 
-void CItem::UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_set<CItem*> roots,
+bool CItem::UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_set<CItem*> roots,
     const bool disksShown)
 {
     // A scanned folder inside a WSL tree changes its tree's tally; other scanned folders hold the disks shown
@@ -779,6 +779,7 @@ void CItem::UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_
         const ULONGLONG tallied = root->GetSizePhysical();
         unused->UpwardAddSizePhysical(disk > tallied ? disk - tallied : 0);
     }
+    return !roots.empty();
 }
 
 void CItem::UpwardDrivePacman() const

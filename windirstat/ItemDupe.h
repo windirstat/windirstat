@@ -46,6 +46,7 @@ public:
     bool IsSampled() const { return m_sampled; }
     std::wstring GetHashAndExtensions() const;
     const std::vector<CItemDupe*>& GetChildren() const { return m_children; }
+    void RecalculatePhysicalSize();
     void AddDupeItemChildren(std::span<CItemDupe* const> children);
     void RemoveDupeItemChildren(const std::unordered_set<const CTreeListItem*>& children);
 };

@@ -1098,7 +1098,6 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     std::unordered_set<CItem*> doneItems;
     for (auto* item : items)
         if (item->IsDone()) doneItems.insert(item);
-    for (CItem* root : affectedWslRoots) root->AdjustWslHardlinks(true);
 
     // Paint scan feedback before pruning results and keep it visible through final sorting.
     if (!items.empty())
@@ -1125,6 +1124,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
     // Remove items in UI thread so we do not conflict with the timer updates
     CFileDupeControl::Get()->RemoveItems(items);
+    for (CItem* root : affectedWslRoots) root->AdjustWslHardlinks(true);
     CFileTopControl::Get()->UpdateItems(items);
     CFileSearchControl::Get()->RemoveItems(items);
 
@@ -1471,7 +1471,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         for (CItem* parent : recalcParents) parent->UpwardRecalcLastChange(folderContexts);
 
         // Account for virtual disk space that no WSL file uses
-        CItem::UpdateWslDiskItems(items, std::move(affectedWslRoots), !wslDisks.empty());
+        const bool adjustedWsl = CItem::UpdateWslDiskItems(items, std::move(affectedWslRoots), !wslDisks.empty());
 
         // Restore unknown and freespace items
         for (const auto& item : items)
@@ -1553,8 +1553,12 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             ExitProcess(saved && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
         }
 
-        CMainFrame::Get()->InvokeInMessageThread([]
+        CMainFrame::Get()->InvokeInMessageThread([adjustedWsl]
         {
+            // WSL moves the allocation between links. Pending groups will read the settled sizes when published.
+            if (adjustedWsl && COptions::ScanForDuplicates)
+                for (auto* group : CFileDupeControl::Get()->GetRootItem()->GetChildren())
+                    group->RecalculatePhysicalSize();
             CFileSearchControl::Get()->RestoreItems();
         });
         const auto searchTotals = CFileSearchControl::Get()->GetRootItem()->CalculateTotals();
