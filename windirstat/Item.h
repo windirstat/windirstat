@@ -262,7 +262,6 @@ public:
     bool TmiIsLeaf() const noexcept { return IsLeaf() || IsTypeOrFlag(IT_HLINKS_IDX); }
     COLORREF TmiGetGraphColor() const { return GetGraphColor(); }
     int TmiGetChildCount() const noexcept;
-    CItem* TmiGetChild(const int c) const noexcept { return GetFolderInfo()->m_children[c]; }
     ULONGLONG TmiGetSize() const noexcept;
 
     // Drive/Volume Specific

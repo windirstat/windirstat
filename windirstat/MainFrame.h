@@ -80,7 +80,6 @@ public:
     void StopTracking(bool bAccept) override;
     void SetSplitterPos(double pos);
     void RestoreSplitterPos(double posIfVirgin);
-    void ResetUserPosition() { m_wasTrackedByUser = false; }
     void SetStorage(double* ptr) { m_userSplitterPos = ptr; m_wasTrackedByUser = (*ptr > 0.0 && *ptr < 1.0); }
     void ClearPaneTracking();
     void TrackPane(int pane, std::function<void(bool)> onToggle, std::function<void()> onMinimize);

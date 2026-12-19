@@ -1,7 +1,9 @@
 name: Publish releases to WinGet and Chocolatey
 on:
   release:
-    types: [released]
+    types: [published, released]
+env:
+  RELEASE_EVENT: ${{ github.event.action }}
 permissions:
   contents: read
 jobs:
@@ -13,7 +15,13 @@ jobs:
       - name: Get version
         id: get-version
         run: |
-          if ($env:GITHUB_REF_NAME -imatch '\Arelease/v?([0-9]+\.[0-9]+\.[0-9]+)\z')
+          if ($env:RELEASE_EVENT -eq 'published' -and
+              $env:GITHUB_REF_NAME -imatch '\Abeta/v?([0-9]+\.[0-9]+\.[0-9]+)/([0-9]+|[0-9]{4}-[0-9]{2}-[0-9]{2})\z')
+          {
+              "version=$($Matches[1]).$($Matches[2])" >> $env:GITHUB_OUTPUT
+          }
+          elseif ($env:RELEASE_EVENT -eq 'released' -and
+              $env:GITHUB_REF_NAME -imatch '\Arelease/v?([0-9]+\.[0-9]+\.[0-9]+)\z')
           {
               "version=$($Matches[1])" >> $env:GITHUB_OUTPUT
           }
@@ -55,7 +63,14 @@ jobs:
               PackageVersion = $env:RELEASE_VERSION
               ReleaseRepository = $env:GITHUB_REPOSITORY
               ReleaseTag = $env:GITHUB_REF_NAME
-              ReleaseNotesUrl = "https://github.com/windirstat/windirstat/blob/master/CHANGELOG.md" +
+          }
+          if ($env:RELEASE_EVENT -eq 'published')
+          {
+              $Parameters.PackageIdentifier += ".Beta"
+          }
+          else
+          {
+              $Parameters.ReleaseNotesUrl = "https://github.com/windirstat/windirstat/blob/master/CHANGELOG.md" +
                   "#windirstat-$env:RELEASE_VERSION"
           }
           .\.github\scripts\Publish-WinGetPackage.ps1 @Parameters
@@ -68,7 +83,7 @@ jobs:
 
   publish-chocolatey:
     needs: get-version
-    if: ${{ needs.get-version.outputs.version != '' }}
+    if: ${{ github.event.action == 'released' && needs.get-version.outputs.version != '' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7.0.1
