@@ -319,8 +319,11 @@ public:
             childStack.pop_back();
             if (item->HasChildren())
             {
-                const auto& children = item->GetChildren();
-                childStack.insert(childStack.end(), children.begin(), children.end());
+                // Enter an embedded distribution only when selected directly, never through its host folder.
+                for (CItem* child : item->GetChildren())
+                {
+                    if (!child->IsWslRoot() || child->IsScanRoot()) childStack.push_back(child);
+                }
             }
             else if (std::invoke(predicate, item)) items.emplace_back(item);
         }
