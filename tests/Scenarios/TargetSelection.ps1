@@ -94,6 +94,72 @@ function Test-LocalTargetHistory {
     Close-AppDialog $dialog
 }
 
+function Test-FolderHistoryMultiSelect {
+    param($Context, $Case)
+    $root = New-TestTree
+    $first = Join-Path $root 'alpha'
+    $second = Join-Path $root 'beta'
+    $third = Join-Path $root 'dupes'
+    $runner = New-TestRunner @{ DriveSelect = @{ SelectDrivesRadio = 2; SelectDrivesFolder = "$first|$second|$third" } }
+    $app = Start-TestApp -Runner $runner
+    $dialog = Wait-Until { Get-AppDialog $app 'IDC_BROWSE_FOLDER' } 'The local target picker opens'
+    $folder = Get-DialogControl $dialog 'IDC_BROWSE_FOLDER'
+    [TestDesktop]::Activate($dialog)
+    [TestDesktop]::Expose($dialog)
+
+    function Open-HistoryDropdown {
+        [void][NativeListViewHelper]::FocusWindow($folder)
+        [void][TestDesktop]::Message($folder, 0x014F, 1)
+        Wait-Until {
+            [TestDesktop]::Windows($app.Process.Id) |
+                Where-Object { [TestDesktop]::Class($_) -eq 'ComboLBox' -and [TestDesktop]::IsWindowVisible($_) } |
+                Select-Object -First 1
+        } 'The folder history dropdown opens'
+    }
+
+    function Invoke-DropdownItemClick {
+        param([IntPtr] $Dropdown, [int] $Index, [bool] $Control = $false)
+        $rect = [TestDesktop]::ClientRectangle($Dropdown)
+        $height = [TestDesktop]::Message($Dropdown, 0x01A1, 0).ToInt32()
+        $x = [int](($rect[0] + $rect[2]) / 2)
+        $y = $rect[1] + ($Index * $height) + [int]($height / 2)
+        [TestDesktop]::ClickPoint($Dropdown, $x, $y, $Control)
+    }
+
+    Assert-Equal ([TestDesktop]::ControlText($folder)) $first 'The most recent history entry starts in the folder field'
+
+    $dropdown = Open-HistoryDropdown
+    Invoke-DropdownItemClick $dropdown 1 $true
+    Wait-Until { [TestDesktop]::ControlText($folder) -eq "$first|$second" } `
+        'Ctrl-clicking a history entry appends it to the folder field' | Out-Null
+    Assert-Equal ([TestDesktop]::Message($folder, 0x0157).ToInt32()) 1 'Ctrl-clicking keeps the history dropdown open'
+
+    Invoke-DropdownItemClick $dropdown 2 $true
+    Wait-Until { [TestDesktop]::ControlText($folder) -eq "$first|$second|$third" } `
+        'Ctrl-clicking another history entry appends it while keeping the dropdown open' | Out-Null
+
+    Invoke-DropdownItemClick $dropdown 1 $true
+    Wait-Until { [TestDesktop]::ControlText($folder) -eq "$first|$third" } `
+        'Ctrl-clicking an already selected history entry removes it' | Out-Null
+    Assert-Equal ([TestDesktop]::Message($folder, 0x0157).ToInt32()) 1 'Toggling an entry off keeps the history dropdown open'
+
+    Invoke-DropdownItemClick $dropdown 0 $false
+    Wait-Until { [TestDesktop]::Message($folder, 0x0157).ToInt32() -eq 0 } 'Plain clicking a history entry closes the dropdown' | Out-Null
+    Wait-Until { [TestDesktop]::ControlText($folder) -eq $first } 'Plain clicking replaces the folder field with the chosen entry' | Out-Null
+
+    $null = Open-HistoryDropdown
+    Invoke-AppKeys $app '{DOWN}^{ENTER}' -Window $dialog
+    Wait-Until { [TestDesktop]::Message($folder, 0x0157).ToInt32() -eq 0 } 'Ctrl+Enter closes the dropdown' | Out-Null
+    Wait-Until { [TestDesktop]::ControlText($folder) -eq "$first|$second" } 'Ctrl+Enter appends the highlighted history entry' | Out-Null
+
+    Assert-Equal ([TestDesktop]::Message((Get-DialogControl $dialog 'IDC_RADIO_TARGET_FOLDER'), 0x00F0).ToInt32()) 1 `
+        'Multi-selecting folder history keeps the folder target radio active'
+    Assert-True ([TestDesktop]::IsWindowEnabled([TestDesktop]::GetDlgItem($dialog, 1))) `
+        'OK remains enabled for a valid multi-folder selection'
+
+    Close-AppDialog $dialog
+}
+
 function Test-FolderPastePaths {
     param($Context, $Case)
     Preserve-TestClipboard
@@ -343,6 +409,9 @@ function Test-CloudSelectionKeyboard {
 Register-Scenario interaction.target-history Interaction `
     'The local picker restores the last folder and its scan options' `
     Test-LocalTargetHistory -Tags Persistence -Requires Windows,Desktop
+Register-Scenario interaction.folder-history-multiselect Interaction `
+    'Ctrl-clicking and Ctrl+Enter toggle multiple entries from the folder history dropdown' `
+    Test-FolderHistoryMultiSelect -Requires Windows,Desktop
 Register-Scenario interaction.folder-paste-paths Interaction `
     'Pasting multi-line text or folder drops into the folder selector normalizes pipe-separated targets' `
     Test-FolderPastePaths -Requires Windows,Desktop
