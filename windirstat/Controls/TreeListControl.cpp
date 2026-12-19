@@ -717,9 +717,10 @@ void CTreeListControl::OnChildrenAdded(const CTreeListItem* parent, std::span<CT
     const int parentPos = FindTreeItem(parent);
     if (parentPos == -1) return;
 
-    int insertPos = parentPos + 1;
-    const int parentIndent = parent->GetIndent();
+    // Every visible row belongs to the single root. Only nested branches need a boundary search.
     const int itemCount = GetItemCount();
+    int insertPos = parentPos == 0 ? itemCount : parentPos + 1;
+    const int parentIndent = parent->GetIndent();
     while (insertPos < itemCount)
     {
         const auto* item = GetItem(insertPos);
