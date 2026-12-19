@@ -1449,7 +1449,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         // Wait for all threads to run out of work
         StopReason stopReason = Default;
         for (auto& queue : m_queues | std::views::values)
-            stopReason = static_cast<StopReason>(std::max(static_cast<int>(stopReason), queue.WaitForCompletion()));
+            stopReason = std::max(stopReason, static_cast<StopReason>(queue.WaitForCompletion().value_or(Failed)));
         for (auto& queue : m_queues | std::views::values) queue.JoinThreads();
         contexts.clear();
 
@@ -1522,6 +1522,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             for (auto* folder : CItem::CollectFolders(item) | std::views::reverse)
                 folder->ReconcileScanResult(stopReason == Stop);
         for (auto* parent : parents) parent->ReconcileScanResult();
+        if (stopReason == Failed) GetRootItem()->SetFlag(ITF_SCANERROR);
         constexpr size_t maxReported = 10;
         std::wstring scanErrors;
         std::unordered_set<std::wstring> reported;

@@ -342,6 +342,29 @@ function Test-AttributeExclusions {
     }
 }
 
+function Test-FilterWorkerFailure {
+    param($Context, $Case)
+    $name = 'a-very-long-file-name-with-dashes-and-suffixes-and-a-version-2026-12-19-01-00-00-12345-98765.txt'
+    New-TestFile (Join-Path $Context.Fixture $name) 0 | Out-Null
+    New-TestFile (Join-Path $Context.Fixture 'test.txt') 0 | Out-Null
+    foreach ($threads in 1, 4) {
+        # A valid wildcard can exceed the runtime's regex complexity limit during enumeration.
+        $runner = New-TestRunner @{
+            Options = @{ ScanningThreads = $threads; FilteringUseRegex = 0 }
+            DriveSelect = @{ FilteringExcludeFiles = '*-*-*-*-*-*-*-*-*.log' }
+        }
+        $report = Join-Path $Context.Root "worker-$threads.csv"
+        $result = Invoke-TestProcess $runner @('/saveto', $report, $Context.Fixture) -Seconds 10
+        $rows = Read-ScanReport $report
+        if ($result.ExitCode -eq 0) {
+            Assert-Equal @(Get-ReportFiles $rows).Count 2 'A successful match excludes neither text file'
+        } else {
+            Assert-Equal $result.ExitCode 1 'A matcher failure terminates the scan'
+            Assert-True (Test-ReportIncomplete $rows[0]) 'The failed worker leaves an incomplete report'
+        }
+    }
+}
+
 function Test-DeniedDirectory {
     param($Context, $Case)
     $visible = New-TestFile (Join-Path $Context.Fixture 'a-good\visible.txt') 317
@@ -418,6 +441,8 @@ Register-Scenario fs.filters.matching Filesystem 'Directory filters preserve exa
     Test-DirectoryFilterMatching -Tags Filesystem
 Register-Scenario fs.symlinks Filesystem 'File and directory symlinks share targets without losing their paths' `
     Test-SymbolicLinks -Tags Filesystem -Requires Windows,Ntfs
+Register-Scenario fs.filter-worker-failure Filesystem 'A runtime filter failure releases idle scan workers' `
+    Test-FilterWorkerFailure -Tags Filesystem
 Register-Scenario fs.access-denied Filesystem 'Access-denied enumeration preserves visible siblings' `
     Test-DeniedDirectory -Tags Filesystem -Requires Windows,Ntfs,NativeLists -Data @{ Format = 'csv' }
 Register-Scenario fs.access-denied.json Filesystem 'Incomplete folders survive JSON reload and recover on refresh' `
