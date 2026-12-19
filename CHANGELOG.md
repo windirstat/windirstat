@@ -6,55 +6,62 @@ Enhancements
 - Added a scan command to the Explorer folder background menu
 - Added Open in New Instance for folders and drives (thanks @harryytm)
 - Added animated zoom to the treemap, sunburst, and flame graph (thanks @harryytm)
-- Added recovery confidence ratings and preselected the scanned volume when available
-- Added CSV output to standard output (thanks @elsoran)
+- Added color-coded breadcrumbs to the flame graph (thanks @harryytm)
 - Added forced portable mode via `-portable.exe` (thanks @harryytm)
 - Added incomplete scan markers to results and reports
 - Added native WSL 2 scanning and virtual disk inspection (thanks @yutamago)
+- Added recovery confidence ratings and preselected the scanned volume when available
 - Added scans and cleanup for S3-compatible storage, Azure Blob, and WebDAV
 - Added saved cloud storage connections
 - Added Select in All Files (`Ctrl+T`) (thanks @harryytm)
-- Added support for queuing more deletions while one is in progress
+- Added support for queuing deletions
+- Added support for writing CSV reports to standard output (thanks @elsoran)
 - Added type-ahead search and drag selection in lists (thanks @harryytm)
 - Added Windows Run support for MSI and Store installations
 - Allowed pasting multiple folder paths (thanks @harryytm)
 - Combined Explorer selections into one scan
-- Improved bulk refresh responsiveness (thanks @djdomi)
 - Improved Italian translation (thanks @bovirus)
 - Improved NTFS scan, search, duplicate hashing, and export performance
+- Improved refresh performance for large scans and selections (thanks @djdomi)
 - Improved visualization context menu consistency
 - Opened files from elevated sessions through Explorer when desktop permissions allow
 - Raised the scan thread limit on systems with over 16 logical processors (thanks @djdomi)
-- Reduced memory usage in the scan tree and Largest Files view
+- Reduced memory usage for NTFS scans, the file tree, and the Largest Files view
 - Reduced hard drive seeks when the NTFS master file table is fragmented (thanks @kanevbg)
 - Restored optional grouping under `<Files>` in the file tree
 - Sped up file tree navigation, scrolling, and graph rendering
 
 Bug Fixes
 - Corrected checkbox background colors
+- Corrected clipping in dialogs and Storage Analytics at large text sizes (thanks @djdomi)
 - Corrected clipping of file and extension icons
-- Corrected completion handling and exit codes for elevated exports
-- Corrected CSV imports beyond 255 columns and tightened CSV/JSON tree validation
+- Corrected crashes when updating the file tree
+- Corrected CSV imports with more than 255 columns
 - Corrected Ctrl-click deselection in graph views
-- Corrected dialog clipping at large text sizes (thanks @djdomi)
+- Corrected dark mode tooltips and font sizing in tooltips and toolbars (thanks @harryytm)
 - Corrected directory filtering and regex-based extension exclusions
 - Corrected duplicate detection with cryptographic hashes on Windows 7 and Server 2008 R2
-- Corrected File Watcher reporting active monitoring before a directory could be watched
-- Corrected forced portable mode falling back to the registry on read-only media
+- Corrected error handling and exit codes for command-line exports
+- Corrected file sizes, timestamps, and filtering after refresh
+- Corrected File Watcher status when monitoring fails to start
+- Corrected folder date calculations to use the newest file in each subtree
+- Corrected handling of malformed CSV/JSON reports
+- Corrected missing file extensions in MTP scans
 - Corrected overlapping treemap rectangles
-- Corrected rounding of default storage tier rates
-- Corrected scan tree crashes, premature completion while paused, and startup cancellation
+- Corrected progress dialogs closing prematurely on Enter
+- Corrected scan cancellation during startup
+- Corrected scans ending prematurely when paused
 - Corrected shell operations continuing after cancellation (thanks @djdomi)
+- Corrected silent failures when saving scan results
 - Corrected stale scan results after emptying the Recycle Bin
-- Corrected stale timestamps and filtering after refresh
 - Corrected stale toolbar commands after scans
-- Corrected dark mode tooltips and font sizing in tooltips and toolbars (thanks @harryytm)
+- Corrected Storage Analytics rounding errors in default rates and unit conversions
 - Prevented concurrent writes while making files sparse
 - Protected unscanned and replaced files during deletion and handled read-only files
 - Rechecked NTFS metadata and allocation before finalizing recovery
+- Removed obsolete uninstall entries during MSI upgrades
 - Restored the last scanned folder and scrolled to the prior drive selection in the picker
 - Verified all file streams before hardlink replacement
-- Hardened WinGet publishing against command injection
 
 <a name="windirstat-2.9.3"></a>
 # WinDirStat 2.9.3
