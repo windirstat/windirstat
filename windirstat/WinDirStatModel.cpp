@@ -376,35 +376,6 @@ void CWinDirStatModel::OpenItem(const CItem* item, const std::wstring & verb)
     ShellExecuteEx(&sei);
 }
 
-// Refresh eligible descendants after reparse point preferences change.
-void CWinDirStatModel::RefreshReparsePointItems() const
-{
-    CWaitCursor wc;
-    if (!m_rootItem) return;
-
-    std::vector<CItem*> toRefresh;
-    std::vector reparseStack{ m_rootItem };
-    while (!reparseStack.empty())
-    {
-        const auto* parent = reparseStack.back();
-        reparseStack.pop_back();
-
-        if (!parent->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE)) continue;
-        for (auto* child : parent->GetChildren())
-        {
-            if (!(child->IsTypeOrFlag(IT_DIRECTORY, IT_DRIVE) || child->IsTypeOrFlag(ITF_ROOTITEM)))
-            {
-                continue;
-            }
-
-            if (CDirStatApp::Get()->IsFollowingAllowed(child->GetReparseTag())) toRefresh.push_back(child);
-            else reparseStack.push_back(child);
-        }
-    }
-
-    if (!toRefresh.empty()) RefreshItem(std::move(toRefresh));
-}
-
 void CWinDirStatModel::RebuildExtensionData()
 {
     // Snapshot the registered extensions up front so all registration tests below (and on

@@ -40,6 +40,7 @@ class CSettingsSheet final : public MessageTarget<CSettingsSheet, CPropertySheet
 {
 public:
     CSettingsSheet();
+    void RequestRescan() { m_rescan = true; }
     void SetRestartRequired(const int darkMode, const int language)
     {
         m_restartRequest = darkMode != m_initialDarkMode || language != m_initialLanguage;
@@ -58,6 +59,7 @@ protected:
 
     const int m_initialDarkMode = COptions::DarkMode;
     const int m_initialLanguage = COptions::LanguageId;
+    bool m_rescan = false;
     bool m_restartAfterApply = false;
     bool m_restartRequest = false;
     bool m_alreadyAsked = false;

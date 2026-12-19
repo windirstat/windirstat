@@ -93,8 +93,6 @@ public:
     bool IsExtensionRegistered(const std::wstring& ext) const { return m_registeredExtensions.contains(ext); }
     ULONGLONG GetRootLogicalSize() const;
 
-    void RefreshReparsePointItems() const;
-
     bool HasRootItem() const { return m_rootItem != nullptr; }
     bool IsRootDone() const;
     bool IsScanRunning() const;

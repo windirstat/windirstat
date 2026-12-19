@@ -104,6 +104,35 @@ function Test-SettingsTransaction {
     Close-AppDialog $dialog
 }
 
+function Test-SettingsReparseRefresh {
+    param($Context, $Case)
+    $other = Join-Path $Context.Root 'other'
+    $outside = Join-Path $Context.Root 'outside'
+    New-TestFile (Join-Path $other 'excluded.txt') 47 | Out-Null
+    New-TestFile (Join-Path $outside 'linked.bin') 53 | Out-Null
+    New-TestJunction (Join-Path $Context.Fixture 'junction') $outside
+    $app = Start-TestApp @($Context.Fixture, $other) -Settings @{ Options = @{ ExcludeJunctions = 1 } }
+
+    # A change on Advanced alone must reach the top-level junction under a synthetic root.
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Advanced'
+    Set-DialogCheck $settings 'IDC_EXCLUDE_JUNCTIONS' $false
+    Close-AppDialog $settings 1
+    Wait-AppIdle $app
+    $rows = Save-AppReport $app 'followed'
+    Assert-Equal @(Get-ReportFiles $rows).Count 2 'Both roots include their selected files'
+
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Filtering'
+    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_FILTERING_EXCLUDE_FILES'), 'excluded.txt')
+    Select-SettingsPage $settings 'Advanced'
+    Set-DialogCheck $settings 'IDC_EXCLUDE_JUNCTIONS' $true
+    Close-AppDialog $settings 1
+    Wait-AppIdle $app
+    $rows = Save-AppReport $app 'excluded'
+    Assert-Equal @(Get-ReportFiles $rows).Count 0 'Both filtering and junction changes apply across the roots'
+}
+
 function Test-ScaledDialogLayout {
     param($Context, $Case)
     function Assert-DialogButtonVisible([IntPtr] $Dialog, [int] $Id, [string] $Name) {
@@ -168,6 +197,10 @@ Register-Scenario interaction.settings-roundtrip Interaction `
 Register-Scenario interaction.settings-transaction Interaction `
     'Cross-page validation applies display settings atomically and persists them' `
     Test-SettingsTransaction -Tags Persistence -Requires Windows,Desktop
+
+Register-Scenario interaction.settings-reparse Interaction `
+    'Reparse preferences and filters refresh all selected roots' `
+    Test-SettingsReparseRefresh -Requires Windows,Desktop,Ntfs
 
 Register-Scenario interaction.scaled-dialogs Interaction `
     'Scaled search and validation dialogs preserve control bounds and spacing' `
