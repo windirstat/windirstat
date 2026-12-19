@@ -40,7 +40,7 @@ protected:
     std::wstring m_cachedHighlightExtension;
     ULONGLONG m_hitRemainderSize = 0;
     bool m_hoveringRemainder = false;
-    bool m_cachedHighlightUnregistered = false;
+    bool m_cachedHighlightGroup = false;
     bool m_extensionOutlineItemsValid = false;
 
     void ClearExtensionHighlightCache();

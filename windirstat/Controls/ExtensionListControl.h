@@ -29,7 +29,8 @@ protected:
     class CListItem final : public CWdsListItem
     {
     public:
-        CListItem(CExtensionListControl* list, std::wstring extension, const SExtensionRecord& r, bool aggregate = false);
+        CListItem(CExtensionListControl* list, std::wstring extension, const SExtensionRecord& r, bool aggregate = false,
+            std::wstring description = {});
         ~CListItem() override = default;
 
         bool DrawSubItem(int subitem, CDC* pdc, CRect rc, UINT state, int* width, int* focusLeft) override;
@@ -39,12 +40,22 @@ protected:
         HICON GetIcon() override;
         int Compare(const CWdsListItem* baseOther, int subitem) const override;
 
-        // True for the synthetic entry that aggregates all unregistered extensions.
+        // True for a synthetic entry that aggregates several extensions (unregistered types or a category).
         bool IsAggregate() const { return m_aggregate; }
+
+        // True for catch-all groups (unregistered types, the "Other" category) whose members are too many to search.
+        bool IsCatchAllGroup() const;
+
+        // Category rows expand to list their member extensions as rows beneath them
+        bool IsExpandable() const { return m_aggregate && COptions::GroupByCategory; }
+        const CListItem* GetParentRow() const { return m_parent; }
+        void SetParentRow(const CListItem* parent) { m_parent = parent; }
+        const CRect& GetExpanderRect() const { return m_expanderRect; }
 
     private:
         void DrawColor(CDC* pdc, CRect rc, UINT state, int* width) const;
 
+        int CompareRow(const CListItem* other, int subitem) const;
         const std::wstring& GetDescription() const;
         std::wstring GetBytesPercent() const;
 
@@ -58,6 +69,8 @@ protected:
         ULONGLONG m_files = 0;
         COLORREF m_color = 0;
         bool m_aggregate = false;
+        const CListItem* m_parent = nullptr; // Category row of a member extension row
+        CRect m_expanderRect; // Expander hit area, relative to the first column
     };
 
 public:
@@ -69,14 +82,18 @@ public:
     ULONGLONG GetRootSize() const { return m_rootSize; }
     void SelectExtension(const std::wstring& ext);
     std::wstring GetSelectedExtension() const;
+    bool IsGroupExpanded(const std::wstring& key) const { return m_expandedGroups.contains(key); }
 
 protected:
     const CListItem* GetSelectedRow() const;
+    void SetGroupExpanded(std::wstring key, bool expanded); // By value: rebuilding deletes the row that owns the name
+    void SelectRow(const std::function<bool(const CListItem*)>& matches);
     void OnItemContextMenu(CPoint point) override;
 
     CBitmap m_searchBitmap;
     CExtensionView* m_extensionView;
     ULONGLONG m_rootSize = 0;
+    std::unordered_set<std::wstring> m_expandedGroups; // Category rows showing their member extensions
 
 public:
     static std::span<const RouteEntry> Routes();
@@ -87,6 +104,7 @@ protected:
     void OnSetFocus(WindowRef pOldWnd);
     void OnLvnItemChanged(NMHDR* pNMHDR, LRESULT* pResult) const;
     void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
+    void OnLButtonDown(UINT nFlags, CPoint point);
     void OnSearchExtension() const;
     void OnExcludeExtension() const;
 };
@@ -101,6 +119,8 @@ inline std::span<const RouteEntry> CExtensionListControl::Routes()
         Route::Command<&OnSearchExtension>(ID_EXTLIST_SEARCH_EXTENSION),
         Route::Command<&OnExcludeExtension>(ID_FILTER_EXCLUDE_ITEM),
         Route::Window<&OnKeyDown>(WM_KEYDOWN),
+        Route::Window<&OnLButtonDown>(WM_LBUTTONDOWN),
+        Route::Window<&OnLButtonDown>(WM_LBUTTONDBLCLK),
     };
     return entries;
 }

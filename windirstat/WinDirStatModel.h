@@ -104,9 +104,19 @@ public:
     CItem* GetZoomItem() const { return m_zoomItem; }
     bool IsZoomed() const { return GetZoomItem() != GetRootItem(); }
 
-    void SetHighlightExtension(const std::wstring& ext, bool unregistered = false);
+    // Key a type-list row uses for an extension: the extension itself, the unregistered
+    // group, or a content category ("Images", "Video", ...) when grouping by category.
+    static constexpr std::wstring_view UnregisteredGroupKey = L"⋯";
+    std::wstring GetGroupKey(const std::wstring& ext) const;
+
+    // Reloads the extension to category map from the persisted categories.
+    void RebuildCategories();
+    const std::wstring& GetOtherCategoryName() const noexcept { return m_otherCategoryName; }
+
+    // With group set, ext is a group key and every extension in that group is highlighted
+    void SetHighlightExtension(const std::wstring& ext, bool group = false);
     const std::wstring& GetHighlightExtension() const noexcept { return m_highlightExtension; }
-    bool IsHighlightUnregistered() const { return m_highlightUnregistered; }
+    bool IsHighlightGroup() const { return m_highlightGroup; }
     const std::unordered_set<std::wstring>& GetHighlightExtensions() const { return m_highlightExtensions; }
 
     void UnlinkRoot();
@@ -186,9 +196,11 @@ private:
     CItem* m_rootItem = nullptr; // The very root item
     CItem* m_zoomItem = nullptr;   // Current "zoom root"
     std::wstring m_highlightExtension; // Currently highlighted extension
-    bool m_highlightUnregistered = false; // Highlight all unregistered extensions instead of one
-    std::unordered_set<std::wstring> m_highlightExtensions; // Precomputed unregistered set for the treemap highlight
+    bool m_highlightGroup = false; // Highlight every extension of a group (unregistered or category) instead of one
+    std::unordered_set<std::wstring> m_highlightExtensions; // Precomputed group members for the treemap highlight
     std::unordered_set<std::wstring> m_registeredExtensions; // Snapshot of HKEY_CLASSES_ROOT extensions, rebuilt per scan
+    std::unordered_map<std::wstring, std::wstring> m_extensionCategories; // Extension to category display name
+    std::wstring m_otherCategoryName; // Display name of the group for uncategorized extensions
 
     std::mutex m_extensionMutex;
     CExtensionData m_extensionData;    // Base for the extension view and cushion colors

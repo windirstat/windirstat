@@ -124,6 +124,9 @@
     <ClInclude Include="Pages\PageAdvanced.h">
       <Filter>Header Files\User Interface\Pages</Filter>
     </ClInclude>
+    <ClInclude Include="Pages\PageCategories.h">
+      <Filter>Header Files\User Interface\Pages</Filter>
+    </ClInclude>
     <ClInclude Include="Pages\PageCleanups.h">
       <Filter>Header Files\User Interface\Pages</Filter>
     </ClInclude>
@@ -298,6 +301,9 @@
     <ClInclude Include="MainFrame.h">
       <Filter>Header Files\User Interface</Filter>
     </ClInclude>
+    <ClInclude Include="FileCategories.h">
+      <Filter>Header Files\Core</Filter>
+    </ClInclude>
     <ClInclude Include="Finder.h">
       <Filter>Header Files\Core\Finders</Filter>
     </ClInclude>
@@ -397,6 +403,9 @@
       <Filter>Source Files\User Interface\Dialogs</Filter>
     </ClCompile>
     <ClCompile Include="Pages\PageAdvanced.cpp">
+      <Filter>Source Files\User Interface\Pages</Filter>
+    </ClCompile>
+    <ClCompile Include="Pages\PageCategories.cpp">
       <Filter>Source Files\User Interface\Pages</Filter>
     </ClCompile>
     <ClCompile Include="Pages\PageCleanups.cpp">
@@ -614,6 +623,9 @@
     </ClCompile>
     <ClCompile Include="Localization.cpp">
       <Filter>Source Files\User Interface</Filter>
+    </ClCompile>
+    <ClCompile Include="FileCategories.cpp">
+      <Filter>Source Files\Core</Filter>
     </ClCompile>
     <ClCompile Include="Filtering.cpp">
       <Filter>Source Files\Core</Filter>

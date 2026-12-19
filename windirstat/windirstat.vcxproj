@@ -186,6 +186,7 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClInclude Include="..\contrib\xxhash\xxhash.h" />
     <ClInclude Include="Pages\PagePrompts.h" />
     <ClInclude Include="Views\ControlView.h" />
+    <ClInclude Include="FileCategories.h" />
     <ClInclude Include="Finder.h" />
     <ClInclude Include="FinderMtp.h" />
     <ClInclude Include="FinderRemote.h" />
@@ -223,6 +224,7 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClInclude Include="MainFrame.h" />
     <ClInclude Include="Options.h" />
     <ClInclude Include="Pages\PageAdvanced.h" />
+    <ClInclude Include="Pages\PageCategories.h" />
     <ClInclude Include="Pages\PageCleanups.h" />
     <ClInclude Include="Pages\PageGeneral.h" />
     <ClInclude Include="Pages\PageFileTree.h" />
@@ -279,6 +281,7 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClCompile Include="WinDirStatModel.cpp">
     </ClCompile>
     <ClCompile Include="WinDirStatModel.Actions.cpp" />
+    <ClCompile Include="FileCategories.cpp" />
     <ClCompile Include="Filtering.cpp" />
     <ClCompile Include="Item.Extended.cpp" />
     <ClCompile Include="Pages\PagePrompts.cpp" />
@@ -324,6 +327,7 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClCompile Include="Options.cpp">
     </ClCompile>
     <ClCompile Include="Pages\PageAdvanced.cpp" />
+    <ClCompile Include="Pages\PageCategories.cpp" />
     <ClCompile Include="Pages\PageCleanups.cpp">
     </ClCompile>
     <ClCompile Include="Pages\PageFiltering.cpp" />

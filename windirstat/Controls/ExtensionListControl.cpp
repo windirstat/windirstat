@@ -13,16 +13,18 @@
 
 /////////////////////////////////////////////////////////////////////////////
 
-CExtensionListControl::CListItem::CListItem(CExtensionListControl* list, std::wstring extension, const SExtensionRecord& r, const bool aggregate)
+CExtensionListControl::CListItem::CListItem(CExtensionListControl* list, std::wstring extension, const SExtensionRecord& r, const bool aggregate,
+    std::wstring description)
     : m_extension(std::move(extension))
+    , m_description(std::move(description))
     , m_extensionList(list)
     , m_bytes(r.GetBytes())
     , m_files(r.GetFiles())
     , m_color(r.color)
     , m_aggregate(aggregate)
 {
-    // The aggregate row has no shell type, so give it a fixed description
-    if (aggregate) m_description = Localization::Lookup(IDS_EXTENSION_GROUPED);
+    // Aggregate rows have no shell type; unregistered groups get a fixed description, categories list their members
+    if (aggregate && m_description.empty()) m_description = Localization::Lookup(IDS_EXTENSION_GROUPED);
 }
 
 bool CExtensionListControl::CListItem::DrawSubItem(const int subitem, CDC* pdc, CRect rc, const UINT state, int* width, int* focusLeft)
@@ -30,8 +32,21 @@ bool CExtensionListControl::CListItem::DrawSubItem(const int subitem, CDC* pdc, 
     switch (subitem)
     {
     case COL_EXT_EXTENSION:
+    {
+        // With categories, the first column starts with an expander on category rows, and member rows
+        // are indented by the same step so that their labels line up beneath the category's label
+        const int step = COptions::GroupByCategory ? m_extensionList->GetRowHeight() : 0;
+        if (step > 0 && width == nullptr && IsExpandable())
+        {
+            const CRect expander(rc.left, rc.top, rc.left + step, rc.bottom);
+            pdc->DrawTreeExpander(expander, m_extensionList->IsGroupExpanded(m_extension));
+            m_expanderRect = CRect(0, 0, step, rc.Height());
+        }
+        rc.left += step + (m_parent != nullptr ? step : 0);
         DrawLabel(m_extensionList, pdc, rc, state, width, focusLeft);
+        if (width != nullptr) *width += step + (m_parent != nullptr ? step : 0);
         return true;
+    }
     case COL_EXT_COLOR:
         DrawColor(pdc, rc, state, width);
         return true;
@@ -72,6 +87,12 @@ std::wstring CExtensionListControl::CListItem::GetText(const int subitem) const
     }
 }
 
+bool CExtensionListControl::CListItem::IsCatchAllGroup() const
+{
+    return m_aggregate && (m_extension == CWinDirStatModel::UnregisteredGroupKey ||
+        m_extension == CWinDirStatModel::Get()->GetOtherCategoryName());
+}
+
 HICON CExtensionListControl::CListItem::GetIcon()
 {
     if (m_icon != nullptr) return m_icon;
@@ -108,8 +129,31 @@ double CExtensionListControl::CListItem::GetBytesFraction() const
 
 int CExtensionListControl::CListItem::Compare(const CWdsListItem* baseOther, const int subitem) const
 {
-    const auto other = static_cast<const CListItem*>(baseOther);
+    const auto* other = static_cast<const CListItem*>(baseOther);
+    if (other == this) return 0;
 
+    // Member rows stay directly beneath their category whatever the sort column and direction;
+    // magnitudes of 2 are not reversed by descending sorts
+    const auto* top = m_parent != nullptr ? m_parent : this;
+    const auto* otherTop = other->m_parent != nullptr ? other->m_parent : other;
+    if (top == otherTop)
+    {
+        if (this == top) return -2;
+        if (other == otherTop) return 2;
+        return CompareRow(other, subitem);
+    }
+
+    const int result = top->CompareRow(otherTop, subitem);
+    if (result != 0 || !COptions::GroupByCategory) return result;
+
+    // Order tied categories by name so that their member rows cannot interleave
+    int order = _wcsicmp(top->GetExtension().c_str(), otherTop->GetExtension().c_str());
+    if (order == 0) order = top->GetExtension().compare(otherTop->GetExtension());
+    return order == 0 ? 0 : order < 0 ? -2 : 2;
+}
+
+int CExtensionListControl::CListItem::CompareRow(const CListItem* other, const int subitem) const
+{
     switch (subitem)
     {
         case COL_EXT_COLOR:
@@ -164,67 +208,127 @@ void CExtensionListControl::Initialize()
 
 void CExtensionListControl::SetExtensionData(const CExtensionData* ed)
 {
-    // Replace all existing rows
+    // Replace all existing rows; with no results there is nothing left to keep expanded
     const ScopedRedrawPause lock(this);
     DeleteAllItems();
+    if (ed == nullptr) m_expandedGroups.clear();
 
     if (ed != nullptr)
     {
-        const bool group = COptions::GroupUnregisteredTypes;
+        const auto* model = CWinDirStatModel::Get();
 
-        // Running totals for the single "unregistered types" row
-        ULONGLONG groupBytes = 0, groupFiles = 0, largestBytes = 0;
-        COLORREF groupColor = 0;
+        // Running totals for each aggregate row (unregistered types or a category)
+        struct GroupTotals
+        {
+            ULONGLONG bytes = 0, files = 0, largestBytes = 0;
+            COLORREF color = 0;
+            std::vector<std::pair<ULONGLONG, std::wstring>> members;
+            std::vector<std::pair<std::wstring, const SExtensionRecord*>> records;
+        };
+        std::unordered_map<std::wstring, GroupTotals> groups;
 
         std::vector<CWdsListItem*> items;
         items.reserve(ed->size());
         for (const auto& [ext, rec] : *ed)
         {
-            // Fold unregistered extensions together; "no extension" (empty key) stays separate
-            if (group && !ext.empty() && !CWinDirStatModel::Get()->IsExtensionRegistered(ext))
+            // An extension whose group key is itself gets its own row
+            std::wstring key = model->GetGroupKey(ext);
+            if (key == ext)
             {
-                const ULONGLONG bytes = rec.GetBytes();
-                groupBytes += bytes;
-                groupFiles += rec.GetFiles();
-
-                // Show the group with its largest contributor's color
-                if (bytes >= largestBytes) { largestBytes = bytes; groupColor = rec.color; }
+                items.emplace_back(new CListItem(this, ext, rec));
                 continue;
             }
 
-            items.emplace_back(new CListItem(this, ext, rec));
+            auto& group = groups[std::move(key)];
+            const ULONGLONG bytes = rec.GetBytes();
+            group.bytes += bytes;
+            group.files += rec.GetFiles();
+            if (rec.GetFiles() != 0) group.members.emplace_back(bytes, ext);
+            group.records.emplace_back(ext, &rec);
+
+            // Show the group with its largest contributor's color
+            if (bytes >= group.largestBytes) { group.largestBytes = bytes; group.color = rec.color; }
         }
 
-        // Append the aggregate row only if any unregistered extensions were folded in
-        if (groupFiles > 0)
+        // Append one aggregate row per group that received any files
+        for (auto& [key, group] : groups)
         {
+            if (group.files == 0) continue;
+
             SExtensionRecord r;
-            r.bytes = groupBytes;
-            r.files = groupFiles;
-            r.color = groupColor;
-            items.emplace_back(new CListItem(this, L"⋯", r, true));
+            r.bytes = group.bytes;
+            r.files = group.files;
+            r.color = group.color;
+
+            // Categories describe themselves by their largest member extensions
+            std::wstring description;
+            if (key != CWinDirStatModel::UnregisteredGroupKey)
+            {
+                constexpr size_t shown = 6;
+                std::ranges::sort(group.members, std::greater{});
+                for (const auto& [bytes, ext] : group.members | std::views::take(shown))
+                {
+                    if (!description.empty()) description += L", ";
+                    description += ext.empty() ? Localization::Lookup(IDS_EXTENSION_MISSING) : ext;
+                }
+                if (group.members.size() > shown) description += L", …";
+            }
+
+            auto* row = new CListItem(this, key, r, true, std::move(description));
+            items.emplace_back(row);
+
+            // An expanded category lists each member extension beneath it
+            if (!row->IsExpandable() || !IsGroupExpanded(key)) continue;
+            for (const auto& [ext, record] : group.records)
+            {
+                if (record->GetFiles() == 0) continue;
+                auto* member = new CListItem(this, ext, *record);
+                member->SetParentRow(row);
+                items.emplace_back(member);
+            }
         }
 
         InsertListItem(0, items);
     }
 
     SortItems();
+
+    // Category names and member rows are wider than extensions, so widen (never narrow) the first column to
+    // fit them, up to half the list so that an unusually long extension cannot push the other columns away
+    if (COptions::GroupByCategory && !m_items.empty())
+    {
+        CClientDC dc(this);
+        GdiObjectSelection font(&dc, GetFont());
+        int width = 0;
+        for (auto* item : m_items) width = std::max(width, GetSubItemWidth(item, COL_EXT_EXTENSION, &dc));
+        constexpr int padding = 3;
+        const int wanted = std::min(width + padding, GetClientRect().Width() / 2);
+        if (wanted > GetColumnWidth(COL_EXT_EXTENSION)) SetColumnWidth(COL_EXT_EXTENSION, wanted);
+    }
 }
 
 void CExtensionListControl::SelectExtension(const std::wstring & ext)
 {
+    // Select the row that holds the extension: its own row (also within an expanded category), or its group's row
+    const std::wstring key = CWinDirStatModel::Get()->GetGroupKey(ext);
+    const bool shown = key == ext || IsGroupExpanded(key);
+    SelectRow([&](const CListItem* item)
+    {
+        return shown ? !item->IsAggregate() && _wcsicmp(item->GetExtension().c_str(), ext.c_str()) == 0 :
+            _wcsicmp(item->GetExtension().c_str(), key.c_str()) == 0;
+    });
+}
+
+void CExtensionListControl::SelectRow(const std::function<bool(const CListItem*)>& matches)
+{
     const auto it = std::ranges::find_if(m_items, [&](const CWdsListItem* listItem) {
-        const auto* item = static_cast<const CListItem*>(listItem);
-        if (item->IsAggregate())
-        {
-            return !ext.empty() && !CWinDirStatModel::Get()->IsExtensionRegistered(ext);
-        }
-        return _wcsicmp(item->GetExtension().c_str(), ext.c_str()) == 0;
+        return matches(static_cast<const CListItem*>(listItem));
     });
 
     if (it != m_items.end())
     {
         const int index = static_cast<int>(std::ranges::distance(m_items.begin(), it));
+        SetItemState(-1, 0, LVIS_SELECTED);
         SetItemState(index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
         EnsureVisible(index, false);
     }
@@ -248,11 +352,65 @@ void CExtensionListControl::OnLvnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult)
     *pResult = false;
 }
 
+void CExtensionListControl::SetGroupExpanded(std::wstring key, const bool expanded)
+{
+    auto* model = CWinDirStatModel::Get();
+    if (expanded == IsGroupExpanded(key) || !model->IsScanSettled()) return;
+    if (expanded) m_expandedGroups.insert(key);
+    else m_expandedGroups.erase(key);
+
+    // Rebuilding the rows drops the selection, so note which row was selected: a member row of a
+    // category that stays expanded keeps its selection; one that gets hidden passes it to its category
+    const auto* selected = GetSelectedRow();
+    if (selected == nullptr)
+    {
+        SetExtensionData(model->GetExtensionData());
+        return;
+    }
+    const bool member = selected->GetParentRow() != nullptr;
+    const std::wstring target = member && !IsGroupExpanded(selected->GetParentRow()->GetExtension()) ?
+        selected->GetParentRow()->GetExtension() : selected->GetExtension();
+    const bool targetIsMember = member && target == selected->GetExtension();
+
+    // Keep the rows in view where they were rather than letting the rebuild scroll to the top
+    const int top = GetTopIndex();
+    SetExtensionData(model->GetExtensionData());
+    if (top > 0 && !m_items.empty())
+    {
+        EnsureVisible(static_cast<int>(m_items.size()) - 1, false);
+        EnsureVisible(std::min(top, static_cast<int>(m_items.size()) - 1), false);
+    }
+    SelectRow([&](const CListItem* item) { return item->IsAggregate() != targetIsMember && item->GetExtension() == target; });
+}
+
+void CExtensionListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
+{
+    // A press on a category's expander toggles it instead of selecting; so does each press of a
+    // double-click there, which then does not reach the list as a double-click
+    if (const int i = HitTest(point); i != -1)
+    {
+        const auto* item = static_cast<const CListItem*>(GetItem(i));
+        const CRect column = GetWholeSubitemRect(i, COL_EXT_EXTENSION);
+        if (item != nullptr && item->IsExpandable() && item->GetExpanderRect().Contains(CPoint(point.x - column.left, point.y - column.top)))
+        {
+            SetFocus();
+            SetGroupExpanded(item->GetExtension(), !IsGroupExpanded(item->GetExtension()));
+            return;
+        }
+    }
+    CallDefaultHandler();
+}
+
 void CExtensionListControl::OnNMDblclk(NMHDR* pNMHDR, LRESULT* pResult)
 {
+    // Double-clicking a category expands or collapses it like a folder; other rows search their files
     const auto pNMListView = reinterpret_cast<LPNMITEMACTIVATE>(pNMHDR);
-    if (pNMListView->iItem != -1) OnSearchExtension();
     *pResult = 0;
+    if (pNMListView->iItem == -1) return;
+
+    const auto* row = static_cast<const CListItem*>(GetItem(pNMListView->iItem));
+    if (row != nullptr && row->IsExpandable()) SetGroupExpanded(row->GetExtension(), !IsGroupExpanded(row->GetExtension()));
+    else OnSearchExtension();
 }
 
 void CExtensionListControl::OnSetFocus(WindowRef /*pOldWnd*/)
@@ -266,7 +424,7 @@ void CExtensionListControl::OnLvnItemChanged(NMHDR* pNMHDR, LRESULT* pResult) co
     const auto pNMLV = reinterpret_cast<LPNMLISTVIEW>(pNMHDR);
     if ((pNMLV->uNewState & LVIS_SELECTED) != 0)
     {
-        // The aggregate row highlights every unregistered extension at once
+        // An aggregate row highlights every extension of its group at once
         const auto* row = GetSelectedRow();
         if (row != nullptr) m_extensionView->SetHighlightExtension(row->GetExtension(), row->IsAggregate());
         else m_extensionView->SetHighlightExtension({});
@@ -276,6 +434,18 @@ void CExtensionListControl::OnLvnItemChanged(NMHDR* pNMHDR, LRESULT* pResult) co
 
 void CExtensionListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFlags*/)
 {
+    // Right and Left expand and collapse categories as in the folder list; Left on a member returns to its category
+    if (const auto* row = GetSelectedRow(); row != nullptr && (nChar == VK_RIGHT || nChar == VK_LEFT))
+    {
+        if (row->IsExpandable() && (nChar == VK_RIGHT) != IsGroupExpanded(row->GetExtension()))
+            return SetGroupExpanded(row->GetExtension(), nChar == VK_RIGHT);
+        if (const auto* parent = row->GetParentRow(); parent != nullptr && nChar == VK_LEFT)
+        {
+            const std::wstring key = parent->GetExtension();
+            return SelectRow([&](const CListItem* item) { return item->IsAggregate() && item->GetExtension() == key; });
+        }
+    }
+
     if (nChar == VK_ESCAPE) CMainFrame::Get()->MoveFocus(LF_NONE);
     else if (nChar == VK_TAB && !IsKeyDown(VK_SHIFT)) CMainFrame::Get()->MoveFocus(LF_FILETREE);
     else if (nChar == VK_TAB)
@@ -316,20 +486,26 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
         point = ToScreen(CPoint(rc.left, rc.bottom));
     }
 
-    // Searching and excluding need a concrete extension; disable them on the aggregate row. Like the main window's
-    // commands, these wait while deletions run.
+    // Excluding needs a concrete extension, and catch-all groups are too large to search; categories can be
+    // searched. Like the main window's commands, these wait while deletions run.
     const bool deleting = CWinDirStatModel::Get()->IsDeleting();
     const auto* row = GetSelectedRow();
     const UINT aggregateFlags = deleting || (row != nullptr && row->IsAggregate()) ? MF_GRAYED : 0;
+    const UINT searchFlags = deleting || (row != nullptr && (row->IsCatchAllGroup() ||
+        (row->IsAggregate() && !CWinDirStatModel::Get()->IsScanSettled()))) ? MF_GRAYED : 0;
 
     CMenu menu = CMenu::CreatePopup();
-    menu.Append(MF_STRING | aggregateFlags, ID_EXTLIST_SEARCH_EXTENSION, std::format(
+    menu.Append(MF_STRING | searchFlags, ID_EXTLIST_SEARCH_EXTENSION, std::format(
         L"{} - {}", Localization::Lookup(IDS_COL_EXTENSION), Localization::Lookup(IDS_SEARCH_TITLE)).c_str());
-    menu.Append(MF_STRING | (CWinDirStatModel::Get()->IsScanSettled() && !deleting ? MF_ENABLED : MF_GRAYED) |
-        (COptions::GroupUnregisteredTypes ? MF_CHECKED : 0),
+    menu.Append(MF_STRING | (CWinDirStatModel::Get()->IsScanSettled() && !deleting && !COptions::GroupByCategory ?
+        MF_ENABLED : MF_GRAYED) | (COptions::GroupUnregisteredTypes ? MF_CHECKED : 0),
         ID_VIEW_GROUP_TYPES, Localization::Lookup(IDS_MENU_GROUP_TYPES).c_str());
+    menu.Append(MF_STRING | (CWinDirStatModel::Get()->IsScanSettled() && !deleting ? MF_ENABLED : MF_GRAYED) |
+        (COptions::GroupByCategory ? MF_CHECKED : 0),
+        ID_VIEW_GROUP_CATEGORIES, Localization::Lookup(IDS_MENU_GROUP_CATEGORIES).c_str());
     menu.Append(MF_STRING | aggregateFlags, ID_FILTER_EXCLUDE_ITEM, Localization::Lookup(IDS_MENU_EXCLUDE_ITEM));
-    menu.SetDefaultItem(ID_EXTLIST_SEARCH_EXTENSION);
+    // Double-clicking a category expands it rather than searching
+    if (row == nullptr || !row->IsExpandable()) menu.SetDefaultItem(ID_EXTLIST_SEARCH_EXTENSION);
 
     // Add search bitmap to menu
     if (!m_searchBitmap)
@@ -345,7 +521,7 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
     menu.SetItemInfo(ID_EXTLIST_SEARCH_EXTENSION, &mii, CMenu::ItemLookup::Command);
     if (const UINT id = menu.ShowPopup(TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD, point, this))
     {
-        if (id == ID_VIEW_GROUP_TYPES) GetMainWindow()->RouteCommand(id, CommandCode, nullptr);
+        if (id == ID_VIEW_GROUP_TYPES || id == ID_VIEW_GROUP_CATEGORIES) GetMainWindow()->RouteCommand(id, CommandCode, nullptr);
         else RouteCommand(id, CommandCode, nullptr);
     }
 }
@@ -353,11 +529,31 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
 void CExtensionListControl::OnSearchExtension() const
 {
     const auto* row = GetSelectedRow();
-    if ((row != nullptr && row->IsAggregate()) || CWinDirStatModel::Get()->IsDeleting()) return;
+    auto* model = CWinDirStatModel::Get();
+    if ((row != nullptr && row->IsCatchAllGroup()) || model->IsDeleting()) return;
 
-    const std::wstring_view extension = row == nullptr ? std::wstring_view{} : row->GetExtension();
+    // A single extension, or for a category row every extension the category holds
+    const auto patternFor = [](const std::wstring_view extension)
+    {
+        return extension.empty() ? std::wstring(LR"(^[^\.]+$)") : GlobToRegex(EscapeGlobLiteral(extension)) + L"$";
+    };
+    std::wstring term;
+    if (row != nullptr && row->IsAggregate())
+    {
+        // Group membership is read from the extension data, which a running scan may still change
+        const auto* extensionData = model->GetExtensionData();
+        if (extensionData == nullptr || !model->IsScanSettled()) return;
+        for (const auto& ext : *extensionData | std::views::keys)
+        {
+            if (model->GetGroupKey(ext) != row->GetExtension()) continue;
+            term += (term.empty() ? L"" : L"|") + std::wstring(L"(?:") + patternFor(ext) + L")";
+        }
+        if (term.empty()) return;
+    }
+    else term = patternFor(row == nullptr ? std::wstring_view{} : row->GetExtension());
+
     SearchCriteria criteria{
-        .term = extension.empty() ? LR"(^[^\.]+$)" : GlobToRegex(EscapeGlobLiteral(extension)) + L"$",
+        .term = std::move(term),
         .regex = true,
         .includeFolders = false
     };
