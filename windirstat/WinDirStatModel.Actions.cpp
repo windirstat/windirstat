@@ -1414,7 +1414,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
                 [&](const auto& name) { return _wcsicmp(name.c_str(), distro.name.c_str()) == 0; }); });
         }
 
-        // Finder contexts stay at stable addresses until all workers on their queue have joined.
+        // The last worker on each queue releases its enumeration caches.
         struct QueueContext
         {
             explicit QueueContext(const std::wstring& path) : basic(path) {}
@@ -1422,10 +1422,9 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             FinderNtfsContext ntfs;
             FinderWslContext wsl;
         };
-        std::list<QueueContext> contexts;
         for (auto& [path, queue] : m_queues)
         {
-            auto& context = contexts.emplace_back(path);
+            const auto context = std::make_shared<QueueContext>(path);
             auto* folders = path.empty() ? &folderContexts : nullptr;
 
             // Workers on this queue share one connection and credential scope.
@@ -1433,9 +1432,10 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             const auto remoteSource = remote ? StorageSource::Open(path) : nullptr;
             const unsigned int threads = remote ? std::clamp(COptions::ScanningThreads.Obj(), 1, 4) :
                 FinderMtp::IsPath(path) ? 1 : COptions::ScanningThreads.Obj();
-            queue.StartThreads(threads, [&queue, &context, folders, remoteSource, &wslDisks]
+            queue.StartThreads(threads, [&queue, context, folders, remoteSource, &wslDisks]
             {
-                CItem::ScanItems(&queue, context.ntfs, context.basic, context.wsl, folders, remoteSource, &wslDisks);
+                CItem::ScanItems(&queue, context->ntfs, context->basic, context->wsl,
+                    folders, remoteSource, &wslDisks);
             });
         }
 
@@ -1451,7 +1451,6 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         for (auto& queue : m_queues | std::views::values)
             stopReason = std::max(stopReason, static_cast<StopReason>(queue.WaitForCompletion().value_or(Failed)));
         for (auto& queue : m_queues | std::views::values) queue.JoinThreads();
-        contexts.clear();
 
         // If new scan or closing, complete scan UI cleanup before the old
         // tree is torn down.
