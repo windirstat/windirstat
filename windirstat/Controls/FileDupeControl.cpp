@@ -241,7 +241,8 @@ void CFileDupeControl::AfterDeleteAllItems()
 {
     // Snapshot hashing and warning options before new scan workers start.
     m_sampleLargeFiles = COptions::SampleLargeFiles;
-    m_showCloudWarningOnThisScan = COptions::ShowDupeDetectionCloudLinksWarning;
+    m_showCloudWarningOnThisScan = !CDirStatApp::Get()->GetReportCommand().IsExport() &&
+        COptions::ShowDupeDetectionCloudLinksWarning;
 
     // Clean up support lists
     m_pendingListAdds.clear();

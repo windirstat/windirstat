@@ -48,6 +48,6 @@ private:
     inline static CFileDupeControl* m_singleton = nullptr;
     CItemDupe* m_rootItem = nullptr;
     bool m_sampleLargeFiles = COptions::SampleLargeFiles;
-    std::atomic<bool> m_showCloudWarningOnThisScan{ COptions::ShowDupeDetectionCloudLinksWarning.Obj() };
+    std::atomic<bool> m_showCloudWarningOnThisScan = false;
 
 };
