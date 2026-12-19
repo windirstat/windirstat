@@ -9,6 +9,7 @@ IDS_ALL_FILES=Kaikki tiedostot
 IDS_ANALYTICS_CAPACITY_DISTRIBUTION=Tallennustilan jakauma
 IDS_ANALYTICS_CONFIG=Parametrit
 IDS_ANALYTICS_COST={0}: kustannukset
+IDS_ANALYTICS_FILE_COUNT=Tiedostoja: {0}
 IDS_ANALYTICS_FILE_DISTRIBUTION=Tiedostomäärän jakauma
 IDS_ANALYTICS_NO_STATISTICS=Tilastoja ei ole saatavilla.
 IDS_ANALYTICS_THRESHOLD={0}: kynnysarvo

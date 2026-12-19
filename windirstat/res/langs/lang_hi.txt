@@ -9,6 +9,7 @@ IDS_ALL_FILES=सभी फ़ाइलें
 IDS_ANALYTICS_CAPACITY_DISTRIBUTION=स्टोरेज क्षमता का वितरण
 IDS_ANALYTICS_CONFIG=पैरामीटर
 IDS_ANALYTICS_COST={0} की लागत
+IDS_ANALYTICS_FILE_COUNT=फ़ाइलें: {0}
 IDS_ANALYTICS_FILE_DISTRIBUTION=फ़ाइलों की संख्या का वितरण
 IDS_ANALYTICS_NO_STATISTICS=कोई आँकड़े उपलब्ध नहीं हैं।
 IDS_ANALYTICS_THRESHOLD={0} की सीमा

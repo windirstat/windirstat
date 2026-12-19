@@ -704,7 +704,7 @@ void CStorageAnalyticsView::OnDraw(CDC* pDC)
             DrawText(fontCardLbl, fgMuted, textX, rcCard.top + ScaleForDpi(10), tier.name);
             DrawText(fontCardVal, fgText, textX, rcCard.top + ScaleForDpi(30), FormatSizeSuffixes(tier.totalSize));
             DrawText(fontBody, fgMuted, textX, rcCard.top + ScaleForDpi(53),
-                std::format(L"{} {}", FormatCount(tier.filesCount), Localization::Lookup(IDS_COL_FILES)));
+                Localization::Format(IDS_ANALYTICS_FILE_COUNT, FormatCount(tier.filesCount)));
             DrawText(fontCardVal, tier.accent, textX, rcCard.top + ScaleForDpi(70),
                 formatMonthlyCost(static_cast<double>(tier.totalSize) / scale * tier.costGiB));
         }
