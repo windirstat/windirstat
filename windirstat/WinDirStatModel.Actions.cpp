@@ -1613,34 +1613,35 @@ void CWinDirStatModel::OnRemoveMarkOfTheWebTags()
     }).ShowModal();
 }
 
-static bool HasSampledDuplicateSelection()
+static std::vector<CItemDupe*> GetHardlinkSelection()
 {
-    return std::ranges::any_of(CFileDupeControl::Get()->GetAllSelected<CItemDupe>(true), [](const auto* item)
+    // Preserve visual order and expand groups only when no individual files are selected.
+    const auto rows = CFileDupeControl::Get()->GetAllSelected<CItemDupe>(true);
+    std::vector<CItemDupe*> files;
+    for (auto* row : rows)
     {
-        return item->IsSampled() || (item->GetParent() != nullptr &&
-            static_cast<const CItemDupe*>(item->GetParent())->IsSampled());
-    });
+        if (row->IsSampled()) return {};
+        if (!row->GetLinkedItem()) continue;
+        if (static_cast<CItemDupe*>(row->GetParent())->IsSampled()) return {};
+        files.push_back(row);
+    }
+    if (files.empty())
+        for (auto* row : rows)
+            if (row->GetParent()) files.append_range(row->GetChildren());
+    return files;
 }
 
 void CWinDirStatModel::OnUpdateCreateHardlink(CCmdUI* pCmdUI)
 {
-    // Only allow when focused on duplicate list after scanning has settled
-    if (!IsScanSettled() || !DupeListHasFocus() || HasSampledDuplicateSelection())
-    {
-        return pCmdUI->Enable(false);
-    }
+    if (!IsScanSettled() || !DupeListHasFocus()) return pCmdUI->Enable(false);
+    const auto selected = GetHardlinkSelection();
+    if (selected.size() < 2) return pCmdUI->Enable(false);
 
-    // Get the selected tree list items directly
-    const auto selected = GetSelectedItemsView();
-    if (selected.size() < 2)
-    {
-        return pCmdUI->Enable(false);
-    }
-
-    // Validate all items are on same logical volume
+    // Validate all items are on the same logical volume.
     std::wstring volume;
-    for (const auto* item : selected)
+    for (auto* row : selected)
     {
+        const auto* item = row->GetLinkedItem();
         // Exclude virtual items because hard links require filesystem files.
         if (!item->SupportsFilesystemApis() || !item->IsTypeOrFlag(IT_FILE)) return pCmdUI->Enable(false);
 
@@ -1655,25 +1656,20 @@ void CWinDirStatModel::OnUpdateCreateHardlink(CCmdUI* pCmdUI)
 
 void CWinDirStatModel::OnCreateHardlink()
 {
-    // Require settled duplicate results before using their hash groups.
-    if (!IsScanSettled() || !DupeListHasFocus() || HasSampledDuplicateSelection()) return;
-    const auto selected = GetAllSelected();
+    if (!IsScanSettled() || !DupeListHasFocus()) return;
+
+    // Keep the first selected file in each group as its source.
+    std::unordered_map<const CTreeListItem*, CItem*> sources;
     std::vector<std::pair<CItem*, CItem*>> hardlinks;
-    std::vector<CItem*> targets;
-    // Choose a separate source within each hash group to preserve unrelated file contents.
-    for (const auto& group : CFileDupeControl::Get()->GetDuplicateGroups())
+    std::vector<CItem*> selected, targets;
+    for (auto* row : GetHardlinkSelection())
     {
-        CItem* source = nullptr;
-        for (auto* item : selected)
-        {
-            if (!group.contains(item)) continue;
-            if (source == nullptr) source = item;
-            else
-            {
-                hardlinks.emplace_back(source, item);
-                targets.push_back(item);
-            }
-        }
+        auto* item = row->GetLinkedItem();
+        selected.push_back(item);
+        const auto [source, first] = sources.try_emplace(row->GetParent(), item);
+        if (first) continue;
+        hardlinks.emplace_back(source->second, item);
+        targets.push_back(item);
     }
 
     // Confirm only replacement targets, excluding the source retained in each group.
