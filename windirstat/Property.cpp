@@ -318,7 +318,7 @@ template <> void Setting<WINDOWPLACEMENT>::WritePersistedProperty()
 
 template <> void Setting<std::vector<std::wstring>>::ReadPersistedProperty()
 {
-    m_value = SplitString(GetPersistedSettingStorage().ReadString(m_section, m_entry));
+    m_value = SplitString(GetPersistedSettingStorage().ReadString(m_section, m_entry), wds::chrPipe, false);
 }
 
 template <> void Setting<std::vector<std::wstring>>::WritePersistedProperty()

@@ -312,7 +312,7 @@ struct LaunchOptions
             TrimString(param, wds::chrDoubleQuote);
             TrimString(param, wds::chrBackslash, true);
             if (param.empty()) return false;
-            for (auto& path : SplitString(param))
+            for (auto& path : SplitString(param, wds::chrPipe, false))
             {
                 if (path.empty()) { invalidPath = true; continue; }
                 if (StorageSource::IsPath(path))
@@ -323,10 +323,9 @@ struct LaunchOptions
                 }
                 else if (!FinderMtp::IsPath(path) || !FinderMtp::DoesFileExist(path))
                 {
-                    std::error_code ec;
-                    path += L'\\';
-                    path = std::filesystem::absolute(path, ec).wstring();
-                    if (ec || !FolderExists(path)) { invalidPath = true; continue; }
+                    auto roots = NormalizeScanPaths(path);
+                    if (roots.size() != 1 || !FolderExists(roots.front())) { invalidPath = true; continue; }
+                    path = std::move(roots.front());
                 }
 
                 if (targets.empty()) targets = std::move(path);
