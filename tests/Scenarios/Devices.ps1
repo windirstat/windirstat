@@ -82,6 +82,10 @@ function Test-DisposableFileSystem {
     }
     $rows = Invoke-ScanReport $runner @($volumeRoot) 'volume'
     Assert-Equal ([Convert]::ToUInt32($rows[0].'WinDirStat Attributes', 16) -band 15) 2 'The scan root is a drive'
+    if ($Case.FileSystem -eq 'NTFS') {
+        $index = (Get-FileIdentity $volumeRoot).Id.Split(':')[1]
+        Assert-Equal $rows[0].Index "0x$index" 'The MFT scan reports the same drive identity as a cleanup handle'
+    }
     Assert-ScanSnapshot $rows $snapshot $volumeRoot -Physical
 }
 
