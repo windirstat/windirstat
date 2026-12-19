@@ -61,7 +61,7 @@ private:
 
     std::unique_ptr<CItem> m_item;
     std::wstring m_path;
-    std::wstring m_action;
+    const std::wstring& m_action; // Shared by all events from the static verb table.
     FILETIME m_timestamp;
     ULONGLONG m_fileSize;
     DWORD m_attributes;
