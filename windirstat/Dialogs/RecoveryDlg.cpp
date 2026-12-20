@@ -8,6 +8,10 @@
 #include "RecoveryDlg.h"
 #include "IconHandler.h"
 
+#ifdef NDEBUG
+#pragma optimize("s", on)
+#endif
+
 void RecoveryDlg::ProgressAnimation::DrawItem(LPDRAWITEMSTRUCT item)
 {
     auto target = CDC::Borrow(item->hDC);
