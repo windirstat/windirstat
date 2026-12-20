@@ -110,6 +110,7 @@ public:
     void SetSorting(int sortColumn1, bool ascending1, int sortColumn2, bool ascending2);
     void SetSorting(int sortColumn, bool ascending);
     virtual void SortItems();
+    virtual void OnDescriptionChanged() {}
     virtual bool GetAscendingDefault(int) { return true; }
     int GetItemCount() const noexcept { return static_cast<int>(m_items.size()); }
     void SetOwnsItems(const bool owns) { m_ownsItems = owns; }

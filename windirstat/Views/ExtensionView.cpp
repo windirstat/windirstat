@@ -104,6 +104,7 @@ void CExtensionView::OnSize(UINT /*nType*/, const int cx, const int cy)
     {
         CRect rc(0, 0, cx, cy);
         m_extensionListControl.MoveWindow(rc);
+        m_extensionListControl.FitCategoryColumn();
     }
 }
 

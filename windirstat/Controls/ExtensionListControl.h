@@ -79,6 +79,8 @@ public:
     bool GetAscendingDefault(int subitem) override;
     void Initialize();
     void SetExtensionData(const CExtensionData* ed);
+    void FitCategoryColumn();
+    void OnDescriptionChanged() override;
     void SetRootSize(const ULONGLONG totalBytes) { m_rootSize = totalBytes; }
     ULONGLONG GetRootSize() const { return m_rootSize; }
     void SelectExtension(const std::wstring& ext);
@@ -86,11 +88,13 @@ public:
 
 protected:
     const CListItem* GetSelectedRow() const;
-    void SetGroupExpanded(std::wstring key, bool expanded); // By value: rebuilding deletes the row that owns the name
+    void SetGroupExpanded(const CListItem* row, bool expanded);
     void SelectRow(const std::wstring& key);
     void AppendMembers(std::vector<CWdsListItem*>& items, const CListItem* parent, const SExtensionGroup& group);
     void OnItemContextMenu(CPoint point) override;
 
+    static constexpr UINT_PTR DescriptionTimer = 0x75;
+    bool m_fitPending = false;
     CBitmap m_searchBitmap;
     CExtensionView* m_extensionView;
     ULONGLONG m_rootSize = 0;
@@ -106,6 +110,7 @@ protected:
     void OnLvnItemChanged(NMHDR* pNMHDR, LRESULT* pResult) const;
     void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
     void OnLButtonDown(UINT nFlags, CPoint point);
+    void OnTimer(UINT_PTR id);
     void OnSearchExtension() const;
     void OnExcludeExtension() const;
 };
@@ -119,6 +124,7 @@ inline std::span<const RouteEntry> CExtensionListControl::Routes()
         Route::ReflectNotify<&OnLvnItemChanged>(LVN_ITEMCHANGED),
         Route::Command<&OnSearchExtension>(ID_EXTLIST_SEARCH_EXTENSION),
         Route::Command<&OnExcludeExtension>(ID_FILTER_EXCLUDE_ITEM),
+        Route::Window<&OnTimer>(WM_TIMER),
         Route::Window<&OnKeyDown>(WM_KEYDOWN),
         Route::Window<&OnLButtonDown>(WM_LBUTTONDOWN),
         Route::Window<&OnLButtonDown>(WM_LBUTTONDBLCLK),

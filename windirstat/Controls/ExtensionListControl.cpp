@@ -144,9 +144,9 @@ int CExtensionListControl::CListItem::Compare(const CWdsListItem* baseOther, con
     }
 
     const int result = top->CompareRow(otherTop, subitem);
-    if (result != 0 || !COptions::GroupByCategory) return result;
+    if (result != 0 || !top->IsExpandable() || subitem != m_extensionList->m_sorting.subitem2) return result;
 
-    // Order tied categories by name so that their member rows cannot interleave
+    // Use the label only after both sort columns tie so that member rows cannot interleave.
     int order = _wcsicmp(top->GetLabel().c_str(), otherTop->GetLabel().c_str());
     if (order == 0) order = top->GetLabel().compare(otherTop->GetLabel());
     return order == 0 ? 0 : order < 0 ? -2 : 2;
@@ -160,7 +160,14 @@ int CExtensionListControl::CListItem::CompareRow(const CListItem* other, const i
         case COL_EXT_BYTES: return usignum(m_bytes, other->m_bytes);
         case COL_EXT_EXTENSION: return signum(_wcsicmp(GetLabel().c_str(), other->GetLabel().c_str()));
         case COL_EXT_FILES: return usignum(m_files, other->m_files);
-        case COL_EXT_DESCRIPTION: return signum(_wcsicmp(GetDescription().c_str(), other->GetDescription().c_str()));
+        case COL_EXT_DESCRIPTION:
+        {
+            // Keep pending shell lookups below resolved descriptions in either direction.
+            const auto& left = GetDescription();
+            const auto& right = other->GetDescription();
+            if (left.empty() != right.empty()) return left.empty() ? 2 : -2;
+            return signum(_wcsicmp(left.c_str(), right.c_str()));
+        }
         case COL_EXT_BYTESPERCENT: return signum(GetBytesFraction() - other->GetBytesFraction());
         default: assert(false); return 0;
     }
@@ -223,6 +230,7 @@ void CExtensionListControl::SetExtensionData(const CExtensionData* ed)
 {
     const ScopedRedrawPause lock(this);
     DeleteAllItems();
+    m_fitPending = false;
     if (ed == nullptr)
     {
         m_expandedGroups.clear();
@@ -268,18 +276,42 @@ void CExtensionListControl::SetExtensionData(const CExtensionData* ed)
     InsertListItem(0, items);
     SortItems();
 
-    // Category names and member rows are wider than extensions, so widen (never narrow) the first column to
-    // fit them, up to half the list so that an unusually long extension cannot push the other columns away
-    if (COptions::GroupByCategory && !m_items.empty())
+    m_fitPending = COptions::GroupByCategory && !m_items.empty();
+    FitCategoryColumn();
+}
+
+void CExtensionListControl::FitCategoryColumn()
+{
+    // The initial scan can finish while the splitter still gives the list zero width.
+    if (!m_fitPending) return;
+    const int cap = GetClientRect().Width() / 2;
+    if (cap == 0) return;
+    m_fitPending = false;
+
+    CClientDC dc(this);
+    GdiObjectSelection font(&dc, GetFont());
+    const int initial = GetColumnWidth(COL_EXT_EXTENSION);
+    int width = initial;
+    for (auto* item : m_items)
     {
-        CClientDC dc(this);
-        GdiObjectSelection font(&dc, GetFont());
-        int width = 0;
-        for (auto* item : m_items) width = std::max(width, GetSubItemWidth(item, COL_EXT_EXTENSION, &dc));
-        constexpr int padding = 3;
-        const int wanted = std::min(width + padding, GetClientRect().Width() / 2);
-        if (wanted > GetColumnWidth(COL_EXT_EXTENSION)) SetColumnWidth(COL_EXT_EXTENSION, wanted);
+        if (width >= cap) break;
+        width = std::max(width, 3 + GetSubItemWidth(item, COL_EXT_EXTENSION, &dc));
     }
+    if (width > initial) SetColumnWidth(COL_EXT_EXTENSION, std::min(width, cap));
+}
+
+void CExtensionListControl::OnDescriptionChanged()
+{
+    // Coalesce shell replies for the visible rows into one sort.
+    if (m_sorting.subitem1 == COL_EXT_DESCRIPTION || m_sorting.subitem2 == COL_EXT_DESCRIPTION)
+        SetTimer(DescriptionTimer, 75);
+}
+
+void CExtensionListControl::OnTimer(const UINT_PTR id)
+{
+    if (id != DescriptionTimer) return CListCtrl::OnTimer(id);
+    ::KillTimer(Handle(), DescriptionTimer);
+    if (m_sorting.subitem1 == COL_EXT_DESCRIPTION || m_sorting.subitem2 == COL_EXT_DESCRIPTION) SortItems();
 }
 
 void CExtensionListControl::SelectExtension(const std::wstring& ext)
@@ -316,34 +348,33 @@ void CExtensionListControl::OnLvnDeleteItem(NMHDR* pNMHDR, LRESULT* pResult)
     *pResult = false;
 }
 
-void CExtensionListControl::SetGroupExpanded(std::wstring key, const bool expanded)
+void CExtensionListControl::SetGroupExpanded(const CListItem* row, const bool expanded)
 {
-    auto* model = CWinDirStatModel::Get();
+    const auto& key = row->GetExtension();
+    const auto* model = CWinDirStatModel::Get();
     if (expanded == IsGroupExpanded(key) || !model->IsScanSettled()) return;
-    if (expanded) m_expandedGroups.insert(key);
-    else m_expandedGroups.erase(key);
 
-    // Rebuilding the rows drops the selection, so note which row was selected: a member row of a
-    // category that stays expanded keeps its selection; one that gets hidden passes it to its category
-    const auto* selected = GetSelectedRow();
-    if (selected == nullptr)
+    // Insert or remove just this category's members. The list preserves all surviving row identities.
+    const ScopedRedrawPause lock(this);
+    const auto& group = model->GetExtensionGroups().at(key);
+    const int index = FindListItem(row);
+    if (expanded)
     {
-        SetExtensionData(model->GetExtensionData());
-        return;
+        m_expandedGroups.insert(key);
+        std::vector<CWdsListItem*> members;
+        AppendMembers(members, row, group);
+        std::ranges::stable_sort(members, std::cref(m_sorting));
+        InsertListItem(index + 1, members);
+        m_fitPending = true;
+        FitCategoryColumn();
     }
-    const bool member = selected->GetParentRow() != nullptr;
-    const std::wstring target = member && !IsGroupExpanded(selected->GetParentRow()->GetExtension()) ?
-        selected->GetParentRow()->GetExtension() : selected->GetExtension();
-
-    // Keep the rows in view where they were rather than letting the rebuild scroll to the top
-    const int top = GetTopIndex();
-    SetExtensionData(model->GetExtensionData());
-    if (top > 0 && !m_items.empty())
+    else
     {
-        EnsureVisible(static_cast<int>(m_items.size()) - 1, false);
-        EnsureVisible(std::min(top, static_cast<int>(m_items.size()) - 1), false);
+        m_expandedGroups.erase(key);
+        if (const auto* selected = GetSelectedRow(); selected && selected->GetParentRow() == row) SelectRow(key);
+        RemoveListItem(index + 1, static_cast<int>(group.members.size()));
     }
-    SelectRow(target);
+    RedrawItems(index, index);
 }
 
 void CExtensionListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
@@ -357,7 +388,7 @@ void CExtensionListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
         if (item != nullptr && item->IsExpandable() && item->GetExpanderRect().Contains(CPoint(point.x - column.left, point.y - column.top)))
         {
             SetFocus();
-            SetGroupExpanded(item->GetExtension(), !IsGroupExpanded(item->GetExtension()));
+            SetGroupExpanded(item, !IsGroupExpanded(item->GetExtension()));
             return;
         }
     }
@@ -372,7 +403,7 @@ void CExtensionListControl::OnNMDblclk(NMHDR* pNMHDR, LRESULT* pResult)
     if (pNMListView->iItem == -1) return;
 
     const auto* row = static_cast<const CListItem*>(GetItem(pNMListView->iItem));
-    if (row != nullptr && row->IsExpandable()) SetGroupExpanded(row->GetExtension(), !IsGroupExpanded(row->GetExtension()));
+    if (row != nullptr && row->IsExpandable()) SetGroupExpanded(row, !IsGroupExpanded(row->GetExtension()));
     else OnSearchExtension();
 }
 
@@ -401,7 +432,7 @@ void CExtensionListControl::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /
     if (const auto* row = GetSelectedRow(); row != nullptr && (nChar == VK_RIGHT || nChar == VK_LEFT))
     {
         if (row->IsExpandable() && (nChar == VK_RIGHT) != IsGroupExpanded(row->GetExtension()))
-            return SetGroupExpanded(row->GetExtension(), nChar == VK_RIGHT);
+            return SetGroupExpanded(row, nChar == VK_RIGHT);
         if (const auto* parent = row->GetParentRow(); parent != nullptr && nChar == VK_LEFT)
             return SelectRow(parent->GetExtension());
     }
