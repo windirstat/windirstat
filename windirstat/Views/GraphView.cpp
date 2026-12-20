@@ -224,12 +224,11 @@ bool CGraphView::IsExtensionHighlighted(const CItem* item)
     if (!item->TmiIsLeaf()) return false;
     const auto* model = CWinDirStatModel::Get();
 
-    if (model->IsHighlightGroup())
-    {
-        return item->IsTypeOrFlag(IT_FILE)
-            && model->GetHighlightExtensions().contains(item->GetExtension());
-    }
-    return item->HasExtension(model->GetHighlightExtension());
+    if (const auto* group = model->GetHighlightGroup())
+        return item->IsTypeOrFlag(IT_FILE) && group->members.contains(item->GetExtension());
+
+    const auto& ext = model->GetHighlightExtension();
+    return ext && item->HasExtension(*ext);
 }
 
 const CItem* CGraphView::GetDisplayItem(const CItem* item)

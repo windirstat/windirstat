@@ -318,8 +318,7 @@ void CMainFrame::MoveFocus(const LOGICAL_FOCUS logicalFocus)
 void CMainFrame::UpdatePaneText()
 {
     const auto focus = GetLogicalFocus();
-    std::wstring fileSelectionText = !CWinDirStatModel::Get()->IsScanRunning() ?
-        Localization::Lookup(IDS_IDLEMESSAGE) : wds::strEmpty;
+    std::wstring fileSelectionText;
     ULONGLONG size = MAXULONGLONG;
     bool logicalSize = COptions::TreeMapUseLogical;
 
@@ -366,13 +365,17 @@ void CMainFrame::UpdatePaneText()
             }
 
         }
-        else if (fileSelectionText.empty())
+        else
         {
             const auto* model = CWinDirStatModel::Get();
-            fileSelectionText = model->IsHighlightGroup() ? model->GetHighlightExtension()
-                : wds::chrStar + model->GetHighlightExtension();
+            if (const auto* group = model->GetHighlightGroup()) fileSelectionText = group->label;
+            else if (const auto& ext = model->GetHighlightExtension())
+                fileSelectionText = ext->empty() ? Localization::Lookup(IDS_EXTENSION_MISSING) : wds::chrStar + *ext;
         }
     }
+
+    if (fileSelectionText.empty() && !CWinDirStatModel::Get()->IsScanRunning())
+        fileSelectionText = Localization::Lookup(IDS_IDLEMESSAGE);
 
     // Update selected size
     CClientDC dc(this);
@@ -606,11 +609,7 @@ void CMainFrame::OnViewGroupUnregisteredTypes() const
 {
     if (!CWinDirStatModel::Get()->IsScanSettled() || COptions::GroupByCategory) return;
     COptions::GroupUnregisteredTypes = !COptions::GroupUnregisteredTypes;
-
-    // Recolor extensions so the unregistered group shares one color, then refresh the list and graph
-    CWinDirStatModel::Get()->RebuildExtensionData();
-    GetExtensionView()->OnUpdate(nullptr, MODEL_CHANGE_NONE, nullptr);
-    CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_TREEMAP_STYLE);
+    RegroupExtensions();
 }
 
 void CMainFrame::OnViewGroupByCategory() const
@@ -622,11 +621,10 @@ void CMainFrame::OnViewGroupByCategory() const
 
 void CMainFrame::RegroupExtensions() const
 {
-    // Drop any highlight keyed by the old grouping, recolor so each group shares one
-    // color, then refresh the list and graph
-    CWinDirStatModel::Get()->SetHighlightExtension({});
+    // Recolor the current scan and refresh both views without enumerating files again.
     CWinDirStatModel::Get()->RebuildExtensionData();
     GetExtensionView()->OnUpdate(nullptr, MODEL_CHANGE_NONE, nullptr);
+    CMainFrame::Get()->UpdatePaneText();
     CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_TREEMAP_STYLE);
 }
 

@@ -64,6 +64,7 @@ bool SearchCriteria::Matches(const CItem* item) const
     const bool typeWanted = (includeFiles && item->IsTypeOrFlag(IT_FILE)) ||
         (includeFolders && item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY));
     if (!typeWanted || !MatchesSize(item)) return false;
+    if (!extensions.empty() && !extensions.contains(item->GetExtension())) return false;
 
     if (!term.empty())
     {

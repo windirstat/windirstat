@@ -48,6 +48,15 @@ struct alignas(std::hardware_destructive_interference_size) SExtensionRecord
 //
 using CExtensionData = std::unordered_map<std::wstring, SExtensionRecord>;
 
+struct SExtensionGroup
+{
+    std::wstring label;
+    std::unordered_set<std::wstring> members;
+    SExtensionRecord totals;
+};
+
+using CExtensionGroups = std::unordered_map<std::wstring, SExtensionGroup>;
+
 //
 // Model changes that panes can respond to.
 //
@@ -90,7 +99,8 @@ public:
 
     CExtensionData* GetExtensionData() { return &m_extensionData; }
     SExtensionRecord* GetExtensionDataRecord(const std::wstring& ext);
-    bool IsExtensionRegistered(const std::wstring& ext) const { return m_registeredExtensions.contains(ext); }
+    bool IsExtensionDataReady() const { return m_extensionDataReady && IsRootDone(); }
+    const CExtensionGroups& GetExtensionGroups() const { return m_grouping.groups; }
     ULONGLONG GetRootLogicalSize() const;
 
     void RefreshReparsePointItems() const;
@@ -104,20 +114,13 @@ public:
     CItem* GetZoomItem() const { return m_zoomItem; }
     bool IsZoomed() const { return GetZoomItem() != GetRootItem(); }
 
-    // Key a type-list row uses for an extension: the extension itself, the unregistered
-    // group, or a content category ("Images", "Video", ...) when grouping by category.
-    static constexpr std::wstring_view UnregisteredGroupKey = L"⋯";
-    std::wstring GetGroupKey(const std::wstring& ext) const;
+    // Group keys are independent of their translated labels and never begin with a dot.
+    inline static const std::wstring UnregisteredGroupKey = L"⋯";
+    const std::wstring& GetGroupKey(const std::wstring& ext) const;
 
-    // Reloads the extension to category map from the persisted categories.
-    void RebuildCategories();
-    const std::wstring& GetOtherCategoryName() const noexcept { return m_otherCategoryName; }
-
-    // With group set, ext is a group key and every extension in that group is highlighted
-    void SetHighlightExtension(const std::wstring& ext, bool group = false);
-    const std::wstring& GetHighlightExtension() const noexcept { return m_highlightExtension; }
-    bool IsHighlightGroup() const { return m_highlightGroup; }
-    const std::unordered_set<std::wstring>& GetHighlightExtensions() const { return m_highlightExtensions; }
+    void SetHighlightExtension(std::optional<std::wstring> key);
+    const auto& GetHighlightExtension() const { return m_highlightExtension; }
+    const SExtensionGroup* GetHighlightGroup() const { return m_highlightGroup; }
 
     void UnlinkRoot();
     bool UserDefinedCleanupWorksForItem(const USERDEFINEDCLEANUP* udc, const CItem* item) const;
@@ -131,7 +134,6 @@ public:
     static void OpenItem(const CItem* item, const std::wstring& verb = {});
 
     void RebuildExtensionData();
-    void RebuildRegisteredExtensions();
     bool IsDeleting() const noexcept { return m_deleting; }
     void CancelDeletions(bool abandon);
     void SetZoomItem(CItem* item);
@@ -189,18 +191,28 @@ private:
     bool m_deletionConfirming = false;
     bool m_deleting = false;
 
+    // The UI snapshots the settings before a scan and publishes the completed groups together.
+    struct ExtensionGrouping
+    {
+        CExtensionGroups groups;
+        std::unordered_map<std::wstring, std::wstring> categoryKeys;
+    };
+    static ExtensionGrouping PrepareExtensionGroups();
+    void RebuildRegisteredExtensions();
+    void RebuildExtensionData(ExtensionGrouping& grouping);
+    void PublishExtensionGroups(ExtensionGrouping&& grouping);
+
     static CWinDirStatModel* s_singleton;
 
     std::wstring m_scanPathSpec; // A single scan target or a pipe-separated list of roots
 
     CItem* m_rootItem = nullptr; // The very root item
     CItem* m_zoomItem = nullptr;   // Current "zoom root"
-    std::wstring m_highlightExtension; // Currently highlighted extension
-    bool m_highlightGroup = false; // Highlight every extension of a group (unregistered or category) instead of one
-    std::unordered_set<std::wstring> m_highlightExtensions; // Precomputed group members for the treemap highlight
-    std::unordered_set<std::wstring> m_registeredExtensions; // Snapshot of HKEY_CLASSES_ROOT extensions, rebuilt per scan
-    std::unordered_map<std::wstring, std::wstring> m_extensionCategories; // Extension to category display name
-    std::wstring m_otherCategoryName; // Display name of the group for uncategorized extensions
+    std::optional<std::wstring> m_highlightExtension; // An empty extension selects files without a suffix
+    const SExtensionGroup* m_highlightGroup = nullptr;
+    ExtensionGrouping m_grouping;
+    bool m_extensionDataReady = false;
+    std::unordered_set<std::wstring> m_registeredExtensions; // Snapshot of HKEY_CLASSES_ROOT extensions
 
     std::mutex m_extensionMutex;
     CExtensionData m_extensionData;    // Base for the extension view and cushion colors

@@ -29,8 +29,8 @@ protected:
     class CListItem final : public CWdsListItem
     {
     public:
-        CListItem(CExtensionListControl* list, std::wstring extension, const SExtensionRecord& r, bool aggregate = false,
-            std::wstring description = {});
+        CListItem(CExtensionListControl* list, std::wstring extension, const SExtensionRecord& r,
+            std::wstring label = {}, std::wstring description = {});
         ~CListItem() override = default;
 
         bool DrawSubItem(int subitem, CDC* pdc, CRect rc, UINT state, int* width, int* focusLeft) override;
@@ -41,13 +41,14 @@ protected:
         int Compare(const CWdsListItem* baseOther, int subitem) const override;
 
         // True for a synthetic entry that aggregates several extensions (unregistered types or a category).
-        bool IsAggregate() const { return m_aggregate; }
+        bool IsAggregate() const { return !m_label.empty(); }
+        const std::wstring& GetLabel() const { return IsAggregate() ? m_label : m_extension; }
 
         // True for catch-all groups (unregistered types, the "Other" category) whose members are too many to search.
         bool IsCatchAllGroup() const;
 
         // Category rows expand to list their member extensions as rows beneath them
-        bool IsExpandable() const { return m_aggregate && COptions::GroupByCategory; }
+        bool IsExpandable() const { return IsAggregate() && m_extension != CWinDirStatModel::UnregisteredGroupKey; }
         const CListItem* GetParentRow() const { return m_parent; }
         void SetParentRow(const CListItem* parent) { m_parent = parent; }
         const CRect& GetExpanderRect() const { return m_expanderRect; }
@@ -68,7 +69,7 @@ protected:
         ULONGLONG m_bytes = 0;
         ULONGLONG m_files = 0;
         COLORREF m_color = 0;
-        bool m_aggregate = false;
+        std::wstring m_label;
         const CListItem* m_parent = nullptr; // Category row of a member extension row
         CRect m_expanderRect; // Expander hit area, relative to the first column
     };
@@ -81,13 +82,13 @@ public:
     void SetRootSize(const ULONGLONG totalBytes) { m_rootSize = totalBytes; }
     ULONGLONG GetRootSize() const { return m_rootSize; }
     void SelectExtension(const std::wstring& ext);
-    std::wstring GetSelectedExtension() const;
     bool IsGroupExpanded(const std::wstring& key) const { return m_expandedGroups.contains(key); }
 
 protected:
     const CListItem* GetSelectedRow() const;
     void SetGroupExpanded(std::wstring key, bool expanded); // By value: rebuilding deletes the row that owns the name
-    void SelectRow(const std::function<bool(const CListItem*)>& matches);
+    void SelectRow(const std::wstring& key);
+    void AppendMembers(std::vector<CWdsListItem*>& items, const CListItem* parent, const SExtensionGroup& group);
     void OnItemContextMenu(CPoint point) override;
 
     CBitmap m_searchBitmap;

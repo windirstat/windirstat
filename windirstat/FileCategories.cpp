@@ -121,6 +121,26 @@ namespace FileCategories
         return localized.empty() ? name.substr(prefix.size()) : localized;
     }
 
+    std::vector<std::wstring> Labels(const std::vector<Category>& categories)
+    {
+        // Reserve translated names first. A language change can give a custom category the same label.
+        std::unordered_set<std::wstring> taken{ InvariantLower(DisplayName(OtherKey)) };
+        std::vector<std::wstring> labels(categories.size());
+        for (const bool builtIn : { true, false })
+        {
+            for (const auto [index, category] : std::views::enumerate(categories))
+            {
+                if (category.name.starts_with(L"IDS_CATEGORY_") != builtIn) continue;
+                const auto name = DisplayName(category.name);
+                auto& label = labels[index];
+                label = name;
+                for (int n = 2; !taken.insert(InvariantLower(label)).second; ++n)
+                    label = std::format(L"{} ({})", name, n);
+            }
+        }
+        return labels;
+    }
+
     bool IsValidName(const std::wstring_view name)
     {
         // Names share the type list with extension keys (".jpg") and are persisted as "name=..."
@@ -143,7 +163,7 @@ namespace FileCategories
             if (!token.empty() && token != L".")
             {
                 if (token.front() != L'.') token.insert(0, 1, L'.');
-                _wcslwr_s(token.data(), token.size() + 1);
+                token = InvariantLower(token);
                 if (seen.insert(token).second) extensions.push_back(token);
             }
             token.clear();

@@ -25,7 +25,7 @@ public:
     bool IsShowTypes() const { return m_showTypes; }
     void ShowTypes(bool show);
 
-    void SetHighlightExtension(const std::wstring& ext, bool unregistered = false);
+    void SetHighlightExtension(std::optional<std::wstring> key);
 
     void OnUpdate(CWnd* sender, MODEL_CHANGE change, CItem* item) override;
     void SetSelection();

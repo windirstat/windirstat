@@ -23,7 +23,7 @@ namespace FileCategories
     };
 
     // The string key for the implicit group that holds every uncategorized extension.
-    inline constexpr std::wstring_view OtherKey = L"IDS_CATEGORY_OTHER";
+    inline const std::wstring OtherKey = L"IDS_CATEGORY_OTHER";
 
     const std::vector<Category>& Defaults();
 
@@ -34,6 +34,7 @@ namespace FileCategories
     bool IsDefault(const std::vector<Category>& categories);
 
     std::wstring DisplayName(const std::wstring& name);
+    std::vector<std::wstring> Labels(const std::vector<Category>& categories);
     bool IsValidName(std::wstring_view name);
 
     // Accepts extensions separated by spaces, commas, semicolons or new lines, with or without dots.

@@ -50,6 +50,10 @@ void CWinDirStatModel::ClearScanState()
     GetIconHandler()->ClearAsyncShellInfoQueue();
 
     // Reset extension data
+    m_extensionDataReady = false;
+    m_highlightExtension.reset();
+    m_highlightGroup = nullptr;
+    m_grouping = {};
     m_extensionData.clear();
     m_registeredExtensions.clear();
 
@@ -211,8 +215,7 @@ void CWinDirStatModel::RebuildRegisteredExtensions()
         DWORD length = std::size(name);
         if (classes.EnumKey(i, name, &length) != ERROR_SUCCESS) break;
         if (name[0] != L'.') continue;
-        _wcslwr_s(name, std::size(name));
-        m_registeredExtensions.emplace(name, length);
+        m_registeredExtensions.insert(InvariantLower({ name, length }));
     }
 }
 
@@ -257,52 +260,43 @@ void CWinDirStatModel::RunPendingHeapCleanup()
     m_heapMinPending.store(false, std::memory_order_relaxed);
 }
 
-std::wstring CWinDirStatModel::GetGroupKey(const std::wstring& ext) const
+const std::wstring& CWinDirStatModel::GetGroupKey(const std::wstring& ext) const
 {
+    const auto& [groups, categories] = m_grouping;
+    if (groups.empty()) return ext;
+    if (const auto it = groups.find(UnregisteredGroupKey); it != groups.end())
+        return it->second.members.contains(ext) ? UnregisteredGroupKey : ext;
+
+    const auto it = categories.find(ext);
+    return it == categories.end() ? FileCategories::OtherKey : it->second;
+}
+
+CWinDirStatModel::ExtensionGrouping CWinDirStatModel::PrepareExtensionGroups()
+{
+    ExtensionGrouping grouping;
     if (COptions::GroupByCategory)
     {
-        const auto it = m_extensionCategories.find(ext);
-        return it == m_extensionCategories.end() ? m_otherCategoryName : it->second;
-    }
-    if (COptions::GroupUnregisteredTypes && !ext.empty() && !IsExtensionRegistered(ext))
-        return std::wstring(UnregisteredGroupKey);
-    return ext;
-}
-
-void CWinDirStatModel::RebuildCategories()
-{
-    m_extensionCategories.clear();
-    m_otherCategoryName = FileCategories::DisplayName(std::wstring(FileCategories::OtherKey));
-
-    // Rows are keyed by shown name. Names that only differ in case, or that only collide in another
-    // language or in hand-edited settings, share the first spelling's row, as Other does.
-    const auto folded = [](std::wstring name) { _wcslwr_s(name.data(), name.size() + 1); return name; };
-    std::unordered_map<std::wstring, std::wstring> rowNames{ { folded(m_otherCategoryName), m_otherCategoryName } };
-    for (const auto& category : FileCategories::Load(COptions::FileTypeCategories))
-    {
-        // The settings page rejects duplicate extensions; for hand-edited settings the first category wins
-        std::wstring name = FileCategories::DisplayName(category.name);
-        const std::wstring& row = rowNames.try_emplace(folded(name), name).first->second;
-        for (const auto& extension : category.extensions) m_extensionCategories.try_emplace(extension, row);
-    }
-}
-
-void CWinDirStatModel::SetHighlightExtension(const std::wstring & ext, const bool group)
-{
-    m_highlightExtension = ext;
-    m_highlightGroup = group;
-
-    // Precompute the group's extensions once so the treemap highlight can test each
-    // leaf with a single lock-free lookup instead of a per-leaf registry query
-    m_highlightExtensions.clear();
-    if (group)
-    {
-        for (const auto& key : m_extensionData | std::views::keys)
+        const auto categories = FileCategories::Load(COptions::FileTypeCategories);
+        const auto labels = FileCategories::Labels(categories);
+        for (const auto [index, category] : std::views::enumerate(categories))
         {
-            if (GetGroupKey(key) == ext) m_highlightExtensions.insert(key);
+            grouping.groups[category.name].label = labels[index];
+            for (const auto& ext : category.extensions) grouping.categoryKeys.try_emplace(ext, category.name);
         }
+        grouping.groups[FileCategories::OtherKey].label = FileCategories::DisplayName(FileCategories::OtherKey);
     }
+    else if (COptions::GroupUnregisteredTypes)
+    {
+        grouping.groups[UnregisteredGroupKey].label = UnregisteredGroupKey;
+    }
+    return grouping;
+}
 
+void CWinDirStatModel::SetHighlightExtension(std::optional<std::wstring> key)
+{
+    m_highlightExtension = std::move(key);
+    const auto group = m_highlightExtension ? m_grouping.groups.find(*m_highlightExtension) : m_grouping.groups.end();
+    m_highlightGroup = group == m_grouping.groups.end() ? nullptr : &group->second;
     CMainFrame::Get()->UpdatePaneText();
 }
 
@@ -438,40 +432,66 @@ void CWinDirStatModel::RefreshReparsePointItems() const
 
 void CWinDirStatModel::RebuildExtensionData()
 {
-    // Snapshot the registered extensions and categories up front so all grouping tests below
-    // (and on the UI thread afterwards) are lock-free lookups against immutable maps
-    RebuildRegisteredExtensions();
-    RebuildCategories();
+    auto grouping = PrepareExtensionGroups();
+    RebuildExtensionData(grouping);
+    PublishExtensionGroups(std::move(grouping));
+}
 
-    // Do initial extension information population if necessary
+void CWinDirStatModel::PublishExtensionGroups(ExtensionGrouping&& grouping)
+{
+    m_highlightExtension.reset();
+    m_highlightGroup = nullptr;
+    m_grouping = std::move(grouping);
+    m_extensionDataReady = true;
+}
+
+void CWinDirStatModel::RebuildExtensionData(ExtensionGrouping& grouping)
+{
+    // Imported scans do not accumulate extension statistics during enumeration.
     if (m_extensionData.empty()) GetRootItem()->ExtensionDataProcessChildren();
 
-    // Gather extensions by group key: each extension is its own group unless grouping by
-    // unregistered type or by category is enabled, in which case a group shares one color
-    struct ColorUnit { ULONGLONG bytes = 0; std::vector<SExtensionRecord*> records; };
-    std::unordered_map<std::wstring, ColorUnit> groups;
-    groups.reserve(m_extensionData.size());
-    for (auto& [extension, record] : m_extensionData)
+    auto& groups = grouping.groups;
+    const auto other = groups.find(FileCategories::OtherKey);
+    const auto unregistered = groups.find(UnregisteredGroupKey);
+    if (unregistered != groups.end()) RebuildRegisteredExtensions();
+
+    // Rank individual extensions directly unless they share a color and a row.
+    std::vector<SExtensionRecord*> ranked;
+    ranked.reserve(other == groups.end() ? m_extensionData.size() : groups.size());
+    for (auto& [ext, record] : m_extensionData)
     {
-        auto& unit = groups[GetGroupKey(extension)];
-        unit.bytes += record.GetBytes();
-        unit.records.emplace_back(&record);
+        SExtensionGroup* group = nullptr;
+        if (other != groups.end())
+        {
+            const auto it = grouping.categoryKeys.find(ext);
+            group = it == grouping.categoryKeys.end() ? &other->second : &groups.at(it->second);
+        }
+        else if (unregistered != groups.end() && !ext.empty() && !m_registeredExtensions.contains(ext))
+            group = &unregistered->second;
+
+        if (group == nullptr)
+        {
+            ranked.push_back(&record);
+            continue;
+        }
+
+        const auto files = record.GetFiles();
+        if (files == 0) continue;
+        group->members.insert(ext);
+        group->totals.files.fetch_add(files, std::memory_order_relaxed);
+        group->totals.bytes.fetch_add(record.GetBytes(), std::memory_order_relaxed);
     }
+    for (auto& group : groups | std::views::values)
+        if (!group.members.empty()) ranked.push_back(&group.totals);
 
-    // Rank color groups by total bytes, largest first.
-    std::vector<const ColorUnit*> units;
-    units.reserve(groups.size());
-    for (const auto& unit : groups | std::views::values) units.emplace_back(&unit);
-    std::ranges::sort(units, std::greater{}, &ColorUnit::bytes);
-
+    // Only rank entries with distinct palette colors. All smaller entries share the last color.
     const auto colors = CTreeMap::GetDefaultPalette();
-
-    // Assign palette colors by rank: distinct primary colors first, then the shared fallback
-    for (const auto [rank, unit] : std::views::enumerate(units))
-    {
-        const COLORREF color = colors[std::min(static_cast<size_t>(rank), colors.size() - 1)];
-        for (auto* record : unit->records) record->color = color;
-    }
+    const auto end = ranked.begin() + std::min(ranked.size(), colors.size());
+    std::ranges::partial_sort(ranked, end, std::greater{}, &SExtensionRecord::GetBytes);
+    for (const auto [rank, record] : std::views::enumerate(ranked))
+        record->color = colors[std::min(static_cast<size_t>(rank), colors.size() - 1)];
+    for (const auto& group : groups | std::views::values)
+        for (const auto& ext : group.members) m_extensionData.at(ext).color = group.totals.color;
 }
 
 static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool shell, const bool toTrashBin,

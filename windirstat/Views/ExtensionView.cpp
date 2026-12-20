@@ -24,9 +24,9 @@ void CExtensionView::ShowTypes(const bool show)
     OnUpdate(nullptr, MODEL_CHANGE_NONE, nullptr);
 }
 
-void CExtensionView::SetHighlightExtension(const std::wstring & ext, const bool unregistered)
+void CExtensionView::SetHighlightExtension(std::optional<std::wstring> key)
 {
-    CWinDirStatModel::Get()->SetHighlightExtension(ext, unregistered);
+    CWinDirStatModel::Get()->SetHighlightExtension(std::move(key));
     if (m_extensionListControl.HasFocus())
     {
         NotifyOtherPanes(MODEL_CHANGE_EXTENSION_SELECTION);
@@ -55,7 +55,7 @@ void CExtensionView::OnUpdate(CWnd* /*sender*/, const MODEL_CHANGE change, CItem
     {
     case MODEL_CHANGE_NEW_ROOT:
     case MODEL_CHANGE_NONE:
-        if (IsShowTypes() && CWinDirStatModel::Get()->IsRootDone())
+        if (IsShowTypes() && CWinDirStatModel::Get()->IsExtensionDataReady())
         {
             m_extensionListControl.SetRootSize(CWinDirStatModel::Get()->GetRootLogicalSize());
             m_extensionListControl.SetExtensionData(CWinDirStatModel::Get()->GetExtensionData());
@@ -93,8 +93,7 @@ void CExtensionView::SetSelection()
     for (const auto* item : CFileTreeControl::Get()->GetAllSelected<CItem>())
     {
         if (!item->IsTypeOrFlag(IT_FILE)) continue;
-        const auto ext = item->GetExtension();
-        if (m_extensionListControl.GetSelectedExtension() != ext) m_extensionListControl.SelectExtension(ext);
+        m_extensionListControl.SelectExtension(item->GetExtension());
         return;
     }
 }

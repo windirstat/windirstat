@@ -1377,7 +1377,9 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     }
 
     // Discover WSL disks and start the workers off the UI thread.
-    m_thread = std::jthread([this, items = std::move(items), parents = std::move(parents),
+    m_extensionDataReady = false;
+    m_thread = std::jthread([this, grouping = PrepareExtensionGroups(),
+        items = std::move(items), parents = std::move(parents),
         visualInfo = std::move(visualInfo),
         recalcParents = std::move(recalcParents), affectedWslRoots = std::move(affectedWslRoots),
         requestedWslDisks = std::move(requestedWslDisks), folderContexts = std::move(folderContexts)] () mutable
@@ -1543,7 +1545,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
         // Sorting and other finalization tasks
         CItem::ScanItemsFinalize(GetRootItem());
-        Get()->RebuildExtensionData();
+        RebuildExtensionData(grouping);
 
         // Export partial results too, but return failure for an incomplete scan.
         if (const auto& report = CDirStatApp::Get()->GetReportCommand(); report.IsExport())
@@ -1563,6 +1565,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         {
             CMainFrame::Get()->LockWindowUpdate();
             CFileSearchControl::Get()->GetRootItem()->SetTotals(searchTotals);
+            PublishExtensionGroups(std::move(grouping));
             Get()->NotifyPanes();
             CMainFrame::Get()->SetProgressComplete();
             CMainFrame::Get()->ApplyPaneVisibility(true);

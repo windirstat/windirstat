@@ -23,6 +23,7 @@ struct SearchCriteria
     std::optional<ULONGLONG> physicalMinimum;
     std::optional<ULONGLONG> physicalMaximum;
     std::wstring owner;
+    std::unordered_set<std::wstring> extensions;
     std::optional<std::wregex> termRegex;
     wchar_t regexInitial = 0;
 
