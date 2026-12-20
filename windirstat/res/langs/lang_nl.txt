@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} staat al in de categorie {}. Een ex
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Extensies (gescheiden door spaties):
 IDS_PAGE_CATEGORIES_GROUP=Bestandstypen &groeperen op categorie
 IDS_PAGE_CATEGORIES_HINT=Bestandstypen die in geen enkele categorie staan, worden weergegeven als Overige.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Voer alleen de laatste extensie in. {} bevat meer dan één punt.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Categorienamen moeten uniek zijn, mogen niet Overige zijn, mogen niet met een punt beginnen en mogen geen | of = bevatten.
 IDS_PAGE_CATEGORIES_NAME=&Naam:
 IDS_PAGE_CATEGORIES_NEW=Nieuwe categorie

@@ -19,20 +19,18 @@ void CPageCategories::InitializePage()
     LoadBinds(CheckboxBindings);
     m_categories = FileCategories::Load(COptions::FileTypeCategories);
     FillList(0);
+}
 
-    // A running scan reads the categories while it totals extensions, so they are not edited during one
-    if (CWinDirStatModel::Get()->IsScanRunning())
-    {
-        for (const UINT id : { IDC_CATEGORY_GROUP, IDC_CATEGORY_LIST, IDC_CATEGORY_ADD, IDC_CATEGORY_REMOVE,
-            IDC_CATEGORY_RESET, IDC_CATEGORY_NAME, IDC_CATEGORY_EXTENSIONS }) GetDlgItem(id).EnableWindow(FALSE);
-        m_locked = true;
-    }
+void CPageCategories::OnTimer(const UINT_PTR id)
+{
+    if (id != ScanTimer || CWinDirStatModel::Get()->IsScanRunning()) return;
+    ::KillTimer(Handle(), ScanTimer);
+    RefreshControls();
 }
 
 void CPageCategories::FillList(const int selection)
 {
-    m_list.ResetContent();
-    for (const auto& category : m_categories) m_list.AddString(FileCategories::DisplayName(category.name));
+    UpdateListLabels();
     SelectCategory(m_categories.empty() ? -1 : std::clamp(selection, 0, static_cast<int>(m_categories.size()) - 1));
 }
 
@@ -50,7 +48,7 @@ void CPageCategories::CurrentToDialog()
     SetText(IDC_CATEGORY_NAME, HasCurrent() ? FileCategories::DisplayName(m_categories[m_current].name) : L"");
     SetText(IDC_CATEGORY_EXTENSIONS, HasCurrent() ?
         FileCategories::FormatExtensions(m_categories[m_current].extensions) : L"");
-    UpdateControlStatus();
+    RefreshControls();
 }
 
 // Edits notify on each change, but a multiline edit does not notify for programmatic text, so the
@@ -75,22 +73,24 @@ void CPageCategories::DialogToCurrent()
     category.extensions = FileCategories::ParseExtensions(GetText(IDC_CATEGORY_EXTENSIONS));
 }
 
-void CPageCategories::UpdateListRow()
+void CPageCategories::UpdateListLabels()
 {
-    if (!HasCurrent()) return;
-
     const ScopedValue updating(m_updating, true);
-    m_list.DeleteString(m_current);
-    m_list.InsertString(m_current, FileCategories::DisplayName(m_categories[m_current].name));
-    m_list.SetCurSel(m_current);
+    m_list.ResetContent();
+    for (const auto& label : FileCategories::Labels(m_categories)) m_list.AddString(label);
+    if (HasCurrent()) m_list.SetCurSel(m_current);
 }
 
-void CPageCategories::UpdateControlStatus()
+void CPageCategories::RefreshControls()
 {
-    if (m_locked) return;
+    const bool editable = !CWinDirStatModel::Get()->IsScanRunning();
+    if (!editable) SetTimer(ScanTimer, 100);
 
     // An empty list would be saved like the defaults, so the last category cannot be removed
     const std::pair<UINT, bool> states[] = {
+        { IDC_CATEGORY_GROUP, true },
+        { IDC_CATEGORY_LIST, true },
+        { IDC_CATEGORY_ADD, true },
         { IDC_CATEGORY_REMOVE, HasCurrent() && m_categories.size() > 1 },
         { IDC_CATEGORY_NAME, HasCurrent() },
         { IDC_CATEGORY_EXTENSIONS, HasCurrent() },
@@ -98,8 +98,8 @@ void CPageCategories::UpdateControlStatus()
     for (const auto& [id, enabled] : states)
     {
         // Disabling the focused button would leave the keyboard without a focus target
-        if (!enabled && ::GetFocus() == GetDlgItem(id).Handle()) m_list.SetFocus();
-        GetDlgItem(id).EnableWindow(enabled);
+        if (editable && !enabled && ::GetFocus() == GetDlgItem(id).Handle()) m_list.SetFocus();
+        GetDlgItem(id).EnableWindow(editable && enabled);
     }
 }
 
@@ -117,8 +117,8 @@ void CPageCategories::OnNameChange()
     if (m_updating || !HasCurrent()) return;
 
     DialogToCurrent();
-    UpdateListRow();
-    UpdateControlStatus();
+    UpdateListLabels();
+    RefreshControls();
     SetModified();
 }
 
@@ -127,7 +127,7 @@ void CPageCategories::OnExtensionsChange()
     if (m_updating || !HasCurrent()) return;
 
     DialogToCurrent();
-    UpdateControlStatus();
+    RefreshControls();
     SetModified();
 }
 
@@ -138,7 +138,7 @@ std::wstring CPageCategories::UniqueNewName() const
     {
         return std::ranges::any_of(m_categories, [&](const auto& category)
         {
-            return _wcsicmp(FileCategories::DisplayName(category.name).c_str(), name.c_str()) == 0;
+            return InvariantLower(FileCategories::DisplayName(category.name)) == InvariantLower(name);
         });
     };
 
@@ -176,23 +176,25 @@ void CPageCategories::OnReset()
 
 std::optional<CPropertyPage::ValidationError> CPageCategories::PrepareSettings()
 {
-    if (m_locked) return {};
     DialogToCurrent();
+    const auto checkboxes = ReadBinds(CheckboxBindings).value();
+    auto entries = FileCategories::Save(m_categories);
+    if (entries == COptions::FileTypeCategories.Obj() && !checkboxes[0].Changed()) return {};
+    if (CWinDirStatModel::Get()->IsScanRunning())
+        return ValidationError{ m_list.Handle(), Localization::Lookup(IDS_SCANNING) };
 
-    // Names must stay distinguishable from each other and from the implicit Other group, and each
-    // extension can belong to one category so that every file has exactly one place in the list
-    std::wstring other = FileCategories::DisplayName(std::wstring(FileCategories::OtherKey));
-    _wcslwr_s(other.data(), other.size() + 1);
+    // Keep custom names that became ambiguous after a language change, but reject new collisions.
+    const auto saved = FileCategories::Load(COptions::FileTypeCategories);
+    const auto labels = FileCategories::Labels(m_categories);
     std::unordered_set<std::wstring> names;
     std::unordered_map<std::wstring, size_t> owners;
     for (const auto [index, category] : std::views::enumerate(m_categories))
     {
-        // The shown name is checked too, since a typed key such as IDS_CATEGORY_ shows as something else
-        std::wstring display = FileCategories::DisplayName(category.name);
-        const bool valid = FileCategories::IsValidName(category.name) && FileCategories::IsValidName(display);
-        _wcslwr_s(display.data(), display.size() + 1);
-
-        if (!valid || display == other || !names.insert(display).second)
+        const auto display = FileCategories::DisplayName(category.name);
+        const bool collision = labels[index] != display &&
+            !std::ranges::contains(saved, category.name, &FileCategories::Category::name);
+        if (!FileCategories::IsValidName(category.name) || !FileCategories::IsValidName(display) ||
+            !names.insert(InvariantLower(category.name)).second || collision)
         {
             SelectCategory(static_cast<int>(index));
             return ValidationError{ m_name.Handle(), Localization::Lookup(IDS_PAGE_CATEGORIES_INVALID_NAME) };
@@ -200,20 +202,23 @@ std::optional<CPropertyPage::ValidationError> CPageCategories::PrepareSettings()
 
         for (const auto& extension : category.extensions)
         {
+            // Files are classified by the suffix after the last dot.
+            if (extension.find(L'.', 1) != extension.npos)
+            {
+                SelectCategory(static_cast<int>(index));
+                return ValidationError{ m_extensions.Handle(), Localization::Format(
+                    IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs, extension) };
+            }
+
             const auto [owner, inserted] = owners.try_emplace(extension, static_cast<size_t>(index));
             if (inserted) continue;
 
             SelectCategory(static_cast<int>(index));
             return ValidationError{ m_extensions.Handle(), Localization::Format(
                 IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss, extension,
-                FileCategories::DisplayName(m_categories[owner->second].name)) };
+                labels[owner->second]) };
         }
     }
-
-    auto checkboxes = ReadBinds(CheckboxBindings).value();
-    auto entries = FileCategories::Save(m_categories);
-    const bool categoriesChanged = entries != COptions::FileTypeCategories.Obj();
-    if (!categoriesChanged && !checkboxes[0].Changed()) return {};
 
     StageBinds(checkboxes);
     Stage(COptions::FileTypeCategories, std::move(entries));

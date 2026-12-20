@@ -232,10 +232,11 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} je že v kategoriji {}. Končnica l
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Končnice (ločene s presledki):
 IDS_PAGE_CATEGORIES_GROUP=&Združi vrste datotek po kategoriji
 IDS_PAGE_CATEGORIES_HINT=Vrste datotek, ki niso v nobeni kategoriji, so prikazane kot Drugo.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Vnesite samo zadnjo končnico. Vrednost {} vsebuje več kot eno piko.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Imena kategorij morajo biti edinstvena, ne smejo biti Drugo, ne smejo se začeti s piko in ne smejo vsebovati | ali =.
 IDS_PAGE_CATEGORIES_NAME=&Ime:
 IDS_PAGE_CATEGORIES_NEW=Nova kategorija
-IDS_PAGE_CATEGORIES_RESET=&Ponastavi na privzeto
+IDS_PAGE_CATEGORIES_RESET=Po&nastavi na privzeto
 IDS_PAGE_CATEGORIES_TITLE=Kategorije
 IDS_PAGE_CLEANUPS_ASK=&Zahtevaj potrditev
 IDS_PAGE_CLEANUPS_COMMAND_LINE=U&kazna vrstica

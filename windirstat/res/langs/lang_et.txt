@@ -229,9 +229,10 @@ IDS_PAGE_ADVANCED_THREADS=Ajamite lõimed
 IDS_PAGE_ADVANCED_TITLE=Täiustatud
 IDS_PAGE_ADVANCED_USE_PRIVILEGES=Kasutage varundamise ja taastamise õigusi
 IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} on juba kategoorias {}. Laiend saab kuuluda ainult ühte kategooriasse.
-IDS_PAGE_CATEGORIES_EXTENSIONS=&Laiendid (tühikutega eraldatud):
-IDS_PAGE_CATEGORIES_GROUP=&Rühmita failitüübid kategooria järgi
+IDS_PAGE_CATEGORIES_EXTENSIONS=L&aiendid (tühikutega eraldatud):
+IDS_PAGE_CATEGORIES_GROUP=Rühmita &failitüübid kategooria järgi
 IDS_PAGE_CATEGORIES_HINT=Failitüübid, mis ei kuulu ühtegi kategooriasse, kuvatakse kui Muu.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Sisestage ainult viimane faililaiend. {} sisaldab mitut punkti.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Kategooriate nimed peavad olema unikaalsed, ei tohi olla Muu, ei tohi alata punktiga ega sisaldada | ega =.
 IDS_PAGE_CATEGORIES_NAME=&Nimi:
 IDS_PAGE_CATEGORIES_NEW=Uus kategooria

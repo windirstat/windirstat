@@ -30,8 +30,9 @@ protected:
     void SelectCategory(int index);
     void CurrentToDialog();
     void DialogToCurrent();
-    void UpdateListRow();
-    void UpdateControlStatus();
+    void UpdateListLabels();
+    void OnTimer(UINT_PTR id);
+    void RefreshControls() override;
     std::wstring UniqueNewName() const;
 
     static constexpr std::array CheckboxBindings
@@ -42,7 +43,7 @@ protected:
     std::vector<FileCategories::Category> m_categories;
     int m_current = -1;
     bool m_updating = false;
-    bool m_locked = false; // Read-only while a scan is running
+    static constexpr UINT_PTR ScanTimer = 1;
 
     CListBox m_list;
     CEdit m_name;
@@ -65,6 +66,7 @@ inline std::span<const RouteEntry> CPageCategories::Routes()
 {
     static constexpr std::array entries
     {
+        Route::Window<&OnTimer>(WM_TIMER),
         Route::Control<&OnGroupChanged>(BN_CLICKED, IDC_CATEGORY_GROUP),
         Route::Control<&OnListSelChange>(LBN_SELCHANGE, IDC_CATEGORY_LIST),
         Route::Control<&OnNameChange>(EN_CHANGE, IDC_CATEGORY_NAME),

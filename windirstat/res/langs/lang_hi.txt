@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} पहले से श्रेण
 IDS_PAGE_CATEGORIES_EXTENSIONS=एक्सटेंशन (रिक्त स्थान से अलग) (&E):
 IDS_PAGE_CATEGORIES_GROUP=फ़ाइल प्रकारों को श्रेणी के अनुसार समूह में दिखाएँ (&G)
 IDS_PAGE_CATEGORIES_HINT=जो फ़ाइल प्रकार किसी श्रेणी में नहीं हैं, वे अन्य के रूप में दिखाए जाते हैं।
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=केवल अंतिम एक्सटेंशन दर्ज करें। {} में एक से अधिक बिंदु हैं।
 IDS_PAGE_CATEGORIES_INVALID_NAME=श्रेणी के नाम अद्वितीय होने चाहिए, अन्य नहीं हो सकते, बिंदु से शुरू नहीं हो सकते और उनमें | या = नहीं हो सकता।
 IDS_PAGE_CATEGORIES_NAME=नाम (&N):
 IDS_PAGE_CATEGORIES_NEW=नई श्रेणी

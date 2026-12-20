@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} уже входит в катего
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Расширения (через пробел):
 IDS_PAGE_CATEGORIES_GROUP=&Группировать типы файлов по категориям
 IDS_PAGE_CATEGORIES_HINT=Типы файлов, не входящие ни в одну категорию, отображаются как «Прочее».
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Введите только последнее расширение. В значении {} несколько точек.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Названия категорий должны быть уникальными, не могут быть «Прочее», не могут начинаться с точки и содержать | или =.
 IDS_PAGE_CATEGORIES_NAME=&Название:
 IDS_PAGE_CATEGORIES_NEW=Новая категория

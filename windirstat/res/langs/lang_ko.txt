@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={}은(는) 이미 {} 범주에 있습�
 IDS_PAGE_CATEGORIES_EXTENSIONS=확장자(공백으로 구분)(&E):
 IDS_PAGE_CATEGORIES_GROUP=파일 유형을 범주별로 그룹화(&G)
 IDS_PAGE_CATEGORIES_HINT=어떤 범주에도 속하지 않는 파일 유형은 기타로 표시됩니다.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=마지막 확장자만 입력하세요. {}에 마침표가 두 개 이상 있습니다.
 IDS_PAGE_CATEGORIES_INVALID_NAME=범주 이름은 고유해야 하며 기타일 수 없고, 마침표로 시작하거나 | 또는 =를 포함할 수 없습니다.
 IDS_PAGE_CATEGORIES_NAME=이름(&N):
 IDS_PAGE_CATEGORIES_NEW=새 범주

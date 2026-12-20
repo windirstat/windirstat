@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} jest już w kategorii {}. Rozszerze
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Rozszerzenia (oddzielone spacjami):
 IDS_PAGE_CATEGORIES_GROUP=&Grupuj typy plików według kategorii
 IDS_PAGE_CATEGORIES_HINT=Typy plików, które nie należą do żadnej kategorii, są wyświetlane jako Inne.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Wprowadź tylko ostatnie rozszerzenie. Wartość {} zawiera więcej niż jedną kropkę.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Nazwy kategorii muszą być unikatowe, nie mogą brzmieć Inne, nie mogą zaczynać się kropką ani zawierać | lub =.
 IDS_PAGE_CATEGORIES_NAME=&Nazwa:
 IDS_PAGE_CATEGORIES_NEW=Nowa kategoria

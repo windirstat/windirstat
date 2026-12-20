@@ -618,6 +618,7 @@ public:
     virtual void BeforeApply() {}
     virtual void CommitApply() { OnOK(); }
     virtual void AfterApply() {}
+    virtual void RefreshControls() {}
     void SetModified(bool bChanged = true);
     void OnOK() override {}        // a page does not end its own dialog
     void OnCancel() override {}

@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} はすでにカテゴリ {} に含�
 IDS_PAGE_CATEGORIES_EXTENSIONS=拡張子 (スペース区切り)(&E):
 IDS_PAGE_CATEGORIES_GROUP=ファイルの種類をカテゴリ別にグループ化(&G)
 IDS_PAGE_CATEGORIES_HINT=どのカテゴリにも含まれないファイルの種類は「その他」として表示されます。
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=最後の拡張子だけを入力してください。{} にはピリオドが複数含まれています。
 IDS_PAGE_CATEGORIES_INVALID_NAME=カテゴリ名は一意である必要があり、「その他」にすることはできません。また、ピリオドで始めることや | または = を含めることはできません。
 IDS_PAGE_CATEGORIES_NAME=名前(&N):
 IDS_PAGE_CATEGORIES_NEW=新しいカテゴリ

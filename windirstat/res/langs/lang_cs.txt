@@ -229,13 +229,14 @@ IDS_PAGE_ADVANCED_THREADS=&Vlákna na jednotku
 IDS_PAGE_ADVANCED_TITLE=Upřesnit
 IDS_PAGE_ADVANCED_USE_PRIVILEGES=Používat oprávnění &k zálohování a obnovení
 IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} už je v kategorii {}. Přípona může patřit jen do jedné kategorie.
-IDS_PAGE_CATEGORIES_EXTENSIONS=&Přípony (oddělené mezerami):
+IDS_PAGE_CATEGORIES_EXTENSIONS=Přípony (oddělené &mezerami):
 IDS_PAGE_CATEGORIES_GROUP=&Seskupit typy souborů podle kategorie
 IDS_PAGE_CATEGORIES_HINT=Typy souborů, které nejsou v žádné kategorii, se zobrazují jako Ostatní.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Zadejte pouze poslední příponu. Hodnota {} obsahuje více teček.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Názvy kategorií musí být jedinečné, nesmí znít Ostatní, nesmí začínat tečkou a nesmí obsahovat | ani =.
 IDS_PAGE_CATEGORIES_NAME=&Název:
 IDS_PAGE_CATEGORIES_NEW=Nová kategorie
-IDS_PAGE_CATEGORIES_RESET=&Obnovit výchozí
+IDS_PAGE_CATEGORIES_RESET=Obnovit &výchozí
 IDS_PAGE_CATEGORIES_TITLE=Kategorie
 IDS_PAGE_CLEANUPS_ASK=Vyž&adovat potvrzení
 IDS_PAGE_CLEANUPS_COMMAND_LINE=Příkazový &řádek

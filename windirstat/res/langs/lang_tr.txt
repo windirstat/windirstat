@@ -229,9 +229,10 @@ IDS_PAGE_ADVANCED_THREADS=&Sürücü başına iş parçacığı sayısı
 IDS_PAGE_ADVANCED_TITLE=Gelişmiş
 IDS_PAGE_ADVANCED_USE_PRIVILEGES=&Yedekleme / Geri Yükleme Ayrıcalıklarını Kullanın
 IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} zaten {} kategorisinde. Bir uzantı yalnızca bir kategoriye ait olabilir.
-IDS_PAGE_CATEGORIES_EXTENSIONS=&Uzantılar (boşlukla ayrılmış):
+IDS_PAGE_CATEGORIES_EXTENSIONS=U&zantılar (boşlukla ayrılmış):
 IDS_PAGE_CATEGORIES_GROUP=Dosya türlerini kategoriye göre &grupla
 IDS_PAGE_CATEGORIES_HINT=Hiçbir kategoride olmayan dosya türleri Diğer olarak gösterilir.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Yalnızca son uzantıyı girin. {} birden fazla nokta içeriyor.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Kategori adları benzersiz olmalı, Diğer olamaz, nokta ile başlayamaz ve | veya = içeremez.
 IDS_PAGE_CATEGORIES_NAME=&Ad:
 IDS_PAGE_CATEGORIES_NEW=Yeni Kategori

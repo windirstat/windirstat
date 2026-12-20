@@ -232,10 +232,11 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} on jo luokassa {}. Pääte voi kuul
 IDS_PAGE_CATEGORIES_EXTENSIONS=Päätteet (&välilyönneillä erotettuina):
 IDS_PAGE_CATEGORIES_GROUP=&Ryhmittele tiedostotyypit luokittain
 IDS_PAGE_CATEGORIES_HINT=Tiedostotyypit, jotka eivät kuulu mihinkään luokkaan, näytetään kohdassa Muut.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Anna vain viimeinen tiedostopääte. {} sisältää useita pisteitä.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Luokkien nimien on oltava yksilöllisiä, ne eivät voi olla Muut, eivät voi alkaa pisteellä eivätkä voi sisältää merkkejä | tai =.
 IDS_PAGE_CATEGORIES_NAME=&Nimi:
 IDS_PAGE_CATEGORIES_NEW=Uusi luokka
-IDS_PAGE_CATEGORIES_RESET=&Palauta oletukset
+IDS_PAGE_CATEGORIES_RESET=Pa&lauta oletukset
 IDS_PAGE_CATEGORIES_TITLE=Luokat
 IDS_PAGE_CLEANUPS_ASK=Kysy &varmistus
 IDS_PAGE_CLEANUPS_COMMAND_LINE=Ko&mento

@@ -232,8 +232,9 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} er allerede i kategorien {}. En fil
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Filendelser (adskilt med mellemrum):
 IDS_PAGE_CATEGORIES_GROUP=&Gruppér filtyper efter kategori
 IDS_PAGE_CATEGORIES_HINT=Filtyper, der ikke er i nogen kategori, vises som Andet.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Angiv kun den sidste filendelse. {} indeholder mere end ét punktum.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Kategorinavne skal være unikke, må ikke være Andet, må ikke starte med punktum og må ikke indeholde | eller =.
-IDS_PAGE_CATEGORIES_NAME=N&avn:
+IDS_PAGE_CATEGORIES_NAME=Na&vn:
 IDS_PAGE_CATEGORIES_NEW=Ny kategori
 IDS_PAGE_CATEGORIES_RESET=&Nulstil til standard
 IDS_PAGE_CATEGORIES_TITLE=Kategorier

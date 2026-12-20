@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} est déjà dans la catégorie {}. U
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Extensions (séparées par des espaces) :
 IDS_PAGE_CATEGORIES_GROUP=&Regrouper les types de fichiers par catégorie
 IDS_PAGE_CATEGORIES_HINT=Les types de fichiers qui ne sont dans aucune catégorie sont affichés sous Autres.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Saisissez uniquement la dernière extension. {} contient plusieurs points.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Les noms de catégorie doivent être uniques, ne peuvent pas être Autres, ne peuvent pas commencer par un point et ne peuvent pas contenir | ou =.
 IDS_PAGE_CATEGORIES_NAME=&Nom :
 IDS_PAGE_CATEGORIES_NEW=Nouvelle catégorie

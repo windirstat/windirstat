@@ -149,7 +149,7 @@ IDS_MENU_GRAPH_PRESET_FLAT=&Flat
 IDS_MENU_GRAPH_PRESET_HIGH_CONTRAST=&Høy kontrast
 IDS_MENU_GRAPH_PRESET_PASTEL=&Pastell
 IDS_MENU_GRAPH_PRESETS=&Fargeforvalg
-IDS_MENU_GROUP_CATEGORIES=Grupper typer &etter kategori
+IDS_MENU_GROUP_CATEGORIES=Grupper typer &basert på kategori
 IDS_MENU_GROUP_TYPES=&Grupper uregistrerte typer
 IDS_MENU_HELP_ABOUT=&Om WinDirStat...
 IDS_MENU_HELP_REPORT=&Rapporter forbedring på GitHub...
@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} er allerede i kategorien {}. En fil
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Filendelser (adskilt med mellomrom):
 IDS_PAGE_CATEGORIES_GROUP=&Grupper filtyper etter kategori
 IDS_PAGE_CATEGORIES_HINT=Filtyper som ikke er i noen kategori, vises som Annet.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Skriv inn bare den siste filendelsen. {} inneholder mer enn ett punktum.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Kategorinavn må være unike, kan ikke være Annet, kan ikke starte med punktum og kan ikke inneholde | eller =.
 IDS_PAGE_CATEGORIES_NAME=&Navn:
 IDS_PAGE_CATEGORIES_NEW=Ny kategori

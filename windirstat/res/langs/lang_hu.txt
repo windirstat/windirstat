@@ -232,10 +232,11 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss=A(z) {} már a(z) {} kategóriában va
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Kiterjesztések (szóközzel elválasztva):
 IDS_PAGE_CATEGORIES_GROUP=Fájltípusok &csoportosítása kategória szerint
 IDS_PAGE_CATEGORIES_HINT=Azok a fájltípusok, amelyek egyik kategóriában sem szerepelnek, az Egyéb alatt jelennek meg.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Csak az utolsó kiterjesztést adja meg. A(z) {} több pontot tartalmaz.
 IDS_PAGE_CATEGORIES_INVALID_NAME=A kategórianeveknek egyedinek kell lenniük, nem lehetnek Egyéb, nem kezdődhetnek ponttal, és nem tartalmazhatnak | vagy = karaktert.
 IDS_PAGE_CATEGORIES_NAME=&Név:
 IDS_PAGE_CATEGORIES_NEW=Új kategória
-IDS_PAGE_CATEGORIES_RESET=&Alapértelmezések visszaállítása
+IDS_PAGE_CATEGORIES_RESET=Alapértelmezések &visszaállítása
 IDS_PAGE_CATEGORIES_TITLE=Kategóriák
 IDS_PAGE_CLEANUPS_ASK=Megerősítést ké&r
 IDS_PAGE_CLEANUPS_COMMAND_LINE=Paran&cssor

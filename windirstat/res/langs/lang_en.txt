@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} is already in the category {}. An e
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Extensions (separated by spaces):
 IDS_PAGE_CATEGORIES_GROUP=&Group file types by category
 IDS_PAGE_CATEGORIES_HINT=File types that are not in any category are shown as Other.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Enter only the final extension. {} contains more than one period.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Category names must be unique, cannot be Other, cannot start with a period, and cannot contain | or =.
 IDS_PAGE_CATEGORIES_NAME=&Name:
 IDS_PAGE_CATEGORIES_NEW=New Category

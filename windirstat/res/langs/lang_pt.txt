@@ -230,8 +230,9 @@ IDS_PAGE_ADVANCED_TITLE=Avançado
 IDS_PAGE_ADVANCED_USE_PRIVILEGES=Use privilégios de backup e restauração
 IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} já está na categoria {}. Uma extensão só pode pertencer a uma categoria.
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Extensões (separadas por espaços):
-IDS_PAGE_CATEGORIES_GROUP=&Agrupar tipos de arquivo por categoria
+IDS_PAGE_CATEGORIES_GROUP=A&grupar tipos de arquivo por categoria
 IDS_PAGE_CATEGORIES_HINT=Os tipos de arquivo que não estão em nenhuma categoria são exibidos como Outros.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Insira apenas a última extensão. {} contém mais de um ponto.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Os nomes das categorias devem ser exclusivos, não podem ser Outros, não podem começar com ponto e não podem conter | ou =.
 IDS_PAGE_CATEGORIES_NAME=&Nome:
 IDS_PAGE_CATEGORIES_NEW=Nova categoria

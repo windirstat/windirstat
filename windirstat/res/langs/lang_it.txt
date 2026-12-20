@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} è già nella categoria {}. Un'este
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Estensioni (separate da spazi):
 IDS_PAGE_CATEGORIES_GROUP=Raggruppa &tipi di file per categoria
 IDS_PAGE_CATEGORIES_HINT=I tipi di file che non appartengono ad alcuna categoria vengono visualizzati in Altro.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Immettere solo l'ultima estensione. {} contiene più di un punto.
 IDS_PAGE_CATEGORIES_INVALID_NAME=I nomi delle categorie devono essere univoci, non possono essere Altro, non possono iniziare con un punto e non possono contenere | o =.
 IDS_PAGE_CATEGORIES_NAME=&Nome:
 IDS_PAGE_CATEGORIES_NEW=Nuova categoria

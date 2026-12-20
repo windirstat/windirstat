@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} ist bereits in der Kategorie {}. Ei
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Dateiendungen (durch Leerzeichen getrennt):
 IDS_PAGE_CATEGORIES_GROUP=Dateitypen nach Kategorie &gruppieren
 IDS_PAGE_CATEGORIES_HINT=Dateitypen, die keiner Kategorie angehören, werden unter Sonstige angezeigt.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Geben Sie nur die letzte Dateiendung ein. {} enthält mehr als einen Punkt.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Kategorienamen müssen eindeutig sein, dürfen nicht Sonstige lauten, nicht mit einem Punkt beginnen und weder | noch = enthalten.
 IDS_PAGE_CATEGORIES_NAME=&Name:
 IDS_PAGE_CATEGORIES_NEW=Neue Kategorie

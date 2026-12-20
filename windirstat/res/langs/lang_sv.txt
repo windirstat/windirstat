@@ -232,6 +232,7 @@ IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss={} finns redan i kategorin {}. Ett fil
 IDS_PAGE_CATEGORIES_EXTENSIONS=&Filnamnstillägg (avgränsade med blanksteg):
 IDS_PAGE_CATEGORIES_GROUP=&Gruppera filtyper efter kategori
 IDS_PAGE_CATEGORIES_HINT=Filtyper som inte finns i någon kategori visas som Övrigt.
+IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs=Ange bara det sista filtillägget. {} innehåller fler än en punkt.
 IDS_PAGE_CATEGORIES_INVALID_NAME=Kategorinamn måste vara unika, får inte vara Övrigt, får inte börja med en punkt och får inte innehålla | eller =.
 IDS_PAGE_CATEGORIES_NAME=&Namn:
 IDS_PAGE_CATEGORIES_NEW=Ny kategori
