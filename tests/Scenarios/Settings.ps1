@@ -267,6 +267,15 @@ function Test-CategoryGrouping {
         'Turning grouping off persists on exit'
 }
 
+function Get-CategoryWarning {
+    param([object] $App, [IntPtr] $Settings)
+    [void][TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($Settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    $dialog = Get-ValidationDialog $App $Settings
+    $text = [TestDesktop]::Children($dialog) | ForEach-Object { [TestDesktop]::ControlText($_) }
+    Close-AppDialog $dialog -ButtonName 'OK'
+    return $text -join ' '
+}
+
 function Test-CategoryEditor {
     param($Context, $Case)
     $root = $Context.Fixture
@@ -282,27 +291,36 @@ function Test-CategoryEditor {
     Assert-True (-not [TestDesktop]::IsWindowEnabled((Get-DialogControl $settings 'IDC_CATEGORY_RESET'))) `
         'Reset is unavailable while the defaults are unchanged'
 
+    # An earlier edit must not redirect the correction to the existing owner in a later row.
+    $name = Get-DialogControl $settings 'IDC_CATEGORY_NAME'
+    $extensions = Get-DialogControl $settings 'IDC_CATEGORY_EXTENSIONS'
+    $original = [TestDesktop]::ControlText($extensions)
+    [TestDesktop]::SetText($extensions, 'jpg mp4')
+    $message = Get-CategoryWarning $app $settings
+    Assert-True ($message -match '\.mp4.*Video') 'The duplicate extension warning names the saved owner'
+    Assert-Equal ([TestDesktop]::ControlText($name)) 'Images' 'The edited category stays selected'
+    [TestDesktop]::SetText($extensions, $original)
+    [TestDesktop]::SetText($name, 'Video')
+    Get-CategoryWarning $app $settings | Out-Null
+    Assert-Equal ([TestDesktop]::ControlText($extensions)) $original 'A duplicate name keeps the renamed row selected'
+    [TestDesktop]::SetText($name, 'Images')
+
     [void][TestDesktop]::Message((Get-DialogControl $settings 'IDC_CATEGORY_ADD'), 0x00F5)
     Assert-Equal ([TestDesktop]::Message($list, 0x018B).ToInt32()) ($defaultCount + 1) 'Adding creates a category'
-    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_NAME'), 'Mysteries')
-    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_EXTENSIONS'), 'zzq, *.JPG')
+    [TestDesktop]::SetText($name, 'Mysteries')
+    [TestDesktop]::SetText($extensions, 'zzq, *.JPG')
     Set-DialogCheck $settings 'IDC_CATEGORY_GROUP' $true
 
     # An extension that another category already holds is rejected before anything is applied
-    [void][TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
-    $errorDialog = Get-ValidationDialog $app $settings
+    Get-CategoryWarning $app $settings | Out-Null
     Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -notmatch 'Mysteries') `
         'A rejected edit leaves the persisted categories untouched'
-    Close-AppDialog $errorDialog -ButtonName 'OK'
-    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_EXTENSIONS'), '*.tar.gz')
-    [void][TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
-    $errorDialog = Get-ValidationDialog $app $settings
-    $message = [TestDesktop]::Children($errorDialog) | ForEach-Object { [TestDesktop]::ControlText($_) }
-    Assert-True (($message -join ' ').Contains('.tar.gz')) 'The editor identifies an unsupported compound extension'
-    Close-AppDialog $errorDialog -ButtonName 'OK'
+    [TestDesktop]::SetText($extensions, '*.tar.gz')
+    $message = Get-CategoryWarning $app $settings
+    Assert-True ($message.Contains('.tar.gz')) 'The editor identifies an unsupported compound extension'
 
     New-TestFile (Join-Path $root 'added.mp3') 512 | Out-Null
-    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_EXTENSIONS'), 'zzq é')
+    [TestDesktop]::SetText($extensions, 'zzq é')
     Close-AppDialog $settings 1
     Wait-Until { 'Mysteries' -in (Get-ExtensionRows $app) } 'Applying regroups the loaded results without a rescan' |
         Out-Null
@@ -336,11 +354,9 @@ function Test-CategoryEditor {
     # A name that another category already uses is rejected, regardless of case
     [void][TestDesktop]::Message((Get-DialogControl $settings 'IDC_CATEGORY_ADD'), 0x00F5)
     [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_NAME'), 'VIDEO')
-    [void][TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
-    $errorDialog = Get-ValidationDialog $app $settings
+    Get-CategoryWarning $app $settings | Out-Null
     Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -notmatch 'Pictures') `
         'A rejected duplicate name leaves the rename and removal unapplied'
-    Close-AppDialog $errorDialog -ButtonName 'OK'
     [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_NAME'), 'Clips')
     Close-AppDialog $settings 1
     Wait-Until {

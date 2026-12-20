@@ -94,7 +94,7 @@ void CPageCategories::RefreshControls()
         { IDC_CATEGORY_REMOVE, HasCurrent() && m_categories.size() > 1 },
         { IDC_CATEGORY_NAME, HasCurrent() },
         { IDC_CATEGORY_EXTENSIONS, HasCurrent() },
-        { IDC_CATEGORY_RESET, !FileCategories::IsDefault(m_categories) } };
+        { IDC_CATEGORY_RESET, m_categories != FileCategories::Defaults() } };
     for (const auto& [id, enabled] : states)
     {
         // Disabling the focused button would leave the keyboard without a focus target
@@ -186,17 +186,18 @@ std::optional<CPropertyPage::ValidationError> CPageCategories::PrepareSettings()
     // Keep custom names that became ambiguous after a language change, but reject new collisions.
     const auto saved = FileCategories::Load(COptions::FileTypeCategories);
     const auto labels = FileCategories::Labels(m_categories);
-    std::unordered_set<std::wstring> names;
-    std::unordered_map<std::wstring, size_t> owners;
-    for (const auto [index, category] : std::views::enumerate(m_categories))
+    std::unordered_map<std::wstring, int> names, owners;
+    for (int index = 0; std::cmp_less(index, m_categories.size()); ++index)
     {
+        const auto& category = m_categories[index];
+        const auto [name, unique] = names.try_emplace(InvariantLower(category.name), index);
         const auto display = FileCategories::DisplayName(category.name);
         const bool collision = labels[index] != display &&
             !std::ranges::contains(saved, category.name, &FileCategories::Category::name);
-        if (!FileCategories::IsValidName(category.name) || !FileCategories::IsValidName(display) ||
-            !names.insert(InvariantLower(category.name)).second || collision)
+        if (!unique || collision || !FileCategories::IsValidName(category.name) || !FileCategories::IsValidName(display))
         {
-            SelectCategory(static_cast<int>(index));
+            // A rename can precede the original category in the list. Leave the edit selected.
+            SelectCategory(!unique && std::ranges::contains(saved, category) ? name->second : index);
             return ValidationError{ m_name.Handle(), Localization::Lookup(IDS_PAGE_CATEGORIES_INVALID_NAME) };
         }
 
@@ -205,18 +206,20 @@ std::optional<CPropertyPage::ValidationError> CPageCategories::PrepareSettings()
             // Files are classified by the suffix after the last dot.
             if (extension.find(L'.', 1) != extension.npos)
             {
-                SelectCategory(static_cast<int>(index));
+                SelectCategory(index);
                 return ValidationError{ m_extensions.Handle(), Localization::Format(
                     IDS_PAGE_CATEGORIES_INVALID_EXTENSIONs, extension) };
             }
 
-            const auto [owner, inserted] = owners.try_emplace(extension, static_cast<size_t>(index));
+            const auto [owner, inserted] = owners.try_emplace(extension, index);
             if (inserted) continue;
 
-            SelectCategory(static_cast<int>(index));
+            // Report the saved owner even when the new assignment is higher in the list.
+            const auto original = std::ranges::find(saved, category.name, &FileCategories::Category::name);
+            const bool retained = original != saved.end() && std::ranges::contains(original->extensions, extension);
+            SelectCategory(retained ? owner->second : index);
             return ValidationError{ m_extensions.Handle(), Localization::Format(
-                IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss, extension,
-                labels[owner->second]) };
+                IDS_PAGE_CATEGORIES_DUPLICATE_EXTENSIONss, extension, labels[retained ? index : owner->second]) };
         }
     }
 

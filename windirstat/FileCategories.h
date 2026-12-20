@@ -20,6 +20,8 @@ namespace FileCategories
         // language until the user renames them; other names are shown as typed.
         std::wstring name;
         std::vector<std::wstring> extensions; // Lowercase, with the leading dot
+
+        bool operator==(const Category&) const = default;
     };
 
     // The string key for the implicit group that holds every uncategorized extension.
@@ -31,7 +33,6 @@ namespace FileCategories
     // so users who never customize categories receive improved defaults in later versions.
     std::vector<Category> Load(const std::vector<std::wstring>& entries);
     std::vector<std::wstring> Save(const std::vector<Category>& categories);
-    bool IsDefault(const std::vector<Category>& categories);
 
     std::wstring DisplayName(const std::wstring& name);
     std::vector<std::wstring> Labels(const std::vector<Category>& categories);

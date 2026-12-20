@@ -93,22 +93,13 @@ namespace FileCategories
 
     std::vector<std::wstring> Save(const std::vector<Category>& categories)
     {
-        if (IsDefault(categories)) return {};
+        if (categories == Defaults()) return {};
 
         std::vector<std::wstring> entries;
         entries.reserve(categories.size());
         for (const auto& category : categories)
             entries.push_back(category.name + L"=" + FormatExtensions(category.extensions));
         return entries;
-    }
-
-    bool IsDefault(const std::vector<Category>& categories)
-    {
-        const auto& defaults = Defaults();
-        return std::ranges::equal(categories, defaults, [](const Category& a, const Category& b)
-        {
-            return a.name == b.name && a.extensions == b.extensions;
-        });
     }
 
     std::wstring DisplayName(const std::wstring& name)
