@@ -6,6 +6,7 @@
 
 #include "pch.h"
 #include "FileTreeView.h"
+#include "FileCategories.h"
 #include "TreeMapView.h"
 #include "FileTopControl.h"
 #include "FileSearchControl.h"
@@ -49,6 +50,10 @@ void CWinDirStatModel::ClearScanState()
     GetIconHandler()->ClearAsyncShellInfoQueue();
 
     // Reset extension data
+    m_extensionDataReady = false;
+    m_highlightExtension.reset();
+    m_highlightGroup = nullptr;
+    m_grouping = {};
     m_extensionData.clear();
     m_registeredExtensions.clear();
 
@@ -210,8 +215,7 @@ void CWinDirStatModel::RebuildRegisteredExtensions()
         DWORD length = std::size(name);
         if (classes.EnumKey(i, name, &length) != ERROR_SUCCESS) break;
         if (name[0] != L'.') continue;
-        _wcslwr_s(name, std::size(name));
-        m_registeredExtensions.emplace(name, length);
+        m_registeredExtensions.insert(InvariantLower({ name, length }));
     }
 }
 
@@ -256,22 +260,43 @@ void CWinDirStatModel::RunPendingHeapCleanup()
     m_heapMinPending.store(false, std::memory_order_relaxed);
 }
 
-void CWinDirStatModel::SetHighlightExtension(const std::wstring & ext, const bool unregistered)
+const std::wstring& CWinDirStatModel::GetGroupKey(const std::wstring& ext) const
 {
-    m_highlightExtension = ext;
-    m_highlightUnregistered = unregistered;
+    const auto& [groups, categories] = m_grouping;
+    if (groups.empty()) return ext;
+    if (const auto it = groups.find(UnregisteredGroupKey); it != groups.end())
+        return it->second.members.contains(ext) ? UnregisteredGroupKey : ext;
 
-    // Precompute the unregistered extensions once so the treemap highlight can test each
-    // leaf with a single lock-free lookup instead of a per-leaf registry query
-    m_highlightExtensions.clear();
-    if (unregistered)
+    const auto it = categories.find(ext);
+    return it == categories.end() ? FileCategories::OtherKey : it->second;
+}
+
+CWinDirStatModel::ExtensionGrouping CWinDirStatModel::PrepareExtensionGroups()
+{
+    ExtensionGrouping grouping;
+    if (COptions::GroupByCategory)
     {
-        for (const auto& key : m_extensionData | std::views::keys)
+        const auto categories = FileCategories::Load(COptions::FileTypeCategories);
+        const auto labels = FileCategories::Labels(categories);
+        for (const auto [index, category] : std::views::enumerate(categories))
         {
-            if (!key.empty() && !IsExtensionRegistered(key)) m_highlightExtensions.insert(key);
+            grouping.groups[category.name].label = labels[index];
+            for (const auto& ext : category.extensions) grouping.categoryKeys.try_emplace(ext, category.name);
         }
+        grouping.groups[FileCategories::OtherKey].label = FileCategories::DisplayName(FileCategories::OtherKey);
     }
+    else if (COptions::GroupUnregisteredTypes)
+    {
+        grouping.groups[UnregisteredGroupKey].label = UnregisteredGroupKey;
+    }
+    return grouping;
+}
 
+void CWinDirStatModel::SetHighlightExtension(std::optional<std::wstring> key)
+{
+    m_highlightExtension = std::move(key);
+    const auto group = m_highlightExtension ? m_grouping.groups.find(*m_highlightExtension) : m_grouping.groups.end();
+    m_highlightGroup = group == m_grouping.groups.end() ? nullptr : &group->second;
     CMainFrame::Get()->UpdatePaneText();
 }
 
@@ -378,46 +403,66 @@ void CWinDirStatModel::OpenItem(const CItem* item, const std::wstring & verb)
 
 void CWinDirStatModel::RebuildExtensionData()
 {
-    // Snapshot the registered extensions up front so all registration tests below (and on
-    // the UI thread afterwards) are lock-free lookups against an immutable set
-    RebuildRegisteredExtensions();
+    auto grouping = PrepareExtensionGroups();
+    RebuildExtensionData(grouping);
+    PublishExtensionGroups(std::move(grouping));
+}
 
-    // Do initial extension information population if necessary
+void CWinDirStatModel::PublishExtensionGroups(ExtensionGrouping&& grouping)
+{
+    m_highlightExtension.reset();
+    m_highlightGroup = nullptr;
+    m_grouping = std::move(grouping);
+    m_extensionDataReady = true;
+}
+
+void CWinDirStatModel::RebuildExtensionData(ExtensionGrouping& grouping)
+{
+    // Imported scans do not accumulate extension statistics during enumeration.
     if (m_extensionData.empty()) GetRootItem()->ExtensionDataProcessChildren();
 
-    // Each registered extension is colored on its own; when grouping is enabled the
-    // unregistered extensions are gathered so the whole group can share one color
-    const bool group = COptions::GroupUnregisteredTypes;
-    std::vector<std::pair<ULONGLONG, SExtensionRecord*>> units;
-    std::vector<SExtensionRecord*> unregistered;
-    ULONGLONG unregisteredBytes = 0;
-    if (!group) units.reserve(m_extensionData.size());
-    for (auto& [extension, record] : m_extensionData)
+    auto& groups = grouping.groups;
+    const auto other = groups.find(FileCategories::OtherKey);
+    const auto unregistered = groups.find(UnregisteredGroupKey);
+    if (unregistered != groups.end()) RebuildRegisteredExtensions();
+
+    // Rank individual extensions directly unless they share a color and a row.
+    std::vector<SExtensionRecord*> ranked;
+    ranked.reserve(other == groups.end() ? m_extensionData.size() : groups.size());
+    for (auto& [ext, record] : m_extensionData)
     {
-        if (group && !extension.empty() && !IsExtensionRegistered(extension))
+        SExtensionGroup* group = nullptr;
+        if (other != groups.end())
         {
-            unregistered.emplace_back(&record);
-            unregisteredBytes += record.GetBytes();
+            const auto it = grouping.categoryKeys.find(ext);
+            group = it == grouping.categoryKeys.end() ? &other->second : &groups.at(it->second);
         }
-        else units.emplace_back(record.GetBytes(), &record);
+        else if (unregistered != groups.end() && !ext.empty() && !m_registeredExtensions.contains(ext))
+            group = &unregistered->second;
+
+        if (group == nullptr)
+        {
+            ranked.push_back(&record);
+            continue;
+        }
+
+        const auto files = record.GetFiles();
+        if (files == 0) continue;
+        group->members.insert(ext);
+        group->totals.files.fetch_add(files, std::memory_order_relaxed);
+        group->totals.bytes.fetch_add(record.GetBytes(), std::memory_order_relaxed);
     }
-    if (!unregistered.empty()) units.emplace_back(unregisteredBytes, nullptr);
+    for (auto& group : groups | std::views::values)
+        if (!group.members.empty()) ranked.push_back(&group.totals);
 
-    // Rank color groups by total bytes, largest first.
-    std::ranges::sort(units, std::greater{}, &std::pair<ULONGLONG, SExtensionRecord*>::first);
-
+    // Only rank entries with distinct palette colors. All smaller entries share the last color.
     const auto colors = CTreeMap::GetDefaultPalette();
-
-    // Assign palette colors by rank: distinct primary colors first, then the shared fallback
-    for (const auto [rank, unit] : std::views::enumerate(units))
-    {
-        const COLORREF color = colors[std::min(static_cast<size_t>(rank), colors.size() - 1)];
-        if (unit.second) unit.second->color = color;
-        else
-        {
-            for (auto* record : unregistered) record->color = color;
-        }
-    }
+    const auto end = ranked.begin() + std::min(ranked.size(), colors.size());
+    std::ranges::partial_sort(ranked, end, std::greater{}, &SExtensionRecord::GetBytes);
+    for (const auto [rank, record] : std::views::enumerate(ranked))
+        record->color = colors[std::min(static_cast<size_t>(rank), colors.size() - 1)];
+    for (const auto& group : groups | std::views::values)
+        for (const auto& ext : group.members) m_extensionData.at(ext).color = group.totals.color;
 }
 
 static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool shell, const bool toTrashBin,

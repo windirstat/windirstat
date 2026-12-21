@@ -88,6 +88,19 @@ public:
     int  DeleteString(const UINT i) { return static_cast<int>(SendNativeMessage(LB_DELETESTRING, static_cast<WPARAM>(i))); }
     int  GetCurSel() const { return static_cast<int>(SendNativeMessage(LB_GETCURSEL)); }
     int  SetCurSel(const int i) { return static_cast<int>(SendNativeMessage(LB_SETCURSEL, static_cast<WPARAM>(i))); }
+    void ResetContent() { SendNativeMessage(LB_RESETCONTENT); }
+
+    // Size the rows of an owner-drawn list box to its font, as a plain list box does
+    void FitItemHeight()
+    {
+        CClientDC dc(this);
+        const GdiObjectSelection font(&dc, GetFont());
+        if (const auto metrics = dc.GetTextMetrics())
+            SendNativeMessage(LB_SETITEMHEIGHT, 0, std::clamp(metrics->tmHeight + metrics->tmExternalLeading, 1L, 255L));
+    }
+
+    // Used by owner-drawn list boxes (LBS_OWNERDRAWFIXED) so the selection stays readable in dark mode
+    void DrawItem(LPDRAWITEMSTRUCT pdis) override;
 };
 
 class CProgressCtrl : public CWnd

@@ -67,6 +67,7 @@ constexpr wchar_t AsciiLower(const wchar_t value) noexcept
 void ReplaceString(std::wstring& subject, std::wstring_view search, std::wstring_view replace);
 std::wstring& TrimString(std::wstring& s, wchar_t c = L' ', bool endOnly = false) noexcept;
 std::wstring MakeLower(std::wstring lower);
+std::wstring InvariantLower(std::wstring_view text);
 std::wstring JoinString(const std::vector<std::wstring>& items, WCHAR delim = wds::chrPipe);
 std::vector<std::wstring> SplitString(std::wstring_view text, WCHAR delim = wds::chrPipe, bool trim = true);
 std::wstring QuoteArgument(std::wstring_view argument);

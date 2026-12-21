@@ -267,6 +267,10 @@ bool CPropertySheet::ApplyPages(const UINT command)
     UpdateApplyButton();
     for (const auto& page : m_pages) if (page->Handle() != nullptr) page->AfterApply();
     OnApplied(command);
+
+    // Apply can start a scan while the sheet stays open. Refresh after all effects have run.
+    if (command == ID_APPLY_NOW)
+        for (const auto& page : m_pages) if (page->Handle()) page->RefreshControls();
     return true;
 }
 

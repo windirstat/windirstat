@@ -771,13 +771,15 @@ std::wstring_view CItem::GetNameView(const bool stripDrivePrefix) const noexcept
 
 bool CItem::HasExtension(const std::wstring_view extension) const noexcept
 {
-    if (extension.empty() || !IsTypeOrFlag(IT_FILE)) return false;
+    if (!IsTypeOrFlag(IT_FILE)) return false;
 
     const auto name = GetNameView();
+    if (extension.empty()) return !name.contains(L'.');
     if (extension.size() > name.size()) return false;
 
     const auto suffix = name.substr(name.size() - extension.size());
-    return _wcsnicmp(suffix.data(), extension.data(), extension.size()) == 0;
+    const int length = static_cast<int>(extension.size());
+    return CompareStringOrdinal(suffix.data(), length, extension.data(), length, TRUE) == CSTR_EQUAL;
 }
 
 std::wstring CItem::GetExtension() const
@@ -786,9 +788,7 @@ std::wstring CItem::GetExtension() const
     const auto name = GetNameView();
     const auto dot = name.rfind(L'.');
     if (dot == name.npos) return {};
-    std::wstring extension(name.substr(dot));
-    _wcslwr_s(extension.data(), extension.size() + 1);
-    return extension;
+    return InvariantLower(name.substr(dot));
 }
 
 std::wstring CItem::GetPath() const

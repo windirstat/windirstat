@@ -10,6 +10,7 @@
 #include "FileTreeView.h"
 #include "ExtensionView.h"
 #include "PageAdvanced.h"
+#include "PageCategories.h"
 #include "PageFiltering.h"
 #include "PageCleanups.h"
 #include "PageFileTree.h"
@@ -62,6 +63,7 @@ bool CSettingsSheet::ShowSettings(const int initialPage, const bool refreshOnFil
     sheet.AddPage<CPageFiltering>(refreshOnFilteringChange); // index 1
     sheet.AddPage<CPageFileTree>();
     sheet.AddPage<CPageTreeMap>();
+    sheet.AddPage<CPageCategories>();
     sheet.AddPage<CPagePermissions>();
     sheet.AddPage<CPageCleanups>();
     sheet.AddPage<CPagePrompts>();

@@ -48,6 +48,15 @@ struct alignas(std::hardware_destructive_interference_size) SExtensionRecord
 //
 using CExtensionData = std::unordered_map<std::wstring, SExtensionRecord>;
 
+struct SExtensionGroup
+{
+    std::wstring label;
+    std::unordered_set<std::wstring> members;
+    SExtensionRecord totals;
+};
+
+using CExtensionGroups = std::unordered_map<std::wstring, SExtensionGroup>;
+
 //
 // Model changes that panes can respond to.
 //
@@ -90,7 +99,8 @@ public:
 
     CExtensionData* GetExtensionData() { return &m_extensionData; }
     SExtensionRecord* GetExtensionDataRecord(const std::wstring& ext);
-    bool IsExtensionRegistered(const std::wstring& ext) const { return m_registeredExtensions.contains(ext); }
+    bool IsExtensionDataReady() const { return m_extensionDataReady && IsRootDone(); }
+    const CExtensionGroups& GetExtensionGroups() const { return m_grouping.groups; }
     ULONGLONG GetRootLogicalSize() const;
 
     bool HasRootItem() const { return m_rootItem != nullptr; }
@@ -102,10 +112,13 @@ public:
     CItem* GetZoomItem() const { return m_zoomItem; }
     bool IsZoomed() const { return GetZoomItem() != GetRootItem(); }
 
-    void SetHighlightExtension(const std::wstring& ext, bool unregistered = false);
-    const std::wstring& GetHighlightExtension() const noexcept { return m_highlightExtension; }
-    bool IsHighlightUnregistered() const { return m_highlightUnregistered; }
-    const std::unordered_set<std::wstring>& GetHighlightExtensions() const { return m_highlightExtensions; }
+    // Group keys are independent of their translated labels and never begin with a dot.
+    inline static const std::wstring UnregisteredGroupKey = L"⋯";
+    const std::wstring& GetGroupKey(const std::wstring& ext) const;
+
+    void SetHighlightExtension(std::optional<std::wstring> key);
+    const auto& GetHighlightExtension() const { return m_highlightExtension; }
+    const SExtensionGroup* GetHighlightGroup() const { return m_highlightGroup; }
 
     void UnlinkRoot();
     bool UserDefinedCleanupWorksForItem(const USERDEFINEDCLEANUP* udc, const CItem* item) const;
@@ -119,7 +132,6 @@ public:
     static void OpenItem(const CItem* item, const std::wstring& verb = {});
 
     void RebuildExtensionData();
-    void RebuildRegisteredExtensions();
     bool IsDeleting() const noexcept { return m_deleting; }
     void CancelDeletions(bool abandon);
     void SetZoomItem(CItem* item);
@@ -177,16 +189,28 @@ private:
     bool m_deletionConfirming = false;
     bool m_deleting = false;
 
+    // The UI snapshots the settings before a scan and publishes the completed groups together.
+    struct ExtensionGrouping
+    {
+        CExtensionGroups groups;
+        std::unordered_map<std::wstring, std::wstring> categoryKeys;
+    };
+    static ExtensionGrouping PrepareExtensionGroups();
+    void RebuildRegisteredExtensions();
+    void RebuildExtensionData(ExtensionGrouping& grouping);
+    void PublishExtensionGroups(ExtensionGrouping&& grouping);
+
     static CWinDirStatModel* s_singleton;
 
     std::wstring m_scanPathSpec; // A single scan target or a pipe-separated list of roots
 
     CItem* m_rootItem = nullptr; // The very root item
     CItem* m_zoomItem = nullptr;   // Current "zoom root"
-    std::wstring m_highlightExtension; // Currently highlighted extension
-    bool m_highlightUnregistered = false; // Highlight all unregistered extensions instead of one
-    std::unordered_set<std::wstring> m_highlightExtensions; // Precomputed unregistered set for the treemap highlight
-    std::unordered_set<std::wstring> m_registeredExtensions; // Snapshot of HKEY_CLASSES_ROOT extensions, rebuilt per scan
+    std::optional<std::wstring> m_highlightExtension; // An empty extension selects files without a suffix
+    const SExtensionGroup* m_highlightGroup = nullptr;
+    ExtensionGrouping m_grouping;
+    bool m_extensionDataReady = false;
+    std::unordered_set<std::wstring> m_registeredExtensions; // Snapshot of HKEY_CLASSES_ROOT extensions
 
     std::mutex m_extensionMutex;
     CExtensionData m_extensionData;    // Base for the extension view and cushion colors

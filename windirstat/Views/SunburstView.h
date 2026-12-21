@@ -37,10 +37,9 @@ protected:
     CSunburst m_sunburst;
     std::vector<const CItem*> m_extensionOutlineItems;
     std::vector<const CItem*> m_selectionOutlineItems;
-    std::wstring m_cachedHighlightExtension;
+    std::optional<std::wstring> m_cachedHighlightExtension;
     ULONGLONG m_hitRemainderSize = 0;
     bool m_hoveringRemainder = false;
-    bool m_cachedHighlightUnregistered = false;
     bool m_extensionOutlineItemsValid = false;
 
     void ClearExtensionHighlightCache();

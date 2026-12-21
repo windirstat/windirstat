@@ -7,6 +7,45 @@
 #include "pch.h"
 
 // -----------------------------------------------------------------------------
+//  Owner-drawn list box
+// -----------------------------------------------------------------------------
+void CListBox::DrawItem(const LPDRAWITEMSTRUCT pdis)
+{
+    // The list box expects its device context back unchanged
+    const ScopedDcState saved(pdis->hDC);
+    auto dc = CDC::Borrow(pdis->hDC);
+    const bool selected = (pdis->itemState & ODS_SELECTED) != 0;
+    const bool disabled = (pdis->itemState & ODS_DISABLED) != 0;
+    dc.FillSolidRect(pdis->rcItem, DarkMode::Color(selected && !disabled ?
+        DarkMode::ColorRole::Selection : DarkMode::ColorRole::Window));
+
+    if (pdis->itemID != static_cast<UINT>(-1))
+    {
+        const int length = static_cast<int>(SendNativeMessage(LB_GETTEXTLEN, pdis->itemID));
+        if (length > 0)
+        {
+            std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+            const auto copied = SendNativeMessage(LB_GETTEXT, pdis->itemID, text.data());
+            if (copied == LB_ERR) return;
+            text.resize(static_cast<size_t>(copied));
+
+            dc.SetBkMode(TRANSPARENT);
+            dc.SetTextColor(DarkMode::Color(disabled ? DarkMode::ColorRole::DisabledText :
+                selected ? DarkMode::ColorRole::SelectionText : DarkMode::ColorRole::WindowText));
+            CRect rc(pdis->rcItem);
+            rc.left += 2;
+            rc.right -= 2;
+            dc.DrawText(text, &rc, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        }
+    }
+
+    if ((pdis->itemState & ODS_FOCUS) != 0 && (pdis->itemState & ODS_NOFOCUSRECT) == 0)
+    {
+        dc.DrawFocusRect(pdis->rcItem);
+    }
+}
+
+// -----------------------------------------------------------------------------
 //  List selection
 // -----------------------------------------------------------------------------
 std::span<const RouteEntry> CListCtrl::Routes()

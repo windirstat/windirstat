@@ -63,9 +63,7 @@ void CSunburstView::DrawHighlightExtension(CDC* pDC)
 {
     const CWinDirStatModel* model = CWinDirStatModel::Get();
     const auto& extension = model->GetHighlightExtension();
-    if (const bool unregistered = model->IsHighlightUnregistered();
-        !m_extensionOutlineItemsValid || extension != m_cachedHighlightExtension ||
-        unregistered != m_cachedHighlightUnregistered)
+    if (!m_extensionOutlineItemsValid || extension != m_cachedHighlightExtension)
     {
         m_extensionOutlineItems.clear();
         m_sunburst.VisitItems([&](const CItem* item)
@@ -73,7 +71,6 @@ void CSunburstView::DrawHighlightExtension(CDC* pDC)
             if (IsExtensionHighlighted(item)) m_extensionOutlineItems.push_back(item);
         });
         m_cachedHighlightExtension = extension;
-        m_cachedHighlightUnregistered = unregistered;
         m_extensionOutlineItemsValid = true;
     }
 
@@ -141,22 +138,21 @@ void CSunburstView::OnRenderCacheTrimmed()
     m_sunburst.TrimMemory();
     decltype(m_extensionOutlineItems){}.swap(m_extensionOutlineItems);
     decltype(m_selectionOutlineItems){}.swap(m_selectionOutlineItems);
-    m_cachedHighlightExtension.clear();
-    m_cachedHighlightExtension.shrink_to_fit();
+    m_cachedHighlightExtension.reset();
     m_extensionOutlineItemsValid = false;
 }
 
 void CSunburstView::ClearExtensionHighlightCache()
 {
     m_extensionOutlineItems.clear();
-    m_cachedHighlightExtension.clear();
-    m_cachedHighlightUnregistered = false;
+    m_cachedHighlightExtension.reset();
     m_extensionOutlineItemsValid = false;
 }
 
 void CSunburstView::OnUpdate(CWnd* sender, const MODEL_CHANGE change, CItem* item)
 {
-    if (change == MODEL_CHANGE_EXTENSION_SELECTION) ClearExtensionHighlightCache();
+    if (change == MODEL_CHANGE_EXTENSION_SELECTION || change == MODEL_CHANGE_TREEMAP_STYLE)
+        ClearExtensionHighlightCache();
     CGraphView::OnUpdate(sender, change, item);
 }
 

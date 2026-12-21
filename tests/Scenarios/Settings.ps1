@@ -191,6 +191,269 @@ function Test-ScaledDialogLayout {
     Close-AppDialog $settings
 }
 
+function New-CategoryFixture {
+    param([string] $Root)
+    foreach ($file in @(
+        @{ Name = 'photo.jpg'; Size = 4096 }, @{ Name = 'scan.PNG'; Size = 2048 }, @{ Name = 'clip.mp4'; Size = 8192 },
+        @{ Name = 'notes.docx'; Size = 1024 }, @{ Name = 'report.pdf'; Size = 512 }, @{ Name = 'tool.exe'; Size = 256 },
+        @{ Name = 'mystery.zzq'; Size = 128 }, @{ Name = 'README'; Size = 64 })) {
+        New-TestFile (Join-Path $Root $file.Name) $file.Size | Out-Null
+    }
+}
+
+function Select-CategoryRow {
+    param([IntPtr] $Settings, [int] $Index, [string] $Expected)
+    # Select like a click would: set the row, then send the page the selection change notification
+    $list = Get-DialogControl $Settings 'IDC_CATEGORY_LIST'
+    $id = Get-ResourceId 'IDC_CATEGORY_LIST'
+    $page = @([TestDesktop]::Children($Settings) | Where-Object {
+        [TestDesktop]::Class($_) -eq '#32770' -and [TestDesktop]::IsWindowVisible($_) -and
+        [TestDesktop]::GetDlgItem($_, $id) -ne [IntPtr]::Zero
+    } | Select-Object -First 1)
+    Assert-True ($page.Count -eq 1) 'The Categories page hosts the category list'
+    [void][TestDesktop]::Message($list, 0x0186, $Index)
+    [void][TestDesktop]::Message($page[0], 0x0111, (1 -shl 16) -bor $id, $list.ToInt64())
+    Assert-Equal ([TestDesktop]::ControlText((Get-DialogControl $Settings 'IDC_CATEGORY_NAME'))) $Expected `
+        "Selecting row $Index shows the $Expected category"
+}
+
+function Get-ExtensionRows {
+    param([object] $App)
+    # Expanding or regrouping can change the row count during a read.
+    return Wait-Until {
+        try { return ,@([NativeListViewHelper]::GetItemTexts($App.ExtensionList)) } catch { return $null }
+    } 'The type list can be read' -Seconds 10
+}
+
+function Test-CategoryGrouping {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    New-CategoryFixture $root
+    $app = Start-TestApp @($root)
+    $tree = Get-AppList $app -AllFiles
+    Assert-True ('.jpg' -in (Get-ExtensionRows $app)) 'Extensions are listed individually by default'
+
+    # Grouping also controls the graph colors when the type list is hidden.
+    Invoke-AppCommand $app 'ID_VIEW_GROUP_TYPES'
+    Invoke-AppCommand $app 'ID_VIEW_SHOWFILETYPES'
+    Invoke-AppCommand $app 'ID_VIEW_GROUP_CATEGORIES'
+    Assert-True (Get-AppCommandState $app 'ID_VIEW_GROUP_CATEGORIES').Checked 'The graph can be grouped on its own'
+    Invoke-AppCommand $app 'ID_VIEW_SHOWFILETYPES'
+    Assert-True (-not (Get-AppCommandState $app 'ID_VIEW_GROUP_TYPES').Enabled) `
+        'Unregistered type grouping is unavailable while categories group every type'
+    Wait-Until { 'Images' -in (Get-ExtensionRows $app) } 'The type list shows category rows' | Out-Null
+    $rows = Get-ExtensionRows $app
+    foreach ($category in 'Images', 'Video', 'Documents', 'Programs', 'Other') {
+        Assert-True ($category -in $rows) "The $category category is listed"
+    }
+    Assert-True ('.jpg' -notin $rows -and '.zzq' -notin $rows) 'Categorized and uncategorized extensions fold into groups'
+    $images = [array]::IndexOf($rows, 'Images')
+    Assert-Equal ([NativeListViewHelper]::GetItemTexts($app.ExtensionList, 5)[$images]) '2' `
+        'Both image files count toward the category total'
+
+    Select-AppRows $app $tree @('README')
+    $other = [array]::IndexOf($rows, 'Other')
+    Wait-Until {
+        [TestDesktop]::Message($app.ExtensionList, 0x102C, $other, 2).ToInt32() -eq 2
+    } 'Selecting an extensionless file first selects Other' | Out-Null
+
+    Select-AppRows $app $app.ExtensionList @('Images')
+    Assert-True (-not (Get-AppCommandState $app 'ID_FILTER_EXCLUDE_ITEM').Enabled) 'A category cannot be excluded'
+    [void][TestDesktop]::Message($app.ExtensionList, 0x0100, 0x27)
+    $expanded = Get-ExtensionRows $app
+    Assert-Sequence @($expanded[($images + 1)..($images + 2)] | Sort-Object) @('.jpg', '.png') `
+        'Images includes both the JPG and the uppercase PNG'
+    Select-AppRows $app $app.ExtensionList @('.png')
+    Assert-True (Get-AppCommandState $app 'ID_FILTER_EXCLUDE_ITEM').Enabled 'A member extension can be excluded'
+
+    # Right expands a category to list its extensions beneath it, and Left collapses it again
+    Select-AppRows $app $app.ExtensionList @('Documents')
+    [void][TestDesktop]::PostMessage($app.ExtensionList, 0x0100, [IntPtr]0x27, [IntPtr]::Zero)
+    $expanded = Wait-Until {
+        $current = Get-ExtensionRows $app
+        if ('.docx' -in $current) { return ,$current }
+    } 'Expanding a category lists its extensions'
+    $index = [array]::IndexOf($expanded, 'Documents')
+    Assert-Sequence @($expanded[($index + 1)..($index + 2)] | Sort-Object) @('.docx', '.pdf') `
+        'The extensions of an expanded category follow it directly'
+    [void][TestDesktop]::PostMessage($app.ExtensionList, 0x0100, [IntPtr]0x25, [IntPtr]::Zero)
+    Wait-Until { '.docx' -notin (Get-ExtensionRows $app) } 'Collapsing a category hides its extensions' | Out-Null
+
+    # A category row searches every extension it holds and nothing else
+    Select-AppRows $app $app.ExtensionList @('Documents')
+    [void][TestDesktop]::PostMessage($app.ExtensionList, 0x0111,
+        [IntPtr](Get-ResourceId 'ID_EXTLIST_SEARCH_EXTENSION'), [IntPtr]::Zero)
+    $results = Get-AppList $app -TabName 'Search Results'
+    $found = Wait-Until {
+        $paths = Get-AppListPaths $results
+        $names = @($paths | ForEach-Object { [IO.Path]::GetFileName($_) } | Sort-Object)
+        if ($names.Count -eq 2) { return ,$names }
+    } 'Searching a category lists its files'
+    Assert-Sequence $found @('notes.docx', 'report.pdf') 'A category search matches exactly its extensions'
+
+    # Verify persistence across a restart before switching back to the original mode.
+    Stop-TestApp $app
+    $app = Start-TestApp @($root) -Runner $app.Runner
+    Get-AppList $app -AllFiles | Out-Null
+    Assert-True ('Images' -in (Get-ExtensionRows $app)) 'The menu setting survives a restart'
+    Invoke-AppCommand $app 'ID_VIEW_GROUP_CATEGORIES'
+    Assert-True (Get-AppCommandState $app 'ID_VIEW_GROUP_TYPES').Checked 'The previous grouping preference returns'
+    Invoke-AppCommand $app 'ID_VIEW_GROUP_TYPES'
+    Wait-Until { '.jpg' -in (Get-ExtensionRows $app) } 'Turning grouping off restores extension rows' | Out-Null
+    Stop-TestApp $app
+    Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -match '(?m)^GroupByCategory=0\r?$') `
+        'Turning grouping off persists on exit'
+}
+
+function Get-CategoryWarning {
+    param([object] $App, [IntPtr] $Settings)
+    [void][TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($Settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    $dialog = Get-ValidationDialog $App $Settings
+    $text = [TestDesktop]::Children($dialog) | ForEach-Object { [TestDesktop]::ControlText($_) }
+    Close-AppDialog $dialog -ButtonName 'OK'
+    return $text -join ' '
+}
+
+function Test-CategoryEditor {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    New-CategoryFixture $root
+    New-TestFile (Join-Path $root 'accent.É') 128 | Out-Null
+    $app = Start-TestApp @($root)
+    Get-AppList $app -AllFiles | Out-Null
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Categories'
+    $list = Get-DialogControl $settings 'IDC_CATEGORY_LIST'
+    $defaultCount = [TestDesktop]::Message($list, 0x018B).ToInt32()
+    Assert-True ($defaultCount -ge 10) 'The editor lists the default categories'
+    Assert-True (-not [TestDesktop]::IsWindowEnabled((Get-DialogControl $settings 'IDC_CATEGORY_RESET'))) `
+        'Reset is unavailable while the defaults are unchanged'
+
+    # An earlier edit must not redirect the correction to the existing owner in a later row.
+    $name = Get-DialogControl $settings 'IDC_CATEGORY_NAME'
+    $extensions = Get-DialogControl $settings 'IDC_CATEGORY_EXTENSIONS'
+    $original = [TestDesktop]::ControlText($extensions)
+    [TestDesktop]::SetText($extensions, 'jpg mp4')
+    $message = Get-CategoryWarning $app $settings
+    Assert-True ($message -match '\.mp4.*Video') 'The duplicate extension warning names the saved owner'
+    Assert-Equal ([TestDesktop]::ControlText($name)) 'Images' 'The edited category stays selected'
+    [TestDesktop]::SetText($extensions, $original)
+    [TestDesktop]::SetText($name, 'Video')
+    Get-CategoryWarning $app $settings | Out-Null
+    Assert-Equal ([TestDesktop]::ControlText($extensions)) $original 'A duplicate name keeps the renamed row selected'
+    [TestDesktop]::SetText($name, 'Images')
+
+    [void][TestDesktop]::Message((Get-DialogControl $settings 'IDC_CATEGORY_ADD'), 0x00F5)
+    Assert-Equal ([TestDesktop]::Message($list, 0x018B).ToInt32()) ($defaultCount + 1) 'Adding creates a category'
+    [TestDesktop]::SetText($name, 'Mysteries')
+    [TestDesktop]::SetText($extensions, 'zzq, *.JPG')
+    Set-DialogCheck $settings 'IDC_CATEGORY_GROUP' $true
+
+    # An extension that another category already holds is rejected before anything is applied
+    Get-CategoryWarning $app $settings | Out-Null
+    Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -notmatch 'Mysteries') `
+        'A rejected edit leaves the persisted categories untouched'
+    [TestDesktop]::SetText($extensions, '*.tar.gz')
+    $message = Get-CategoryWarning $app $settings
+    Assert-True ($message.Contains('.tar.gz')) 'The editor identifies an unsupported compound extension'
+
+    New-TestFile (Join-Path $root 'added.mp3') 512 | Out-Null
+    [TestDesktop]::SetText($extensions, 'zzq é')
+    Close-AppDialog $settings 1
+    Wait-Until { 'Mysteries' -in (Get-ExtensionRows $app) } 'Applying regroups the loaded results without a rescan' |
+        Out-Null
+    $rows = Get-ExtensionRows $app
+    Assert-True ('Audio' -notin $rows) 'Applying edits leaves files created after the scan out of the results'
+    $index = [array]::IndexOf($rows, 'Mysteries')
+    Assert-Equal ([NativeListViewHelper]::GetItemTexts($app.ExtensionList, 5)[$index]) '2' `
+        'The category also includes the file with an uppercase accented extension'
+    Wait-Until { [IO.File]::ReadAllText($app.Runner.Ini) -match '(?m)^Categories=.*Mysteries=\.zzq \.é' } `
+        'Custom categories persist with normalized extensions' | Out-Null
+    Stop-TestApp $app
+
+    $app = Start-TestApp @($root) -Runner $app.Runner
+    Get-AppList $app -AllFiles | Out-Null
+    Wait-Until { 'Mysteries' -in (Get-ExtensionRows $app) } 'Custom categories survive a restart' | Out-Null
+    Assert-True ('Audio' -in (Get-ExtensionRows $app)) 'A fresh scan includes the new audio file'
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Categories'
+    $list = Get-DialogControl $settings 'IDC_CATEGORY_LIST'
+    $count = [TestDesktop]::Message($list, 0x018B).ToInt32()
+
+    # Renaming a built-in category replaces its translatable name with the typed one
+    Select-CategoryRow $settings 0 'Images'
+    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_NAME'), 'Pictures')
+
+    # Removing a category returns its extensions to Other
+    Select-CategoryRow $settings 5 'Programs'
+    [void][TestDesktop]::Message((Get-DialogControl $settings 'IDC_CATEGORY_REMOVE'), 0x00F5)
+    Assert-Equal ([TestDesktop]::Message($list, 0x018B).ToInt32()) ($count - 1) 'Removing deletes the selected category'
+
+    # A name that another category already uses is rejected, regardless of case
+    [void][TestDesktop]::Message((Get-DialogControl $settings 'IDC_CATEGORY_ADD'), 0x00F5)
+    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_NAME'), 'VIDEO')
+    Get-CategoryWarning $app $settings | Out-Null
+    Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -notmatch 'Pictures') `
+        'A rejected duplicate name leaves the rename and removal unapplied'
+    [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_CATEGORY_NAME'), 'Clips')
+    Close-AppDialog $settings 1
+    Wait-Until {
+        $rows = Get-ExtensionRows $app
+        'Pictures' -in $rows -and 'Images' -notin $rows -and 'Programs' -notin $rows
+    } 'Renaming and removing regroup the loaded results' | Out-Null
+    Wait-Until { [IO.File]::ReadAllText($app.Runner.Ini) -match '(?m)^Categories=.*Pictures=\.jpg' } `
+        'A renamed built-in category persists with its extensions' | Out-Null
+    Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -notmatch 'IDS_CATEGORY_PROGRAMS') `
+        'A removed category is no longer persisted'
+
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Categories'
+    [void][TestDesktop]::Message((Get-DialogControl $settings 'IDC_CATEGORY_RESET'), 0x00F5)
+    Close-AppDialog $settings 1
+    Wait-Until {
+        $rows = Get-ExtensionRows $app
+        'Mysteries' -notin $rows -and 'Pictures' -notin $rows -and 'Images' -in $rows -and 'Programs' -in $rows
+    } 'Reset restores the default categories' | Out-Null
+    Wait-Until { [IO.File]::ReadAllText($app.Runner.Ini) -match '(?m)^Categories=\r?$' } `
+        'Defaults are stored as an empty list so later versions can improve them' | Out-Null
+}
+
+function Test-CategoryRescan {
+    param($Context, $Case)
+    $root = New-StressTree
+    New-CategoryFixture $root
+    $app = Start-TestApp @($root) -Settings @{
+        Options = @{ UseFastScanEngine = 0; ScanningThreads = 1 }
+        DupeView = @{ ScanForDuplicates = 1 }
+    }
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    Select-SettingsPage $settings 'Categories'
+    $group = Get-DialogControl $settings 'IDC_CATEGORY_GROUP'
+    $name = Get-DialogControl $settings 'IDC_CATEGORY_NAME'
+    Assert-True ([TestDesktop]::IsWindowEnabled($name)) 'The editor starts unlocked'
+
+    # Apply a filtering change while the existing Categories page is active.
+    Select-SettingsPage $settings 'Filtering'
+    Set-DialogCheck $settings 'IDC_FILTERING_USE_REGEX' $true
+    Select-SettingsPage $settings 'Categories'
+    [void][TestDesktop]::Message([TestDesktop]::GetDlgItem($settings, 0x3021), 0x00F5)
+    Assert-True (-not [TestDesktop]::IsWindowEnabled($group) -and -not [TestDesktop]::IsWindowEnabled($name)) `
+        'A rescan makes both grouping and category edits read-only'
+    Wait-Until {
+        [TestDesktop]::IsWindowEnabled($group) -and [TestDesktop]::IsWindowEnabled($name)
+    } 'The editor unlocks when the rescan finishes without reopening Settings' | Out-Null
+    Close-AppDialog $settings
+}
+
+Register-Scenario interaction.category-rescan Interaction `
+    'The category editor follows scan state across Apply' Test-CategoryRescan -Tags Race -Requires Windows,Desktop
+Register-Scenario interaction.category-grouping Interaction `
+    'Category grouping folds extensions into categories and searches a whole category' `
+    Test-CategoryGrouping -Tags Persistence -Requires Windows,Desktop
+Register-Scenario interaction.category-editor Interaction `
+    'The category editor adds, renames, removes, validates, persists and resets categories without rescanning' `
+    Test-CategoryEditor -Tags Persistence -Requires Windows,Desktop
+
 Register-Scenario interaction.settings-roundtrip Interaction `
     'Height factors and blank lines survive settings persistence' `
     Test-SettingsRoundTrip -Tags Persistence -Requires Windows,Desktop

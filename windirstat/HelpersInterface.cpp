@@ -310,6 +310,24 @@ std::wstring MakeLower(std::wstring lower)
     return lower;
 }
 
+std::wstring InvariantLower(const std::wstring_view text)
+{
+    // Most file suffixes are short ASCII strings. Only invoke Windows case mapping for Unicode.
+    std::wstring lower(text);
+    for (auto& c : lower)
+    {
+        if (c >= 128)
+        {
+            const int length = static_cast<int>(text.size());
+            LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, text.data(), length,
+                lower.data(), length, nullptr, nullptr, 0);
+            break;
+        }
+        c = AsciiLower(c);
+    }
+    return lower;
+}
+
 std::wstring JoinString(const std::vector<std::wstring>& items, const WCHAR delim)
 {
     if (items.empty()) return {};

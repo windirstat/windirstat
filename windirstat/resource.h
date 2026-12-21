@@ -5,6 +5,7 @@
 #define IDD_ABOUTBOX                    100
 #define IDD_MESSAGEBOX                  101
 #define IDD_PAGE_ADVANCED               102
+#define IDD_PAGE_CATEGORIES             126
 #define IDD_PAGE_CLEANUPS               103
 #define IDD_PAGE_FILTERING              104
 #define IDD_PAGE_GENERAL                105
@@ -37,6 +38,13 @@
 #define IDC_BROWSE_BUTTON               1006
 #define IDC_BROWSE_FOLDER               1007
 #define IDC_CAPTION                     1008
+#define IDC_CATEGORY_ADD                1206
+#define IDC_CATEGORY_EXTENSIONS         1207
+#define IDC_CATEGORY_GROUP              1208
+#define IDC_CATEGORY_LIST               1209
+#define IDC_CATEGORY_NAME               1210
+#define IDC_CATEGORY_REMOVE             1211
+#define IDC_CATEGORY_RESET              1212
 #define IDC_CLOUD_LINKS_WARNING         1009
 #define IDC_COLORBUTTON0                1010
 #define IDC_COLORBUTTON1                1011
@@ -328,6 +336,7 @@
 #define ID_VIEW_GRAPH_PRESET_HIGH_CONTRAST 32939
 #define ID_VIEW_GRAPH_PRESET_CUSTOM     32940
 #define ID_VIEW_GROUP_TYPES             32941
+#define ID_VIEW_GROUP_CATEGORIES        32974
 #define ID_VIEW_LARGEST_FILES           32942
 #define ID_VIEW_SEARCH_RESULTS          32943
 #define ID_VIEW_SHOWFILETYPES           32944
@@ -373,9 +382,9 @@
 //
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        126
-#define _APS_NEXT_COMMAND_VALUE         32974
-#define _APS_NEXT_CONTROL_VALUE         1206
-#define _APS_NEXT_SYMED_VALUE           126
+#define _APS_NEXT_RESOURCE_VALUE        127
+#define _APS_NEXT_COMMAND_VALUE         32975
+#define _APS_NEXT_CONTROL_VALUE         1213
+#define _APS_NEXT_SYMED_VALUE           127
 #endif
 #endif

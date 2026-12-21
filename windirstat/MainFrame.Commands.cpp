@@ -318,8 +318,7 @@ void CMainFrame::MoveFocus(const LOGICAL_FOCUS logicalFocus)
 void CMainFrame::UpdatePaneText()
 {
     const auto focus = GetLogicalFocus();
-    std::wstring fileSelectionText = !CWinDirStatModel::Get()->IsScanRunning() ?
-        Localization::Lookup(IDS_IDLEMESSAGE) : wds::strEmpty;
+    std::wstring fileSelectionText;
     ULONGLONG size = MAXULONGLONG;
     bool logicalSize = COptions::TreeMapUseLogical;
 
@@ -366,11 +365,17 @@ void CMainFrame::UpdatePaneText()
             }
 
         }
-        else if (fileSelectionText.empty())
+        else
         {
-            fileSelectionText = wds::chrStar + CWinDirStatModel::Get()->GetHighlightExtension();
+            const auto* model = CWinDirStatModel::Get();
+            if (const auto* group = model->GetHighlightGroup()) fileSelectionText = group->label;
+            else if (const auto& ext = model->GetHighlightExtension())
+                fileSelectionText = ext->empty() ? Localization::Lookup(IDS_EXTENSION_MISSING) : wds::chrStar + *ext;
         }
     }
+
+    if (fileSelectionText.empty() && !CWinDirStatModel::Get()->IsScanRunning())
+        fileSelectionText = Localization::Lookup(IDS_IDLEMESSAGE);
 
     // Update selected size
     CClientDC dc(this);
@@ -434,11 +439,18 @@ void CMainFrame::OnUpdateViewShowFileTypes(CCmdUI* pCmdUI) const
     pCmdUI->SetCheck(GetExtensionView()->IsShowTypes());
 }
 
-void CMainFrame::OnUpdateViewGroupUnregisteredTypes(CCmdUI* pCmdUI) const
+bool CMainFrame::CanGroupTypes(const UINT command) const
 {
-    const CWinDirStatModel* model = CWinDirStatModel::Get();
-    pCmdUI->Enable(GetExtensionView()->IsShowTypes() && model->IsScanSettled());
-    pCmdUI->SetCheck(COptions::GroupUnregisteredTypes);
+    // Grouping controls the graph colors even when the type list is hidden.
+    return (GetExtensionView()->IsShowTypes() || IsVisualizationShown()) && CWinDirStatModel::Get()->IsScanSettled() &&
+        (command == ID_VIEW_GROUP_CATEGORIES || !COptions::GroupByCategory);
+}
+
+void CMainFrame::OnUpdateViewGrouping(CCmdUI* pCmdUI) const
+{
+    pCmdUI->Enable(CanGroupTypes(pCmdUI->m_nID));
+    pCmdUI->SetCheck(pCmdUI->m_nID == ID_VIEW_GROUP_CATEGORIES ?
+        COptions::GroupByCategory : COptions::GroupUnregisteredTypes);
 }
 
 void CMainFrame::OnUpdateViewShowWatcher(CCmdUI* pCmdUI) const
@@ -592,14 +604,20 @@ void CMainFrame::OnViewShowFileTypes()
     ApplyPaneVisibility();
 }
 
-void CMainFrame::OnViewGroupUnregisteredTypes() const
+void CMainFrame::OnViewGrouping(const UINT command) const
 {
-    if (!CWinDirStatModel::Get()->IsScanSettled()) return;
-    COptions::GroupUnregisteredTypes = !COptions::GroupUnregisteredTypes;
+    if (!CanGroupTypes(command)) return;
+    auto& option = command == ID_VIEW_GROUP_CATEGORIES ? COptions::GroupByCategory : COptions::GroupUnregisteredTypes;
+    option = !option;
+    RegroupExtensions();
+}
 
-    // Recolor extensions so the unregistered group shares one color, then refresh the list and graph
+void CMainFrame::RegroupExtensions() const
+{
+    // Recolor the current scan and refresh both views without enumerating files again.
     CWinDirStatModel::Get()->RebuildExtensionData();
     GetExtensionView()->OnUpdate(nullptr, MODEL_CHANGE_NONE, nullptr);
+    CMainFrame::Get()->UpdatePaneText();
     CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_TREEMAP_STYLE);
 }
 
