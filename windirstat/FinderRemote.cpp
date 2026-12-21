@@ -11,6 +11,10 @@
 #include <winhttp.h>
 #include <xmllite.h>
 
+#ifdef NDEBUG
+#pragma optimize("s", on)
+#endif
+
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "xmllite.lib")
 

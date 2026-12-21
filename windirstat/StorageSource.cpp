@@ -9,6 +9,10 @@
 #include "RemoteStorage.h"
 #include <wincred.h>
 
+#ifdef NDEBUG
+#pragma optimize("s", on)
+#endif
+
 _Use_decl_annotations_
 void RemoteCheck(const bool success, const DWORD error)
 {
