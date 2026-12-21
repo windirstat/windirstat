@@ -144,12 +144,12 @@ private:
 //
 // CMainFrame. The main application window.
 //
-class CMainFrame final : public MessageTarget<CMainFrame, CFrameWnd>
+class CMainFrame final : public MessageTarget<CMainFrame, CWnd>
 {
 protected:
     static constexpr DWORD WM_CALLBACKUI = WM_APP + 1;
-    static UINT s_TaskBarMessage;
-    inline static CMainFrame* s_Singleton = nullptr;
+    HACCEL m_accelerators = nullptr;
+    std::wstring m_baseTitle;
 
 public:
     CMainFrame();
@@ -157,7 +157,7 @@ public:
 
     void InitialShowWindow();
     void InvokeInMessageThread(std::function<void()> callback) const;
-    bool RouteCommand(UINT nID, int nCode, void* pExtra, bool execute = true) override;
+    bool RouteCommand(UINT nID, int nCode, CCmdUI* state, bool execute = true) override;
     bool PreprocessMessage(MSG* pMsg) override;
 
     void RestoreVisualizationPane(bool force = false);
@@ -189,16 +189,13 @@ public:
     bool IsScanSuspended() const { return m_scanSuspend; }
 
     void UpdateProgress();
-    void UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader = nullptr) const;
+    void UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader = nullptr);
     std::pair<MenuRef, int> LocateNamedMenu(MenuRef menu, const std::wstring& subMenuText, bool removeItems = true) const;
 
     void SetLogicalFocus(LOGICAL_FOCUS lf);
     LOGICAL_FOCUS GetLogicalFocus() const { return m_logicalFocus; }
     void MoveFocus(LOGICAL_FOCUS logicalFocus);
     void UpdatePaneText();
-
-    bool OnCreateClient() override;
-    bool PreCreateWindow(CREATESTRUCT& cs) override;
 
     void CreateStatusProgress();
     void CreatePacmanProgress();
@@ -213,6 +210,7 @@ public:
     bool m_scanSuspend = false;     // True if the scan has been suspended
     bool m_placementRestored = false;
     bool m_fontChangePending = false;
+    bool m_toolBarRefreshPending = false;
     bool m_shuttingDown = false;    // Marks the process is shutting down so we can exit timers
     ULONGLONG m_progressRange = 0;  // Progress range. A range of 0 means Pacman should be used.
     ULONGLONG m_progressPos = 0;    // Progress position (<= progressRange, or an item count when m_progressRange == 0)
@@ -250,7 +248,9 @@ protected:
     void PostNcDestroy() override;
     void SavePersistentAttributes() const override;
     void OnEndSession(bool ending) const;
-    CCmdTarget* GetCommandTarget() const override { return CWinDirStatModel::Get(); }
+    void OnAppExit() const { SendMessage(WM_CLOSE); }
+    void OnToggleViewBar(UINT id);
+    void OnUpdateViewBarMenu(CCmdUI* state) const;
     int OnCreate(LPCREATESTRUCT lpCreateStruct);
     void OnSetFocus(WindowRef pOldWnd);
     void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
@@ -321,16 +321,21 @@ protected:
     bool OnNcActivate(bool bActive);
     bool OnEraseBkgnd(CDC* dc);
 public:
-    static CMainFrame* Get() { return s_Singleton; }
+    static CMainFrame* Get() { return CDirStatApp::Get()->GetMainFrame(); }
+    void SetBaseTitle(std::wstring title) { m_baseTitle = std::move(title); }
     static std::wstring GetFullBaseTitle();
     void UpdateFrameTitleForScan(std::wstring_view scanName = {});
     void UpdateAllPanes(CWnd* sender, MODEL_CHANGE change, CItem* item) const;
     void RebuildToolBar(bool rebuildButtons = true);
     void SetWatcherToolBarButtons(bool visible, bool updateLayout = true);
     void RebuildLayout(bool resetPositions = false);
-    bool CreateFromResource(UINT nIDResource) override;
+    void UpdateToolBarCommands() { m_wndToolBar.UpdateCommands(*this); }
+    bool Create();
 
 private:
+    bool OnCreateClient();
+    void UpdateLayout();
+    void UpdateToolBarLayout();
     void LayoutWatcherFilter();
     void OnFontSizeChanged(int oldPercent, int newPercent) override;
     void BuildSplitterLayout();
@@ -379,8 +384,11 @@ inline std::span<const RouteEntry> CWatcherFilterEdit::Routes()
 
 inline std::span<const RouteEntry> CMainFrame::Routes()
 {
-    static constexpr std::array entries
+    static const std::array entries
     {
+        Route::Command<&OnAppExit>(ID_APP_EXIT),
+        Route::Command<&OnToggleViewBar>(ID_VIEW_TOOLBAR, ID_VIEW_STATUS_BAR),
+        Route::Update<&OnUpdateViewBarMenu>(ID_VIEW_TOOLBAR, ID_VIEW_STATUS_BAR),
         Route::Command<&OnConfigure>(ID_CONFIGURE),
         Route::Command<&OnViewShowFileTypes>(ID_VIEW_SHOWFILETYPES),
         Route::Command<&OnViewGroupUnregisteredTypes>(ID_VIEW_GROUP_TYPES),
@@ -397,7 +405,7 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Window<&OnCallbackRequest>(WM_CALLBACKUI),
         Route::Window<&OnUahDrawMenu>(DarkMode::WM_UAHDRAWMENU),
         Route::Window<&OnUahDrawMenu>(DarkMode::WM_UAHDRAWMENUITEM),
-        Route::Registered<&OnTaskButtonCreated>(s_TaskBarMessage),
+        Route::Window<&OnTaskButtonCreated>(RegisterWindowMessageW(L"TaskbarButtonCreated")),
         Route::Update<&OnUpdateViewShowVisualization>(ID_VIEW_SHOWVISUALIZATION),
         Route::Update<&OnUpdateViewTreeMapStyle>(ID_VIEW_TREEMAP_ROWS, ID_VIEW_TREEMAP_MOORE),
         Route::Update<&OnUpdateViewGraphPreset>(ID_VIEW_GRAPH_PRESET_CLASSIC, ID_VIEW_GRAPH_PRESET_CUSTOM),

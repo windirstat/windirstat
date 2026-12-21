@@ -201,7 +201,7 @@ void CWinDirStatModel::OnUpdateCompressionHandler(CCmdUI* pCmdUI)
 {
     // Defer to standard update handler for initial value
     OnUpdateCentralHandler(pCmdUI);
-    if (pCmdUI->m_menu == nullptr || !pCmdUI->m_menu.IsItemEnabled(pCmdUI->m_nID, CMenu::ItemLookup::Command)) return;
+    if (!pCmdUI->enabled) return;
 
     // See if each selected volume supports available compression options; resolving a volume is slow per item
     std::unordered_set<const CItem*> volumes;
@@ -952,7 +952,7 @@ void CWinDirStatModel::OnScanSuspend()
 {
     // Wait for system to fully shut down
     for (auto& queue : m_queues | std::views::values)
-        CWinApp::RunTaskWithUiUpdates([&queue] { queue.SuspendExecution(); });
+        RunTaskWithUiUpdates([&queue] { queue.SuspendExecution(); });
 
     // Freeze the shared item clock only after every scan worker is idle.
     CItem::SuspendScanClock();
@@ -983,13 +983,13 @@ void CWinDirStatModel::StopScanningEngine(StopReason stopReason)
 {
     // Cancel pending and active work before joining the coordinator.
     for (auto& queue : m_queues | std::views::values)
-        CWinApp::RunTaskWithUiUpdates([&queue, &stopReason] { queue.CancelExecution(stopReason); });
+        RunTaskWithUiUpdates([&queue, &stopReason] { queue.CancelExecution(stopReason); });
 
     // Wait for wrapper thread to complete
     if (m_thread.joinable())
     {
         CWaitCursor waitCursor;
-        CWinApp::RunTaskWithUiUpdates([this] { m_thread.join(); });
+        RunTaskWithUiUpdates([this] { m_thread.join(); });
         m_thread = {};
         m_queues.clear();
     }
@@ -1442,7 +1442,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         // Ensure toolbar buttons reflect scanning status
         CMainFrame::Get()->InvokeInMessageThread([]
         {
-            CDirStatApp::Get()->OnIdle(0);
+            CMainFrame::Get()->UpdateToolBarCommands();
             CMainFrame::Get()->Invalidate();
         });
 

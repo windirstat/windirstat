@@ -107,25 +107,13 @@ inline bool IsKeyDown(const int virtualKey) noexcept
 
 // Forward declarations of helpers needed early.
 class CWnd;
-HINSTANCE GetAppInstance();
+inline HINSTANCE GetAppInstance() noexcept { return GetModuleHandleW(nullptr); }
 CWnd* GetMainWindow();
 HWND GetMainWindowHandle() noexcept;
-
-// Application command constants referenced by the shim itself (full set near EOF).
-inline constexpr UINT ID_APPLY_NOW = 0x3021;
 
 // -----------------------------------------------------------------------------
 //  Resource strings
 // -----------------------------------------------------------------------------
-inline std::wstring LoadResourceString(const UINT id)
-{
-    const wchar_t* resource = nullptr;
-    const int length = LoadStringW(GetAppInstance(), id, reinterpret_cast<LPWSTR>(&resource), 0);
-    return resource != nullptr && length >= 0
-        ? std::wstring(resource, static_cast<std::size_t>(length))
-        : std::wstring();
-}
-
 inline std::wstring LoadResourceString(const UINT id, const WORD language)
 {
     const HINSTANCE instance = GetAppInstance();
@@ -170,6 +158,7 @@ public:
     CPoint(const int xx, const int yy) noexcept { x = xx; y = yy; }
     CPoint(const POINT p) noexcept { x = p.x; y = p.y; }
     CPoint(const SIZE s) noexcept { x = s.cx; y = s.cy; }
+    static CPoint FromLParam(const LPARAM value) noexcept { return { GET_X_LPARAM(value), GET_Y_LPARAM(value) }; }
     void Offset(const int dx, const int dy) noexcept { x += dx; y += dy; }
     bool operator==(const CPoint& p) const noexcept { return x == p.x && y == p.y; }
     bool operator==(const POINT& p) const noexcept { return x == p.x && y == p.y; }
@@ -229,15 +218,8 @@ inline CRect GetWorkArea(const HWND window) noexcept
 //  Message-dispatch infrastructure
 // -----------------------------------------------------------------------------
 class CCmdTarget;
-class CCmdUI;
+class MenuRef;
 class CDC;
-class CMenu;
-class CBitmap;
-class CPen;
-class CBrush;
-class CFont;
-class CRgn;
-class GdiObject;
 
 using MessageResult = std::optional<LRESULT>;
 using RouteInvoker = MessageResult(*)(CCmdTarget& target, UINT message, WPARAM wParam, LPARAM lParam);
@@ -249,32 +231,43 @@ struct RouteEntry
     UINT firstId;
     UINT lastId;
     RouteInvoker invoke;
-    const UINT* registeredMessage;
 };
 
-constexpr bool HasSameRouteKey(const RouteEntry& left, const RouteEntry& right) noexcept
+struct RouteTable
 {
-    return left.message == right.message && left.code == right.code &&
-        left.firstId == right.firstId && left.lastId == right.lastId &&
-        left.registeredMessage == right.registeredMessage;
-}
+    std::span<const RouteEntry> entries;
+    const RouteTable* base;
 
-inline void ValidateRoutes(const std::span<const RouteEntry> entries)
-{
+    RouteTable(std::span<const RouteEntry> routes, const RouteTable* inherited) : entries(routes), base(inherited)
+    {
 #ifndef NDEBUG
-    for (const auto [i, entry] : std::views::enumerate(entries))
-        for (const auto& other : entries.subspan(i + 1))
-            assert(!HasSameRouteKey(entry, other));
-#else
-    (void)entries;
+        for (const auto [i, entry] : std::views::enumerate(entries))
+            for (const auto& other : entries.subspan(i + 1))
+                assert(entry.message != other.message || entry.code != other.code ||
+                    entry.firstId != other.firstId || entry.lastId != other.lastId);
 #endif
-}
+    }
+};
 
 // Command invocation and command-UI update codes.
 inline constexpr int CommandCode = 0;
 inline constexpr int UpdateCode = -1;
 
 constexpr UINT ReflectedId = static_cast<UINT>(-1);   // nID sentinel for reflected handlers
+
+// Menus, toolbar buttons and command invocation share the same availability rules.
+class CCmdUI final
+{
+public:
+    const UINT m_nID;
+    bool enabled = true;
+    std::optional<bool> checked;
+    bool radio = false;
+
+    void Enable(const bool value) { enabled = value; }
+    void SetCheck(const bool value) { checked = value; }
+    void SetRadio(const bool value) { checked = value; radio = true; }
+};
 
 // -----------------------------------------------------------------------------
 //  CCmdTarget — message-dispatch base + command routing
@@ -287,10 +280,14 @@ public:
     CCmdTarget& operator=(const CCmdTarget&) = delete;
     virtual ~CCmdTarget() = default;
 
-    virtual std::span<const RouteEntry> GetRoutes() const { return {}; }
-    static std::span<const RouteEntry> GetStaticRoutes() { return {}; }
+    virtual bool RouteCommand(UINT nID, int nCode, CCmdUI* state, bool execute = true);
+    CCmdUI GetCommandState(UINT id);
+    void UpdateMenuCommands(MenuRef menu);
 
-    virtual bool RouteCommand(UINT nID, int nCode, void* pExtra, bool execute = true);
+protected:
+    MessageResult RouteControl(UINT message, UINT code, UINT id, LPARAM data, bool execute = true);
+    static const RouteTable* GetStaticRoutes() { return nullptr; }
+    virtual const RouteTable* GetRoutes() const { return nullptr; }
 };
 
 template<typename Derived, typename Base>
@@ -299,27 +296,19 @@ class MessageTarget : public Base
 public:
     using Base::Base;
 
-    static std::span<const RouteEntry> GetStaticRoutes()
+protected:
+    static const RouteTable* GetStaticRoutes()
     {
-        // Derived entries precede inherited ones so derived handlers take precedence.
-        static const std::vector<RouteEntry> routes = []
-        {
-            const auto entries = Derived::Routes();
-            ValidateRoutes(entries);
-            const auto inherited = Base::GetStaticRoutes();
-            std::vector<RouteEntry> combined(entries.begin(), entries.end());
-            combined.insert(combined.end(), inherited.begin(), inherited.end());
-            return combined;
-        }();
-        return routes;
+        // Refer to the class's static entries and search them before the base class's handlers.
+        static const RouteTable routes{ Derived::Routes(), Base::GetStaticRoutes() };
+        return &routes;
     }
 
-protected:
-    std::span<const RouteEntry> GetRoutes() const override { return GetStaticRoutes(); }
+    const RouteTable* GetRoutes() const override { return GetStaticRoutes(); }
 };
 
 // -----------------------------------------------------------------------------
-//  CCmdUI — command-UI updater
+//  Menus
 // -----------------------------------------------------------------------------
 class WindowRef;
 
@@ -347,14 +336,11 @@ public:
     bool Modify(UINT pos, UINT flags, UINT_PTR id, const std::wstring& text) const noexcept { return Modify(pos, flags, id, text.c_str()); }
     bool Remove(UINT pos, UINT flags = MF_BYPOSITION) const noexcept;
     UINT EnableItem(UINT id, UINT flags) const noexcept;
-    UINT CheckItem(UINT id, UINT flags) const noexcept;
     bool SetDefaultItem(UINT item) const noexcept;
     bool GetItemInfo(UINT item, MENUITEMINFOW* info, ItemLookup lookup = ItemLookup::Position) const;
     bool SetItemInfo(UINT item, const MENUITEMINFOW* info, ItemLookup lookup = ItemLookup::Position) const;
     UINT ShowPopup(UINT flags, POINT pt, WindowRef window, LPTPMPARAMS lptpm = nullptr) const;
-    void SetItemEnabled(int item, bool enable, ItemLookup lookup = ItemLookup::Position) const;
-    bool IsItemEnabled(UINT item, ItemLookup lookup = ItemLookup::Position) const noexcept;
-
+    void SetItemEnabled(int position, bool enable) const noexcept;
 };
 
 class CMenu final : public MenuRef
@@ -372,21 +358,6 @@ public:
 
 private:
     explicit CMenu(HMENU menu) noexcept : MenuRef(menu) {}
-};
-
-class CCmdUI
-{
-public:
-    UINT   m_nID = 0;
-    UINT   m_nIndex = 0;
-    MenuRef m_menu;
-    bool   m_bEnableChanged = false;
-
-    virtual void Enable(bool bOn = true);
-    virtual void SetCheck(int nCheck = 1);
-    virtual void SetRadio(bool bOn = true);
-    virtual void SetText(LPCWSTR lpszText);
-    void Update(CCmdTarget* pTarget, bool disableIfUnhandled);
 };
 
 // -----------------------------------------------------------------------------
@@ -752,6 +723,9 @@ inline thread_local bool g_waitCursorActive = false;
 
 inline MSG MakeMessageSnapshot(const HWND window, const UINT message, const WPARAM wParam, const LPARAM lParam)
 {
+    // Only mouse moves are relayed as complete messages to a tooltip.
+    if (message != WM_MOUSEMOVE) return { window, message, wParam, lParam };
+
     const DWORD position = GetMessagePos();
     return { window, message, wParam, lParam, static_cast<DWORD>(GetMessageTime()),
         POINT{ GET_X_LPARAM(position), GET_Y_LPARAM(position) } };

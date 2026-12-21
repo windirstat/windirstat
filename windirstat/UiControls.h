@@ -34,7 +34,7 @@ public:
     static std::span<const RouteEntry> Routes();
 
 private:
-    bool OnCustomDraw(UINT id, NMHDR* header, LRESULT* result);
+    bool OnCustomDraw(NMHDR* header, LRESULT* result);
     CPoint m_textOffset;
     HDC m_textDrawDc = nullptr;
     CPoint m_textDrawOrigin;
@@ -115,7 +115,7 @@ public:
     static std::span<const RouteEntry> Routes();
 
 private:
-    bool OnCustomDraw(UINT id, NMHDR* header, LRESULT* result);
+    bool OnCustomDraw(NMHDR* header, LRESULT* result);
 };
 
 class CRichEditCtrl final : public CWnd

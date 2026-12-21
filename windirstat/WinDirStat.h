@@ -11,7 +11,6 @@
 
 class CMainFrame;
 class CWinDirStatModel;
-class CDirStatApp;
 
 // Frequently used "globals"
 CIconHandler* GetIconHandler();
@@ -20,7 +19,7 @@ CIconHandler* GetIconHandler();
 // CDirStatApp. The application object.
 // Knows about RAM Usage, Mount points, Help files and the CIconHandler.
 //
-class CDirStatApp final : public MessageTarget<CDirStatApp, CWinApp>
+class CDirStatApp final : public MessageTarget<CDirStatApp, CCmdTarget>
 {
 public:
 
@@ -33,8 +32,8 @@ public:
 
     CDirStatApp();
     ~CDirStatApp() override;
-    bool InitInstance() override;
-    bool IsIdleMessage(const MSG* pMsg) const noexcept override;
+    bool InitInstance(const wchar_t* commandLine, int showCommand);
+    CMainFrame* GetMainFrame() const { return m_mainFrame.get(); }
 
     static bool InPortableMode();
     static bool IsForcedPortableMode();

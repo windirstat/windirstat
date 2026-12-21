@@ -106,6 +106,7 @@ function Test-QueuedDeletion {
     # Only further deletions are allowed meanwhile; one joins the running deletion and grows its total
     $total = [long]($reading -replace '.*/ ([\d,]+)\)$', '$1' -replace ',')
     Assert-True (-not (Get-AppCommandState $app 'ID_REFRESH_ALL').Enabled) 'Other operations wait for the deletion'
+    Assert-True (-not (Get-AppCommandState $app 'ID_VIEW_SHOWFILETYPES').Enabled) 'Pane toggles wait for the deletion'
     Select-AppRows $app $list @('queued')
     Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
     $joined = Wait-Until {
@@ -117,6 +118,7 @@ function Test-QueuedDeletion {
     Wait-AppIdle $app
     Assert-True (-not [IO.Directory]::Exists($removed) -and -not [IO.Directory]::Exists($queued)) `
         'The original and queued deletions both complete'
+    Assert-True (Get-AppCommandState $app 'ID_VIEW_SHOWFILETYPES').Enabled 'Pane toggles are available after deletion'
 }
 
 function Test-RecycleCancel {

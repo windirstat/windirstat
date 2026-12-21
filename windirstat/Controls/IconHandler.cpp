@@ -111,7 +111,7 @@ void CIconHandler::ForgetAsyncShellInfoLookup(const CWdsListItem* item)
 void CIconHandler::ClearAsyncShellInfoQueue()
 {
     m_pendingLookups.clear();
-    CWinApp::RunTaskWithUiUpdates([this]
+    RunTaskWithUiUpdates([this]
     {
         for (auto* queue : { &m_fastQueue, &m_slowQueue })
         {
@@ -125,7 +125,7 @@ void CIconHandler::ClearAsyncShellInfoQueue()
 void CIconHandler::StopAsyncShellInfoQueue()
 {
     m_pendingLookups.clear();
-    CWinApp::RunTaskWithUiUpdates([this]
+    RunTaskWithUiUpdates([this]
     {
         for (auto* queue : { &m_fastQueue, &m_slowQueue }) queue->CancelExecution();
     });

@@ -6,7 +6,17 @@
 
 #include "pch.h"
 
-void CWinApp::RunTaskWithUiUpdates(const std::function<void()>& task)
+bool PreTranslateWindowTree(const HWND stop, MSG* message)
+{
+    for (HWND window = message->hwnd; window != nullptr; window = GetParent(window))
+    {
+        if (CWnd* target = CWnd::FindAttached(window); target && target->PreprocessMessage(message)) return true;
+        if (window == stop) break;
+    }
+    return false;
+}
+
+void RunTaskWithUiUpdates(const std::function<void()>& task)
 {
     CWnd* const mainWindow = GetMainWindow();
     if (mainWindow == nullptr || GetWindowThreadProcessId(mainWindow->m_hWnd, nullptr) != GetCurrentThreadId())
@@ -27,7 +37,7 @@ void CWinApp::RunTaskWithUiUpdates(const std::function<void()>& task)
     if (error) std::rethrow_exception(error);
 }
 
-bool CWinApp::WaitForHandleWithUiUpdates(const HANDLE handle) noexcept
+bool WaitForHandleWithUiUpdates(const HANDLE handle) noexcept
 {
     // Service paints and synchronous worker callbacks while leaving scan and close commands in the message queue.
     std::optional<int> quitCode;
@@ -47,64 +57,131 @@ bool CWinApp::WaitForHandleWithUiUpdates(const HANDLE handle) noexcept
 }
 
 // -----------------------------------------------------------------------------
-//  CCmdUI implementation
+//  Message dispatch
 // -----------------------------------------------------------------------------
-void CCmdUI::Enable(const bool bOn)
+MessageResult CCmdTarget::RouteControl(const UINT message, const UINT code, const UINT id, const LPARAM data,
+    const bool execute)
 {
-    m_bEnableChanged = true;
-    if (m_menu != nullptr)
-        m_menu.EnableItem(m_nIndex, MF_BYPOSITION | (bOn ? MF_ENABLED : MF_DISABLED | MF_GRAYED));
+    for (auto table = GetRoutes(); table != nullptr; table = table->base)
+    {
+        for (const auto& entry : table->entries)
+        {
+            if (entry.message != message || entry.code != code || id < entry.firstId || id > entry.lastId) continue;
+            if (!execute) return 0;
+            if (const auto result = entry.invoke(*this, message, id, data)) return result;
+        }
+    }
+    return {};
 }
 
-void CCmdUI::SetCheck(const int nCheck)
+bool CCmdTarget::RouteCommand(const UINT id, const int code, CCmdUI* state, const bool execute)
 {
-    if (m_menu != nullptr)
-        m_menu.CheckItem(m_nIndex, MF_BYPOSITION | (nCheck ? MF_CHECKED : MF_UNCHECKED));
+    return RouteControl(WM_COMMAND, static_cast<UINT>(code), id, reinterpret_cast<LPARAM>(state), execute).has_value();
 }
 
-void CCmdUI::SetRadio(const bool bOn)
+MessageResult CWnd::RouteWindowMessage(const UINT msg, const WPARAM wParam, const LPARAM lParam)
 {
-    SetCheck(bOn ? 1 : 0);
-    if (m_menu == nullptr) return;
+    switch (msg)
+    {
+    case WM_NULL:
+    case WM_CTLCOLOR:
+        return {};
+    case WM_SETCURSOR:
+        if (!g_waitCursorActive) break;
+        SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+        return TRUE;
+    case WM_COMMAND:
+        return OnCommand(wParam, lParam) ? MessageResult(0) : std::nullopt;
+    case WM_NOTIFY:
+        return OnNotify(wParam, lParam);
+    case WM_DRAWITEM:
+        if (auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lParam); item && item->CtlType != ODT_MENU)
+        {
+            if (CWnd* child = FindAttached(item->hwndItem))
+            {
+                child->DrawItem(item);
+                return TRUE;
+            }
+        }
+        break;
+    }
 
-    MENUITEMINFOW info{ .cbSize = sizeof(info), .fMask = MIIM_FTYPE | MIIM_CHECKMARKS };
-    if (!m_menu.GetItemInfo(m_nIndex, &info)) return;
-
-    info.fType |= MFT_RADIOCHECK;
-    info.hbmpChecked = nullptr;
-    info.hbmpUnchecked = nullptr;
-    m_menu.SetItemInfo(m_nIndex, &info);
+    // Match the control color family together, passing the original message to the handler.
+    const UINT key = msg >= WM_CTLCOLORMSGBOX && msg <= WM_CTLCOLORSTATIC ? WM_CTLCOLOR : msg;
+    for (auto table = GetRoutes(); table != nullptr; table = table->base)
+    {
+        for (const auto& entry : table->entries)
+        {
+            if (entry.message != key) continue;
+            if (const auto result = entry.invoke(*this, msg, wParam, lParam)) return result;
+        }
+    }
+    return {};
 }
 
-void CCmdUI::SetText(const LPCWSTR lpszText)
+bool CWnd::OnCommand(const WPARAM wParam, const LPARAM lParam)
 {
-    if (m_menu == nullptr || lpszText == nullptr) return;
-    const UINT state = m_menu.GetItemState(m_nIndex, MF_BYPOSITION);
-    m_menu.Modify(m_nIndex, MF_BYPOSITION | MF_STRING | (state & ~(MF_BITMAP | MF_OWNERDRAW)),
-        m_nID, lpszText);
+    const UINT id = LOWORD(wParam);
+    const int code = lParam == 0 ? CommandCode : HIWORD(wParam);
+    if (lParam != 0)
+    {
+        // Let controls handle their own notifications even if they have no command ID.
+        CWnd* child = FindAttached(reinterpret_cast<HWND>(lParam));
+        if (child && child != this && child->RouteControl(WM_COMMAND, code, ReflectedId, 0)) return true;
+    }
+    if (id == 0) return false;
+
+    if (lParam == 0)
+    {
+        CCmdUI state{ id };
+        if (RouteCommand(id, UpdateCode, &state) && !state.enabled) return true;
+    }
+    return RouteCommand(id, code, nullptr);
 }
 
-void CCmdUI::Update(CCmdTarget* pTarget, const bool disableIfUnhandled)
+MessageResult CWnd::OnNotify(WPARAM, const LPARAM lParam)
 {
-    m_bEnableChanged = false;
-    const bool handled = pTarget != nullptr && pTarget->RouteCommand(m_nID, UpdateCode, this);
-    if (!handled && disableIfUnhandled && !m_bEnableChanged)
-        Enable(pTarget != nullptr && pTarget->RouteCommand(m_nID, CommandCode, nullptr, false));
+    const auto* notification = reinterpret_cast<NMHDR*>(lParam);
+    if (!notification) return {};
+
+    // A reflected handler can decline a notification and let the parent handle it.
+    if (CWnd* child = FindAttached(notification->hwndFrom); child && child != this)
+        if (const auto result = child->RouteControl(WM_NOTIFY, notification->code, ReflectedId, lParam)) return result;
+
+    const UINT id = static_cast<UINT>(notification->idFrom);
+    if (id == ReflectedId) return {};
+    return RouteControl(WM_NOTIFY, notification->code, id, lParam);
 }
 
-void CFrameWnd::UpdateMenuCommands(MenuRef menu, const bool bSysMenu)
+// -----------------------------------------------------------------------------
+//  Command state
+// -----------------------------------------------------------------------------
+CCmdUI CCmdTarget::GetCommandState(const UINT id)
 {
-    if (bSysMenu || menu == nullptr || menu.m_hMenu == nullptr) return;
+    CCmdUI state{ id };
+    if (!RouteCommand(id, UpdateCode, &state))
+        state.enabled = RouteCommand(id, CommandCode, nullptr, false);
+    return state;
+}
 
-    CCmdUI state;
-    state.m_menu = menu;
+void CCmdTarget::UpdateMenuCommands(MenuRef menu)
+{
+    // Recompute availability even when an update handler only supplies a check mark.
     for (int i = 0; i < menu.GetItemCount(); ++i)
     {
         const UINT id = menu.GetItemId(i);
         if (id == 0 || id == static_cast<UINT>(-1)) continue;   // separator / popup
-        state.m_nIndex = static_cast<UINT>(i);
-        state.m_nID = id;
-        state.Update(this, true);
+        const auto state = GetCommandState(id);
+        menu.SetItemEnabled(i, state.enabled);
+        if (state.checked)
+            CheckMenuItem(menu.Handle(), i, MF_BYPOSITION | (*state.checked ? MF_CHECKED : MF_UNCHECKED));
+        if (!state.radio) continue;
+
+        MENUITEMINFOW info{ .cbSize = sizeof(info), .fMask = MIIM_FTYPE };
+        if (!menu.GetItemInfo(i, &info) || (info.fType & MFT_RADIOCHECK) != 0) continue;
+        info.fMask |= MIIM_CHECKMARKS;
+        info.fType |= MFT_RADIOCHECK;
+        menu.SetItemInfo(i, &info);
     }
 }
 

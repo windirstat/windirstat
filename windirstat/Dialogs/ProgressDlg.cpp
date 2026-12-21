@@ -146,7 +146,7 @@ void CProgressDlg::OnCancel()
 
     if (m_workerThread.joinable())
     {
-        CWinApp::WaitForHandleWithUiUpdates(m_workerThread.native_handle());
+        WaitForHandleWithUiUpdates(m_workerThread.native_handle());
         m_workerThread.join();
         m_workerThread = {};
     }

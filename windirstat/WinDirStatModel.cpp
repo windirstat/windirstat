@@ -905,7 +905,7 @@ void CWinDirStatModel::CallUserDefinedCleanup(const bool isDirectory, const std:
 
     if (wait)
     {
-        CWinApp::WaitForHandleWithUiUpdates(pi.hProcess);
+        WaitForHandleWithUiUpdates(pi.hProcess);
     }
 
     CloseHandle(pi.hProcess);

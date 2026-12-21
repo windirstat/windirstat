@@ -709,7 +709,7 @@ std::span<const RouteEntry> CButton::Routes()
     return entries;
 }
 
-bool CButton::OnCustomDraw(UINT, NMHDR* header, LRESULT* result)
+bool CButton::OnCustomDraw(NMHDR* header, LRESULT* result)
 {
     const auto* customDraw = reinterpret_cast<NMCUSTOMDRAW*>(header);
     if (customDraw->dwDrawStage == CDDS_POSTPAINT)
@@ -740,7 +740,7 @@ std::span<const RouteEntry> CSliderCtrl::Routes()
     return entries;
 }
 
-bool CSliderCtrl::OnCustomDraw(UINT, NMHDR* header, LRESULT* result)
+bool CSliderCtrl::OnCustomDraw(NMHDR* header, LRESULT* result)
 {
     if (!DarkMode::IsDarkModeActive() || !IsWindowEnabled()) return false;
 
@@ -926,22 +926,9 @@ UINT MenuRef::ShowPopup(const UINT flags, const POINT pt, WindowRef window,
         pt.x, pt.y, owner, lptpm);
 }
 
-void MenuRef::SetItemEnabled(const int item, const bool enable, const ItemLookup lookup) const
+void MenuRef::SetItemEnabled(const int position, const bool enable) const noexcept
 {
-    if (item < 0) return;
-    const UINT flags = lookup == ItemLookup::Command ? MF_BYCOMMAND : MF_BYPOSITION;
-    EnableItem(static_cast<UINT>(item), flags | (enable ? MF_ENABLED : MF_DISABLED | MF_GRAYED));
-}
-
-bool MenuRef::IsItemEnabled(const UINT item, const ItemLookup lookup) const noexcept
-{
-    const UINT flags = lookup == ItemLookup::Command ? MF_BYCOMMAND : MF_BYPOSITION;
-    return (GetItemState(item, flags) & (MF_DISABLED | MF_GRAYED)) == 0;
-}
-
-UINT MenuRef::CheckItem(const UINT id, const UINT flags) const noexcept
-{
-    return CheckMenuItem(m_hMenu, id, flags);
+    if (position >= 0) EnableItem(position, MF_BYPOSITION | (enable ? MF_ENABLED : MF_DISABLED | MF_GRAYED));
 }
 
 MenuRef WindowRef::GetMenu() const

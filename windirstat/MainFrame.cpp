@@ -248,16 +248,11 @@ void CPacmanControl::OnPaint()
 
 }
 
-UINT CMainFrame::s_TaskBarMessage = ::RegisterWindowMessage(L"TaskbarButtonCreated");
-
-CMainFrame::CMainFrame()
-{
-    s_Singleton = this;
-}
+CMainFrame::CMainFrame() = default;
 
 CMainFrame::~CMainFrame()
 {
-    s_Singleton = nullptr;
+    if (m_accelerators) DestroyAcceleratorTable(m_accelerators);
 }
 
 void CMainFrame::OnSetFocus(WindowRef /*pOldWnd*/)
@@ -342,8 +337,8 @@ void CMainFrame::SetProgressComplete()
     DestroyProgress();
     CWinDirStatModel::Get()->SetScanTitlePrefix(wds::strEmpty);
 
-    // Completion arrives as a sent message, so refresh toolbar commands without waiting for input
-    CDirStatApp::Get()->OnIdle(0);
+    // Scan commands stay disabled until the coordinator returns from this callback and exits.
+    m_toolBarRefreshPending = true;
 }
 
 void CMainFrame::SuspendState(const bool suspend)
@@ -482,20 +477,13 @@ void CMainFrame::SetStatusPaneText(const CDC& cdc, const CStatusBar::PaneId pane
     m_wndStatusBar.SetPaneText(pane, text, std::max(static_cast<int>(cx), ScaleForDpi(minWidth)));
 }
 
-int CMainFrame::OnCreate(const LPCREATESTRUCT lpCreateStruct)
+int CMainFrame::OnCreate(LPCREATESTRUCT)
 {
-    if (CFrameWnd::OnCreate(lpCreateStruct) == -1)
-    {
-        return -1;
-    }
+    if (CallDefaultHandler() == -1 || !OnCreateClient()) return -1;
 
-    // Set up status pane and force initial field population
-    m_wndStatusBar.Create(this);
-
+    // Set up the bars before positioning the watcher filter.
+    if (!m_wndStatusBar.Create(this) || !m_wndToolBar.Create(this)) return -1;
     UpdatePaneText();
-
-    m_wndToolBar.Create(this);
-    m_wndToolBar.ModifyStyle(0, WS_CLIPCHILDREN);
     if (!m_watcherFilter.Create(WS_CHILD | WS_TABSTOP | WS_BORDER | ES_AUTOHSCROLL,
         CRect(), &m_wndToolBar, ID_WATCHER_FILTER)) return -1;
     const auto filterHint = Localization::Lookup(IDS_WATCHER_FILTER);
@@ -535,17 +523,27 @@ void CMainFrame::InvokeInMessageThread(std::function<void()> callback) const
     else Get()->SendMessage(WM_CALLBACKUI, 0, &callback);
 }
 
-bool CMainFrame::RouteCommand(const UINT nID, const int nCode, void* pExtra, const bool execute)
+bool CMainFrame::RouteCommand(const UINT nID, const int nCode, CCmdUI* state, const bool execute)
 {
     // While deletions run, the only operations left are further deletions
     if (const auto* model = CWinDirStatModel::Get(); model != nullptr && model->IsDeleting() &&
         (nCode == CommandCode || nCode == UpdateCode) &&
         nID != ID_CLEANUP_DELETE && nID != ID_CLEANUP_DELETE_BIN && nID != ID_CLEANUP_EMPTY_FOLDER)
     {
-        if (nCode == UpdateCode && pExtra != nullptr) static_cast<CCmdUI*>(pExtra)->Enable(false);
+        if (state != nullptr) state->Enable(false);
         return true;
     }
-    return CFrameWnd::RouteCommand(nID, nCode, pExtra, execute);
+
+    // Give the focused control and its ancestors precedence over frame, model and app commands.
+    if (const HWND focus = ::GetFocus(); IsChild(focus))
+    {
+        for (HWND window = focus; window && window != m_hWnd; window = ::GetParent(window))
+            if (CWnd* target = FindAttached(window); target && target->RouteCommand(nID, nCode, state, execute))
+                return true;
+    }
+    if (CWnd::RouteCommand(nID, nCode, state, execute)) return true;
+    if (auto* model = CWinDirStatModel::Get(); model && model->RouteCommand(nID, nCode, state, execute)) return true;
+    return CDirStatApp::Get()->RouteCommand(nID, nCode, state, execute);
 }
 
 bool CMainFrame::PreprocessMessage(MSG* pMsg)
@@ -557,7 +555,7 @@ bool CMainFrame::PreprocessMessage(MSG* pMsg)
         model->CancelDeletions(false);
         return true;
     }
-    return CFrameWnd::PreprocessMessage(pMsg);
+    return m_accelerators && TranslateAcceleratorW(m_hWnd, m_accelerators, pMsg);
 }
 
 void CMainFrame::OnClose()
@@ -574,7 +572,7 @@ void CMainFrame::OnClose()
     // Suspend the scan and wait for scan to complete
     CWinDirStatModel::Get()->StopScanningEngine(CWinDirStatModel::Abort);
 
-    if (m_cleanupThread.joinable()) CWinApp::RunTaskWithUiUpdates([this] { m_cleanupThread.join(); });
+    if (m_cleanupThread.joinable()) RunTaskWithUiUpdates([this] { m_cleanupThread.join(); });
 
     // Stop icon queue
     GetIconHandler()->StopAsyncShellInfoQueue();
@@ -593,7 +591,8 @@ void CMainFrame::OnDestroy()
     SavePersistentAttributes();
 
     // Windows destroys child windows after WM_DESTROY returns.
-    CFrameWnd::OnDestroy();
+    CallDefaultHandler();
+    PostQuitMessage(0);
 }
 
 void CMainFrame::SavePersistentAttributes() const
@@ -620,8 +619,6 @@ void CMainFrame::PostNcDestroy()
 {
     // Child controls have captured their final persistent state by this point.
     PersistedSetting::WritePersistedProperties();
-
-    CFrameWnd::PostNcDestroy();
 }
 
 bool CMainFrame::OnCreateClient()
@@ -664,7 +661,7 @@ void CMainFrame::UpdateAllPanes(CWnd* sender, const MODEL_CHANGE change, CItem* 
 
 void CMainFrame::UpdateFrameTitleForScan(const std::wstring_view scanName)
 {
-    SetDocumentTitle(scanName);
+    SetText(scanName.empty() ? m_baseTitle : std::format(L"{} - {}", m_baseTitle, scanName));
 }
 
 std::wstring CMainFrame::GetFullBaseTitle()
@@ -673,26 +670,49 @@ std::wstring CMainFrame::GetFullBaseTitle()
         IsElevationActive() ? std::format(L" ({})", Localization::Lookup(IDS_ADMIN)) : wds::strEmpty);
 }
 
-bool CMainFrame::PreCreateWindow(CREATESTRUCT& cs)
+bool CMainFrame::Create()
 {
-    // seed initial Title bar text
-    static std::wstring title = GetFullBaseTitle();
-    cs.lpszName = title.c_str();
-    cs.style |= WS_CLIPCHILDREN;
+    // Set the title and activation policy before Windows creates the frame.
+    m_baseTitle = GetFullBaseTitle();
+    const DWORD exStyle = CDirStatApp::Get()->GetReportCommand().IsExport() ? WS_EX_NOACTIVATE : 0;
+    const auto className = RegisterWindowClass(CS_DBLCLKS, LoadCursorW(nullptr, IDC_ARROW),
+        reinterpret_cast<HBRUSH>(COLOR_3DFACE + 1), LoadIconW(GetAppInstance(), MAKEINTRESOURCEW(IDR_MAINFRAME)));
+    auto menu = CMenu::LoadResource(IDR_MAINFRAME);
+    if (!menu || !CreateEx(exStyle, className, m_baseTitle.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, menu.Handle())) return false;
 
-    if (!CFrameWnd::PreCreateWindow(cs))
-    {
-        return false;
-    }
-
-    // Prevent flashing of the main window when launching in non-interactive mode
-    if (CDirStatApp::Get()->GetReportCommand().IsExport())
-    {
-        cs.style &= ~WS_VISIBLE;
-        cs.dwExStyle |= WS_EX_NOACTIVATE;
-    }
-
+    // The frame owns its menu for the lifetime of the window.
+    menu.Detach();
+    m_accelerators = LoadAcceleratorsW(GetAppInstance(), MAKEINTRESOURCEW(IDR_MAINFRAME));
+    UpdateLayout();
+    Localization::UpdateMenu(GetMenu());
+    ApplyMenuFont(m_hWnd);
+    Localization::UpdateDialogs(*this);
+    UpdateFrameTitleForScan();
     return true;
+}
+
+void CMainFrame::UpdateLayout()
+{
+    // The bars can be visible in the layout before the frame itself is shown.
+    const CRect client = GetClientRect();
+    int top = client.top;
+    int bottom = client.bottom;
+    if (m_wndToolBar.GetStyle() & WS_VISIBLE)
+    {
+        const int height = m_wndToolBar.PreferredHeight();
+        m_wndToolBar.SetWindowPos(nullptr, client.left, top, client.Width(), height, SWP_NOZORDER | SWP_NOACTIVATE);
+        top += height;
+    }
+    if (m_wndStatusBar.GetStyle() & WS_VISIBLE)
+    {
+        const int height = m_wndStatusBar.PreferredHeight();
+        bottom -= height;
+        m_wndStatusBar.SetWindowPos(nullptr, client.left, bottom, client.Width(), height, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (m_splitter.Handle())
+        m_splitter.SetWindowPos(nullptr, client.left, top, client.Width(), std::max(0, bottom - top),
+            SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void CMainFrame::ExpandFileTabbedView()
@@ -814,7 +834,8 @@ void CMainFrame::OnTimer(const UINT_PTR nIDEvent)
     }
 
     // UI updates that do need to be processed frequently
-    if (!CWinDirStatModel::Get()->IsRootDone() && !IsScanSuspended())
+    auto* model = CWinDirStatModel::Get();
+    if (!model->IsRootDone() && !IsScanSuspended())
     {
         // Update the visual progress at the bottom of the screen
         UpdateProgress();
@@ -836,7 +857,13 @@ void CMainFrame::OnTimer(const UINT_PTR nIDEvent)
         }
     }
 
-    CWinDirStatModel::Get()->RunPendingHeapCleanup();
+    // Refresh once after the scan exits, even if no input arrives.
+    if (m_toolBarRefreshPending && !model->IsScanRunning())
+    {
+        m_toolBarRefreshPending = false;
+        UpdateToolBarCommands();
+    }
+    model->RunPendingHeapCleanup();
 
     CallDefaultHandler();
 }

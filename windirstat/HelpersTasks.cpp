@@ -354,7 +354,7 @@ void RunElevated(const std::wstring& cmdLine, const bool waitForExit)
     if (waitForExit)
     {
         DWORD code = 1;
-        if (!CWinApp::WaitForHandleWithUiUpdates(process) || !GetExitCodeProcess(process, &code))
+        if (!WaitForHandleWithUiUpdates(process) || !GetExitCodeProcess(process, &code))
             ExitProcess(1);
         ExitProcess(code);
     }
@@ -995,7 +995,7 @@ void CopyAllDriveMappings() noexcept
     // Wait for all mappings to complete with a busy cursor while keeping the window responsive.
     if (futures.empty()) return;
     CWaitCursor wc;
-    CWinApp::RunTaskWithUiUpdates([&]
+    RunTaskWithUiUpdates([&]
     {
         for (auto& f : futures) f.wait();
     });

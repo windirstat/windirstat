@@ -24,12 +24,44 @@ CDirStatApp CDirStatApp::s_singleton;
 int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ LPWSTR lpCmdLine, _In_ int nShowCmd)
 {
     InitCommonControls();
-    CDirStatApp* app = CDirStatApp::Get();
-    app->m_lpCmdLine = lpCmdLine;
-    app->m_nCmdShow = nShowCmd;
-    if (app->InitInstance()) return app->Run();
-    if (app->m_pMainWnd != nullptr) app->m_pMainWnd->DestroyWindow();
-    return app->ExitInstance();
+    auto* app = CDirStatApp::Get();
+    if (!app->InitInstance(lpCmdLine, nShowCmd)) return 1;
+
+    // Refresh toolbar commands once when the message queue drains after input.
+    auto* frame = app->GetMainFrame();
+    bool updateCommands = true;
+    MSG message{};
+    for (;;)
+    {
+        if (updateCommands && !PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE))
+        {
+            frame->UpdateToolBarCommands();
+            updateCommands = false;
+        }
+
+        const int result = GetMessageW(&message, nullptr, 0, 0);
+        if (result <= 0) return result < 0 ? -1 : static_cast<int>(message.wParam);
+        if (!PreTranslateWindowTree(frame->Handle(), &message))
+        {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        if (message.message != WM_TIMER && message.message != WM_MOUSEMOVE && message.message != WM_NCMOUSEMOVE &&
+            message.message != WM_PAINT && message.message != 0x0118 /* WM_SYSTIMER */)
+            updateCommands = true;
+    }
+}
+
+CWnd* GetMainWindow()
+{
+    auto* frame = CMainFrame::Get();
+    return frame && frame->Handle() ? frame : nullptr;
+}
+
+HWND GetMainWindowHandle() noexcept
+{
+    const auto* frame = CMainFrame::Get();
+    return frame ? frame->Handle() : nullptr;
 }
 
 CDirStatApp::CDirStatApp()
@@ -336,7 +368,7 @@ struct LaunchOptions
     }
 };
 
-bool CDirStatApp::InitInstance()
+bool CDirStatApp::InitInstance(const wchar_t* commandLine, const int showCommand)
 {
     // Restrict DLL search to System32 — prevents DLL hijacking from CWD or PATH
     if (const auto pSetDefaultDllDirectories = reinterpret_cast<decltype(&SetDefaultDllDirectories)>(
@@ -369,16 +401,16 @@ bool CDirStatApp::InitInstance()
     Gdiplus::GdiplusStartup(&gdiplusToken, &gdiplusStartupInput, nullptr);
 
     // Explorer hands a multi-selection to one COM server process instead of starting one process per item
-    static std::wstring shellArguments;
-    if (_wcsicmp(m_lpCmdLine, L"-Embedding") == 0)
+    std::wstring shellArguments;
+    if (_wcsicmp(commandLine, L"-Embedding") == 0)
     {
         shellArguments = CShellVerbServer::ReceiveArguments();
         if (shellArguments.empty()) ExitProcess(1);
-        m_lpCmdLine = shellArguments.data();
+        commandLine = shellArguments.data();
     }
 
     LaunchOptions options;
-    if (!options.Parse(m_lpCmdLine, m_report)) ExitProcess(1);
+    if (!options.Parse(commandLine, m_report)) ExitProcess(1);
 
     const bool hideApp = m_report.IsExport();
     const bool autoElevate = IsElevationAvailable() && COptions::AutoElevate && !COptions::ShowElevationPrompt;
@@ -386,7 +418,7 @@ bool CDirStatApp::InitInstance()
     // Elevate non-interactive operations before rejecting protected paths or applying changes.
     // A relaunch cannot inherit standard output, so a dash save continues without elevating.
     if (autoElevate && ((hideApp && m_report.path != L"-") || options.legacyUninstall))
-        RunElevated(m_lpCmdLine, hideApp);
+        RunElevated(commandLine, hideApp);
 
     if (options.legacyUninstall)
     {
@@ -406,17 +438,14 @@ bool CDirStatApp::InitInstance()
     if (hideApp)
     {
         if (options.targets.empty() || options.invalidPath) ExitProcess(1);
-        m_nCmdShow = SW_HIDE;
         COptions::ScanForDuplicates = m_report.id == ID_SAVE_DUPLICATES;
     }
 
     m_model = std::make_unique<CWinDirStatModel>();
 
     m_mainFrame = std::make_unique<CMainFrame>();
-    m_pMainWnd = m_mainFrame.get();
-    if (!m_mainFrame->CreateFromResource(IDR_MAINFRAME))
+    if (!m_mainFrame->Create())
     {
-        m_pMainWnd = nullptr;
         m_mainFrame.reset();
         return false;
     }
@@ -427,30 +456,30 @@ bool CDirStatApp::InitInstance()
     SmartPointer elevationOwner(DestroyWindow, HWND{});
     if (autoElevate && !hideApp)
     {
-        const CRect rect = m_pMainWnd->GetWindowRect();
+        const CRect rect = m_mainFrame->GetWindowRect();
         elevationOwner = CreateWindowEx(WS_EX_TOOLWINDOW, WC_STATIC, nullptr, WS_POPUP | WS_VISIBLE,
             (rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2,
             0, 0, nullptr, nullptr, GetAppInstance(), nullptr);
         if (elevationOwner != nullptr)
         {
             ::SetForegroundWindow(elevationOwner);
-            RunElevated(m_lpCmdLine);
+            RunElevated(commandLine);
         }
     }
 
     m_mainFrame->InitialShowWindow();
-    m_pMainWnd->ShowWindow(m_nCmdShow);
-    m_pMainWnd->Invalidate();
-    m_pMainWnd->UpdateWindow();
+    m_mainFrame->ShowWindow(hideApp ? SW_HIDE : showCommand);
+    m_mainFrame->Invalidate();
+    m_mainFrame->UpdateWindow();
 
     // Bring interactive launches to the foreground, including launches from setup.
     if (!hideApp)
     {
-        m_pMainWnd->BringWindowToTop();
-        m_pMainWnd->SetForegroundWindow();
+        m_mainFrame->BringWindowToTop();
+        m_mainFrame->SetForegroundWindow();
 
         // Fall back to the main window if the temporary UAC owner could not be created.
-        if (autoElevate && elevationOwner == nullptr) RunElevated(m_lpCmdLine);
+        if (autoElevate && elevationOwner == nullptr) RunElevated(commandLine);
     }
 
     // Attempt to enable backup / restore privileges if running as admin
@@ -473,14 +502,14 @@ bool CDirStatApp::InitInstance()
     if (!hideApp && COptions::ShowElevationPrompt && IsElevationAvailable())
     {
         const auto [nID, isChecked] = CMessageBoxDlg::Show(Localization::Lookup(IDS_ELEVATION_QUESTION),
-            Localization::Lookup(IDS_DONT_SHOW_AGAIN),false, MB_YESNO | MB_ICONQUESTION, m_pMainWnd);
+            Localization::Lookup(IDS_DONT_SHOW_AGAIN),false, MB_YESNO | MB_ICONQUESTION, m_mainFrame.get());
 
         COptions::ShowElevationPrompt = !isChecked;
         if (isChecked) COptions::AutoElevate = (nID == IDYES); // Remember the user's choice if the checkbox is checked
 
         if (nID == IDYES)
         {
-            RunElevated(m_lpCmdLine);
+            RunElevated(commandLine);
         }
     }
 
@@ -499,12 +528,6 @@ bool CDirStatApp::InitInstance()
     }
 
     return true;
-}
-
-bool CDirStatApp::IsIdleMessage(const MSG* pMsg) const noexcept
-{
-    // Timer-driven UI updates do not start another idle-processing cycle.
-    return pMsg->message != WM_TIMER && CWinApp::IsIdleMessage(pMsg);
 }
 
 void CDirStatApp::OnAppAbout()

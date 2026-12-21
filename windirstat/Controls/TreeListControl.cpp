@@ -910,7 +910,7 @@ void CTreeListControl::OnSetFocus(WindowRef /*pOldWnd*/)
     }
 }
 
-bool CTreeListControl::OnHeaderEndDrag(UINT, NMHDR* pNMHDR, LRESULT* pResult) const
+bool CTreeListControl::OnHeaderEndDrag(NMHDR* pNMHDR, LRESULT* pResult) const
 {
     if (!m_blockFirstColumnReorder)
     {

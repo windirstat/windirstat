@@ -28,9 +28,10 @@ void CMainFrame::OnUpdateToolsRecovery(CCmdUI* pCmdUI) const
     pCmdUI->Enable(IsElevationActive());
 }
 
-void CMainFrame::OnInitMenuPopup(MenuRef pPopupMenu, const UINT nIndex, const bool bSysMenu)
+void CMainFrame::OnInitMenuPopup(MenuRef pPopupMenu, UINT, const bool bSysMenu)
 {
-    CFrameWnd::OnInitMenuPopup(pPopupMenu, nIndex, bSysMenu);
+    if (bSysMenu || !pPopupMenu) return;
+    UpdateMenuCommands(pPopupMenu);
 
     if (const auto [explorerMenu, explorerMenuPos] = LocateNamedMenu(pPopupMenu,
         Localization::Lookup(IDS_MENU_EXPLORER_MENU), false); explorerMenu != nullptr)
@@ -136,7 +137,7 @@ std::pair<MenuRef,int> CMainFrame::LocateNamedMenu(MenuRef menu, const std::wstr
     return { subMenu, subMenuPos };
 }
 
-void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader) const
+void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader)
 {
     CWinDirStatModel* model = CWinDirStatModel::Get();
     const auto& items = model->GetAllSelected();
@@ -146,18 +147,13 @@ void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader) const
     auto [compressMenu, compressMenuPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_COMPRESS_MENU), false);
     if (compressMenu && compressMenuPos >= 0)
     {
-        // Check if any submenu items are enabled
-        const int menuItemCount = compressMenu.GetItemCount();
-        const bool anyEnabled = std::ranges::any_of(std::views::iota(0, menuItemCount), [&](const int i)
+        // Only the parent needs updating until the compression submenu opens.
+        bool anyEnabled = false;
+        for (int i = 0; i < compressMenu.GetItemCount() && !anyEnabled; ++i)
         {
-            CCmdUI state;
-            state.m_nIndex = i;
-            state.m_nID = compressMenu.GetItemId(i);
-            state.m_menu = compressMenu;
-            state.Update(const_cast<CMainFrame*>(this), false);
-            return compressMenu.IsItemEnabled(i);
-        });
-
+            const UINT id = compressMenu.GetItemId(i);
+            if (id != 0 && id != static_cast<UINT>(-1)) anyEnabled = GetCommandState(id).enabled;
+        }
         menu.SetItemEnabled(compressMenuPos, anyEnabled);
     }
 
@@ -383,9 +379,10 @@ void CMainFrame::UpdatePaneText()
     LayoutProgress();
 }
 
-void CMainFrame::OnSize(const UINT nType, const int cx, const int cy)
+void CMainFrame::OnSize(UINT, int, int)
 {
-    CFrameWnd::OnSize(nType, cx, cy);
+    UpdateLayout();
+    CallDefaultHandler();
     LayoutProgress();
     LayoutWatcherFilter();
 }
@@ -632,8 +629,33 @@ static void PaintWatcherAutoScroll(Gdiplus::Graphics& g, const bool enabled)
     }
 }
 
+void CMainFrame::OnToggleViewBar(const UINT id)
+{
+    const WindowRef bar = id == ID_VIEW_TOOLBAR ? WindowRef(&m_wndToolBar) : WindowRef(&m_wndStatusBar);
+    bar.ShowWindow((bar.GetStyle() & WS_VISIBLE) ? SW_HIDE : SW_SHOW);
+    UpdateLayout();
+    LayoutProgress();
+    LayoutWatcherFilter();
+}
+
+void CMainFrame::OnUpdateViewBarMenu(CCmdUI* state) const
+{
+    const auto style = state->m_nID == ID_VIEW_TOOLBAR ? m_wndToolBar.GetStyle() : m_wndStatusBar.GetStyle();
+    state->SetCheck((style & WS_VISIBLE) != 0);
+}
+
+void CMainFrame::UpdateToolBarLayout()
+{
+    m_wndToolBar.UpdateLayout();
+    UpdateLayout();
+    UpdateToolBarCommands();
+    m_wndToolBar.RedrawWindow(RDW_INVALIDATE | RDW_UPDATENOW);
+    LayoutWatcherFilter();
+}
+
 void CMainFrame::RebuildToolBar(const bool rebuildButtons)
 {
+    constexpr UINT ID_SEPARATOR = 0;
     constexpr int baseImageSize = 20;
     const int imageSize = ScaleForToolBarDpi(baseImageSize, m_wndToolBar);
     const SIZE buttonSize
@@ -642,7 +664,7 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
         ScaleForToolBarDpi(m_defaultButtonSize.cy, m_wndToolBar)
     };
 
-    if (CDirStatApp::Get()->m_pMainWnd == nullptr) return;
+    if (!m_wndToolBar.Handle()) return;
     m_wndToolBar.SetFont(GetAppFont(m_wndToolBar));
     m_watcherFilter.SetFont(GetAppFont(m_wndToolBar));
     const auto toolTip = reinterpret_cast<HWND>(m_wndToolBar.SendNativeMessage(TB_GETTOOLTIPS));
@@ -650,8 +672,7 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
     if (!rebuildButtons)
     {
         m_wndToolBar.SetButtonSize(buttonSize);
-        m_wndToolBar.UpdateLayout();
-        LayoutWatcherFilter();
+        UpdateToolBarLayout();
         return;
     }
 
@@ -738,8 +759,7 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
     SetWatcherToolBarButtons(m_fileTabbedView != nullptr &&
         m_fileTabbedView->IsActive(FileTab::Watcher), false);
 
-    m_wndToolBar.UpdateLayout();
-    LayoutWatcherFilter();
+    UpdateToolBarLayout();
 }
 
 void CMainFrame::SetWatcherToolBarButtons(const bool visible, const bool updateLayout)
@@ -756,8 +776,7 @@ void CMainFrame::SetWatcherToolBarButtons(const bool visible, const bool updateL
 
     // Recompute button locations and repaint; a size-only adjustment does
     // not refresh the layout when the docked toolbar extents are unchanged
-    if (changed && updateLayout) m_wndToolBar.UpdateLayout();
-    LayoutWatcherFilter();
+    if (changed && updateLayout) UpdateToolBarLayout();
 }
 
 void CMainFrame::LayoutWatcherFilter()
@@ -771,7 +790,7 @@ void CMainFrame::LayoutWatcherFilter()
     rect.Deflate(ScaleForToolBarDpi(4, m_wndToolBar), ScaleForToolBarDpi(2, m_wndToolBar));
     rect.left = button.right + ScaleForToolBarDpi(6, m_wndToolBar);
     rect.right = std::min<LONG>(rect.right, rect.left + ScaleForToolBarDpi(220, m_wndToolBar));
-    const bool visible = active && hasButton && rect.Height() > 0 &&
+    const bool visible = (m_wndToolBar.GetStyle() & WS_VISIBLE) && active && hasButton && rect.Height() > 0 &&
         rect.Width() >= ScaleForToolBarDpi(80, m_wndToolBar);
     if (!visible && m_watcherFilter.HasFocus()) m_fileTabbedView->FocusActiveTabContent();
     m_watcherFilter.ShowWindow(visible ? SW_SHOWNA : SW_HIDE);
@@ -1010,21 +1029,6 @@ bool CMainFrame::OnNcActivate(bool /*bActive*/)
     const bool ret = CallDefaultHandler() != 0;
     DarkMode::DrawMenuClientArea(*this);
     return ret;
-}
-
-bool CMainFrame::CreateFromResource(const UINT nIDResource)
-{
-    if (!CFrameWnd::CreateFromResource(nIDResource))
-    {
-        return false;
-    }
-
-    Localization::UpdateMenu(GetMenu());
-    ApplyMenuFont(m_hWnd);
-    Localization::UpdateDialogs(*this);
-    UpdateFrameTitleForScan();
-
-    return true;
 }
 
 void CMainFrame::OnToolsWatcher() const

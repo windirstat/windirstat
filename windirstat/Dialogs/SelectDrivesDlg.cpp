@@ -673,11 +673,11 @@ void CDrivesList::SelectItem(const CDriveItem* item)
     SetItemState(i, LVIS_SELECTED, LVIS_SELECTED);
 }
 
-void CDrivesList::OnDoubleClick(NMHDR* /*pNMHDR*/, LRESULT* pResult)
+void CDrivesList::OnDoubleClick(NMHDR* header, LRESULT* pResult)
 {
     *pResult = false;
 
-    const int i = HitTest(ToClient(CurrentMessage().pt));
+    const int i = HitTest(reinterpret_cast<NMITEMACTIVATE*>(header)->ptAction);
     if (i < 0) return;
 
     constexpr UINT selection = LVIS_SELECTED | LVIS_FOCUSED;

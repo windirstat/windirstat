@@ -8,6 +8,11 @@
 
 #include "UiApplication.h"
 
+inline constexpr UINT WDS_PANE_ID_BASE = 0xE900;
+inline constexpr UINT WDS_TOOLBAR_ID = 0xE81B;
+inline constexpr UINT WDS_STATUS_BAR_ID = 0xE801;
+inline constexpr UINT ID_APPLY_NOW = 0x3021;
+
 // -----------------------------------------------------------------------------
 //  CSplitterWnd (two-pane splitter)
 // -----------------------------------------------------------------------------
@@ -258,7 +263,7 @@ public:
     std::wstring m_text;
 };
 
-class CToolBar : public MessageTarget<CToolBar, CWnd>
+class CToolBar final : public MessageTarget<CToolBar, CWnd>
 {
 public:
     ~CToolBar() override
@@ -289,17 +294,14 @@ public:
     }
     int AddImage(const CBitmap& bmp);
 
-    bool Create(CFrameWnd* parent)
+    bool Create(CWnd* parent)
     {
-        constexpr DWORD style = WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | TBSTYLE_LIST |
-            CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER | TBSTYLE_TRANSPARENT;
+        constexpr DWORD style = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS |
+            TBSTYLE_LIST | CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER | TBSTYLE_TRANSPARENT;
         const CRect rect(0, 0, 0, 0);
         if (!CreateEx(0, TOOLBARCLASSNAMEW, nullptr, style, rect, parent, WDS_TOOLBAR_ID)) return false;
         SendNativeMessage(TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON));
         SendNativeMessage(TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS | TBSTYLE_EX_HIDECLIPPEDBUTTONS);
-        SendNativeMessage(TB_SETIMAGELIST, 0, m_imageList);
-        SendNativeMessage(TB_SETDISABLEDIMAGELIST, 0, m_disabledImageList);
-        parent->SetTopBar(this);
         return true;
     }
 
@@ -343,12 +345,7 @@ public:
         SendNativeMessage(TB_SETBITMAPSIZE, 0, MAKELPARAM(m_imageSize, m_imageSize));
         SendNativeMessage(TB_SETBUTTONSIZE, 0, MAKELPARAM(m_buttonSize.cx, m_buttonSize.cy));
         SendNativeMessage(TB_AUTOSIZE);
-        auto* frame = GetParent<CFrameWnd>();
-        frame->UpdateLayout();
-        OnUpdateCmdUI(frame);
-        RedrawWindow(RDW_INVALIDATE | RDW_UPDATENOW);
     }
-    void OnIdleUpdateCmdUI() override { OnUpdateCmdUI(GetParent<CFrameWnd>()); }
     int GetButtonIndex(const UINT id) const { return static_cast<int>(SendNativeMessage(TB_COMMANDTOINDEX, id)); }
     bool GetButtonRect(const int index, RECT& rect) const
     {
@@ -375,31 +372,24 @@ public:
         const CSize sz(LOWORD(r), HIWORD(r));
         return sz.cx > 0 && sz.cy > 0 ? sz : m_buttonSize;
     }
-    CSize PreferredSize() const override
-    {
-        const CRect rcParent = GetParent().GetClientRect();
-        return CSize(rcParent.Width(), GetButtonSize().cy + ::ScaleForScreenDpi(2, m_hWnd));
-    }
+    int PreferredHeight() const { return GetButtonSize().cy + ScaleForScreenDpi(2, m_hWnd); }
 
-    void OnUpdateCmdUI(CFrameWnd* pTarget)
+    void UpdateCommands(CCmdTarget& target)
     {
-        struct CToolBarCmdUI : CCmdUI
+        if (!m_hWnd) return;
+        const int count = GetButtonCount();
+        for (int i = 0; i < count; ++i)
         {
-            CToolBar* pBar = nullptr;
-            void Enable(const bool bOn) override { pBar->SendNativeMessage(TB_ENABLEBUTTON, m_nID, MAKELONG(bOn, 0)); }
-            void SetCheck(const int nCheck) override { pBar->SendNativeMessage(TB_CHECKBUTTON, m_nID, MAKELONG(nCheck != 0, 0)); }
-            void SetRadio(const bool bOn) override { SetCheck(bOn); }
-            void SetText(LPCWSTR) override {}
-        };
-        const int n = GetButtonCount();
-        CToolBarCmdUI state; state.pBar = this;
-        for (const int i : std::views::iota(0, n))
-        {
-            TBBUTTON b{}; SendNativeMessage(TB_GETBUTTON, static_cast<WPARAM>(i), &b);
-            if (b.idCommand == 0 || (b.fsStyle & BTNS_SEP)) continue;
-            state.m_nID = static_cast<UINT>(b.idCommand);
-            state.m_nIndex = static_cast<UINT>(i);
-            state.Update(pTarget, true);
+            TBBUTTON button{};
+            if (!SendNativeMessage(TB_GETBUTTON, i, &button) || button.idCommand == 0 ||
+                (button.fsStyle & BTNS_SEP)) continue;
+
+            // Native toolbar updates can invalidate the button even when its state is unchanged.
+            const auto state = target.GetCommandState(static_cast<UINT>(button.idCommand));
+            if (state.enabled != ((button.fsState & TBSTATE_ENABLED) != 0))
+                SendNativeMessage(TB_ENABLEBUTTON, state.m_nID, state.enabled);
+            if (state.checked && *state.checked != ((button.fsState & TBSTATE_CHECKED) != 0))
+                SendNativeMessage(TB_CHECKBUTTON, state.m_nID, *state.checked);
         }
     }
 
@@ -450,12 +440,12 @@ private:
 // -----------------------------------------------------------------------------
 //  CStatusBar (custom drawn)
 // -----------------------------------------------------------------------------
-class CStatusBar : public MessageTarget<CStatusBar, CWnd>
+class CStatusBar final : public MessageTarget<CStatusBar, CWnd>
 {
 public:
     enum class PaneId : char { Idle, Size, Ram };
 
-    bool Create(CFrameWnd* pParentWnd)
+    bool Create(CWnd* pParentWnd)
     {
         static constexpr wchar_t kCls[] = L"WdsStatusBar32";
         WNDCLASSEXW wc{ sizeof(wc) };
@@ -465,10 +455,7 @@ public:
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         wc.lpszClassName = kCls;
         RegisterClassExW(&wc);
-        const CRect rc(0, 0, 0, 0);
-        if (!CreateEx(0, kCls, nullptr, WS_CHILD | WS_VISIBLE, rc, pParentWnd, WDS_STATUS_BAR_ID)) return false;
-        pParentWnd->SetBottomBar(this);
-        return true;
+        return CreateEx(0, kCls, nullptr, WS_CHILD | WS_VISIBLE, CRect(), pParentWnd, WDS_STATUS_BAR_ID);
     }
     void SetPaneText(const PaneId pane, const std::wstring_view text, const int width)
     {
@@ -484,11 +471,7 @@ public:
         return LayoutPanes()[std::to_underlying(pane)];
     }
 
-    CSize PreferredSize() const override
-    {
-        const CRect rcParent = GetParent().GetClientRect();
-        return CSize(rcParent.Width(), ::ScaleForDpi(22, m_hWnd));
-    }
+    int PreferredHeight() const { return ScaleForDpi(22); }
 
     static void DrawPaneBorder(CDC& dc, const CRect& rect);
 

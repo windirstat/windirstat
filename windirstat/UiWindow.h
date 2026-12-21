@@ -80,7 +80,6 @@ public:
     virtual bool PreprocessMessage(MSG*) { return false; }
     virtual void OnFontSizeChanged(int, int) {}
     virtual void OnAppearanceChanged() {}
-    virtual void OnIdleUpdateCmdUI() {}
     virtual void SavePersistentAttributes() const {}
 
     bool CreateEx(const DWORD dwExStyle, const LPCWSTR lpszClassName, const LPCWSTR lpszWindowName, const DWORD dwStyle,
@@ -214,8 +213,6 @@ public:
     MessageResult RouteWindowMessage(UINT msg, WPARAM wParam, LPARAM lParam);
     virtual bool OnCommand(WPARAM wParam, LPARAM lParam);
     virtual MessageResult OnNotify(WPARAM wParam, LPARAM lParam);
-    bool RouteReflectedCommand(int code);
-    MessageResult RouteReflectedNotification(NMHDR* pNMHDR);
 
     LRESULT DefWindowProc(const UINT msg, const WPARAM wParam, const LPARAM lParam) const
     {
@@ -251,8 +248,6 @@ public:
 
     // owner-draw reflection targets
     virtual void DrawItem(LPDRAWITEMSTRUCT) {}
-    // docked-bar sizing (frame layout queries this)
-    virtual CSize PreferredSize() const { return GetWindowRect().Size(); }
 
 protected:
     WNDPROC m_pfnSuper = nullptr;
@@ -304,10 +299,7 @@ private:
 };
 
 // -----------------------------------------------------------------------------
-//  CMenu
-// -----------------------------------------------------------------------------
-// -----------------------------------------------------------------------------
-//  Type-safe message handlers (defined now that CDC/CWnd/CMenu exist)
+//  Type-safe message handlers
 // -----------------------------------------------------------------------------
 template<typename T> struct MemberFunctionTraits;
 template<typename Return, typename Class, typename... Args>
@@ -367,9 +359,9 @@ MessageResult InvokeNotifyHandler(CCmdTarget& target, UINT, WPARAM, const LPARAM
     if constexpr (std::is_same_v<Signature, void()>) std::invoke(Handler, object);
     else if constexpr (std::is_same_v<Signature, void(NMHDR*, LRESULT*)>)
         std::invoke(Handler, object, notify, &result);
-    else if constexpr (std::is_same_v<Signature, bool(UINT, NMHDR*, LRESULT*)>)
+    else if constexpr (std::is_same_v<Signature, bool(NMHDR*, LRESULT*)>)
     {
-        if (!std::invoke(Handler, object, static_cast<UINT>(notify->idFrom), notify, &result)) return {};
+        if (!std::invoke(Handler, object, notify, &result)) return {};
     }
     else
         static_assert(InvalidMessageHandler<Signature>, "Unsupported notification-handler signature");
@@ -398,25 +390,19 @@ MessageResult InvokeWindowHandler(CCmdTarget& target, const UINT message, WPARAM
         result = std::invoke(Handler, object, &dc);
     }
     else if constexpr (std::is_same_v<Signature, void(UINT, CPoint)>)
-        std::invoke(Handler, object, static_cast<UINT>(wParam),
-            CPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))));
+        std::invoke(Handler, object, static_cast<UINT>(wParam), CPoint::FromLParam(lParam));
     else if constexpr (std::is_same_v<Signature, bool(UINT, short, CPoint)>)
-    {
-        const bool handledResult = std::invoke(Handler, object, LOWORD(wParam), static_cast<short>(HIWORD(wParam)),
-            CPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))));
-        result = handledResult;
-    }
+        result = std::invoke(Handler, object, LOWORD(wParam), GET_WHEEL_DELTA_WPARAM(wParam),
+            CPoint::FromLParam(lParam));
     else if constexpr (std::is_same_v<Signature, void(UINT, UINT, UINT)>)
-        std::invoke(Handler, object, static_cast<UINT>(wParam), static_cast<UINT>(lParam & 0xFFFF),
-            static_cast<UINT>((lParam >> 16) & 0xFFFF));
+        std::invoke(Handler, object, static_cast<UINT>(wParam), LOWORD(lParam), HIWORD(lParam));
     else if constexpr (std::is_same_v<Signature, void(WindowRef)>)
     {
         const auto hwnd = reinterpret_cast<HWND>(message == WM_CAPTURECHANGED ? lParam : wParam);
         std::invoke(Handler, object, WindowRef(hwnd));
     }
     else if constexpr (std::is_same_v<Signature, void(WindowRef, CPoint)>)
-        std::invoke(Handler, object, WindowRef(reinterpret_cast<HWND>(wParam)),
-            CPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))));
+        std::invoke(Handler, object, WindowRef(reinterpret_cast<HWND>(wParam)), CPoint::FromLParam(lParam));
     else if constexpr (std::is_same_v<Signature, void(UINT_PTR)>)
         std::invoke(Handler, object, static_cast<UINT_PTR>(wParam));
     else if constexpr (std::is_same_v<Signature, void(MenuRef, UINT, bool)>)
@@ -435,34 +421,25 @@ MessageResult InvokeWindowHandler(CCmdTarget& target, const UINT message, WPARAM
         result = reinterpret_cast<LRESULT>(brush);
     }
     else if constexpr (std::is_same_v<Signature, LRESULT(CPoint)>)
-        result = std::invoke(Handler, object,
-            CPoint(static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))));
+        result = std::invoke(Handler, object, CPoint::FromLParam(lParam));
     else if constexpr (std::is_same_v<Signature, void(MINMAXINFO*)>)
         std::invoke(Handler, object, reinterpret_cast<MINMAXINFO*>(lParam));
     else if constexpr (std::is_same_v<Signature, void(bool)>)
         std::invoke(Handler, object, static_cast<bool>(wParam));
-    else if constexpr (std::is_same_v<Signature, bool(WindowRef, UINT, UINT)>)
-    {
-        const bool handledResult = std::invoke(Handler, object, WindowRef(reinterpret_cast<HWND>(wParam)),
+    else if constexpr (std::is_same_v<Signature, bool(WindowRef, UINT, UINT)> ||
+        std::is_same_v<Signature, int(WindowRef, UINT, UINT)>)
+        result = std::invoke(Handler, object, WindowRef(reinterpret_cast<HWND>(wParam)),
             LOWORD(lParam), HIWORD(lParam));
-        result = handledResult;
-    }
     else if constexpr (std::is_same_v<Signature, void(bool, DWORD)>)
         std::invoke(Handler, object, static_cast<bool>(wParam), static_cast<DWORD>(lParam));
     else if constexpr (std::is_same_v<Signature, void(UINT, LPCTSTR)>)
         std::invoke(Handler, object, static_cast<UINT>(wParam), reinterpret_cast<LPCTSTR>(lParam));
     else if constexpr (std::is_same_v<Signature, void(UINT, UINT, WindowRef)>)
-    {
-        WindowRef scrollBar = lParam ? WindowRef(reinterpret_cast<HWND>(lParam)) : nullptr;
-        std::invoke(Handler, object, LOWORD(wParam), HIWORD(wParam), scrollBar);
-    }
+        std::invoke(Handler, object, LOWORD(wParam), HIWORD(wParam), WindowRef(reinterpret_cast<HWND>(lParam)));
     else if constexpr (std::is_same_v<Signature, UINT()>)
         result = static_cast<LRESULT>(std::invoke(Handler, object));
     else if constexpr (std::is_same_v<Signature, void(bool, NCCALCSIZE_PARAMS*)>)
         std::invoke(Handler, object, static_cast<bool>(wParam), reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam));
-    else if constexpr (std::is_same_v<Signature, int(WindowRef, UINT, UINT)>)
-        result = static_cast<LRESULT>(std::invoke(Handler, object,
-            WindowRef(reinterpret_cast<HWND>(wParam)), LOWORD(lParam), HIWORD(lParam)));
     else if constexpr (std::is_same_v<Signature, LRESULT(WPARAM, LPARAM)>)
         result = std::invoke(Handler, object, wParam, lParam);
     else
@@ -492,7 +469,7 @@ namespace Route
     constexpr RouteEntry Update(const UINT firstId, const UINT lastId)
     {
         return { WM_COMMAND, static_cast<UINT>(UpdateCode), firstId, lastId,
-            &InvokeUpdateHandler<Handler>, nullptr };
+            &InvokeUpdateHandler<Handler> };
     }
 
     template<auto Handler>
@@ -504,7 +481,7 @@ namespace Route
     template<auto Handler>
     constexpr RouteEntry Control(const UINT code, const UINT firstId, const UINT lastId)
     {
-        return { WM_COMMAND, code, firstId, lastId, &InvokeCommandHandler<Handler>, nullptr };
+        return { WM_COMMAND, code, firstId, lastId, &InvokeCommandHandler<Handler> };
     }
 
     template<auto Handler>
@@ -516,19 +493,13 @@ namespace Route
     template<auto Handler>
     constexpr RouteEntry Window(const UINT message)
     {
-        return { message, 0, 0, 0, &InvokeWindowHandler<Handler>, nullptr };
-    }
-
-    template<auto Handler>
-    constexpr RouteEntry Registered(const UINT& message)
-    {
-        return { 0, 0, 0, 0, &InvokeWindowHandler<Handler>, &message };
+        return { message, 0, 0, 0, &InvokeWindowHandler<Handler> };
     }
 
     template<auto Handler>
     constexpr RouteEntry Notify(const UINT code, const UINT firstId, const UINT lastId)
     {
-        return { WM_NOTIFY, code, firstId, lastId, &InvokeNotifyHandler<Handler>, nullptr };
+        return { WM_NOTIFY, code, firstId, lastId, &InvokeNotifyHandler<Handler> };
     }
 
     template<auto Handler>
@@ -548,148 +519,6 @@ namespace Route
     {
         return Control<Handler>(code, ReflectedId, ReflectedId);
     }
-}
-
-// -----------------------------------------------------------------------------
-//  Dispatch implementations
-// -----------------------------------------------------------------------------
-inline bool CCmdTarget::RouteCommand(const UINT nID, const int nCode, void* pExtra, const bool execute)
-{
-    for (const RouteEntry& entry : GetRoutes())
-    {
-        if (entry.message != WM_COMMAND) continue;
-        if (entry.firstId == ReflectedId) continue;
-        if (entry.code != static_cast<UINT>(nCode)) continue;
-        if (nID < entry.firstId || nID > entry.lastId) continue;
-        if (!execute) return true;
-        if (entry.invoke(*this, WM_COMMAND, static_cast<WPARAM>(nID),
-            reinterpret_cast<LPARAM>(pExtra))) return true;
-    }
-    return false;
-}
-
-inline MessageResult CWnd::RouteWindowMessage(const UINT msg, const WPARAM wParam, const LPARAM lParam)
-{
-    if (msg == WM_SETCURSOR && g_waitCursorActive)
-    {
-        SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-        return TRUE;
-    }
-    if (msg == WM_COMMAND)
-    {
-        return OnCommand(wParam, lParam) ? MessageResult(0) : std::nullopt;
-    }
-    if (msg == WM_NOTIFY)
-    {
-        return OnNotify(wParam, lParam);
-    }
-    if (msg == WM_DRAWITEM)
-    {
-        if (auto* dis = reinterpret_cast<DRAWITEMSTRUCT*>(lParam); dis->CtlType != ODT_MENU && dis->hwndItem)
-            if (CWnd* pChild = FindAttached(dis->hwndItem))
-            {
-                pChild->DrawItem(dis);
-                return TRUE;
-            }
-    }
-
-    if (msg >= WM_CTLCOLORMSGBOX && msg <= WM_CTLCOLORSTATIC)
-    {
-        for (const RouteEntry& entry : GetRoutes())
-        {
-            if (entry.message != WM_CTLCOLOR) continue;
-            if (const auto result = entry.invoke(*this, msg, wParam, lParam)) return result;
-        }
-        return {};
-    }
-    for (const RouteEntry& entry : GetRoutes())
-    {
-        bool match;
-        if (entry.registeredMessage) match = (*entry.registeredMessage != 0 && *entry.registeredMessage == msg);
-        else
-            match = entry.message == msg && entry.message != WM_COMMAND && entry.message != WM_NOTIFY &&
-            entry.message != WM_CTLCOLOR;
-        if (!match) continue;
-        if (const auto result = entry.invoke(*this, msg, wParam, lParam)) return result;
-    }
-    return {};
-}
-
-inline bool CWnd::OnCommand(const WPARAM wParam, const LPARAM lParam)
-{
-    const UINT nID = LOWORD(wParam);
-    const auto hWndCtrl = reinterpret_cast<HWND>(lParam);
-    const int nCode = hWndCtrl == nullptr ? CommandCode : HIWORD(wParam);
-    if (hWndCtrl != nullptr)
-    {
-        if (CWnd* pCtrl = FindAttached(hWndCtrl);
-            pCtrl && pCtrl != this && pCtrl->RouteReflectedCommand(nCode)) return true;
-    }
-    if (nID == 0) return false;
-
-    if (hWndCtrl == nullptr)
-    {
-        struct CCommandState final : CCmdUI
-        {
-            bool m_bEnabled = true;
-            void Enable(const bool bOn) override
-            {
-                m_bEnableChanged = true;
-                m_bEnabled = bOn;
-            }
-        } state;
-        state.m_nID = nID;
-        if (RouteCommand(nID, UpdateCode, &state) &&
-            state.m_bEnableChanged && !state.m_bEnabled)
-        {
-            return true;
-        }
-    }
-
-    if (RouteCommand(nID, nCode, nullptr)) return true;
-
-    return false;
-}
-
-inline bool CWnd::RouteReflectedCommand(const int code)
-{
-    for (const RouteEntry& entry : GetRoutes())
-        if (entry.message == WM_COMMAND && entry.firstId == ReflectedId && std::cmp_equal(entry.code, code))
-        {
-            if (entry.invoke(*this, WM_COMMAND, 0, 0)) return true;
-        }
-    return false;
-}
-
-inline MessageResult CWnd::OnNotify(WPARAM, const LPARAM lParam)
-{
-    const auto pNMHDR = reinterpret_cast<NMHDR*>(lParam);
-    if (pNMHDR == nullptr) return {};
-    if (pNMHDR->hwndFrom)
-    {
-        if (CWnd* control = FindAttached(pNMHDR->hwndFrom); control != nullptr && control != this)
-            if (const auto result = control->RouteReflectedNotification(pNMHDR)) return result;
-    }
-    for (const RouteEntry& entry : GetRoutes())
-    {
-        if (entry.message != WM_NOTIFY || entry.firstId == ReflectedId) continue;
-        if (entry.code != pNMHDR->code) continue;
-        const UINT idFrom = static_cast<UINT>(pNMHDR->idFrom);
-        if (idFrom < entry.firstId || idFrom > entry.lastId) continue;
-        if (const auto result = entry.invoke(*this, WM_NOTIFY, 0, lParam)) return result;
-    }
-    return {};
-}
-
-inline MessageResult CWnd::RouteReflectedNotification(NMHDR* pNMHDR)
-{
-    for (const RouteEntry& entry : GetRoutes())
-        if (entry.message == WM_NOTIFY && entry.firstId == ReflectedId && entry.code == pNMHDR->code)
-        {
-            if (const auto result = entry.invoke(*this, WM_NOTIFY, 0,
-                reinterpret_cast<LPARAM>(pNMHDR))) return result;
-        }
-    return {};
 }
 
 inline LRESULT CALLBACK FrameworkWindowProc(const HWND hWnd, const UINT msg, const WPARAM wParam, const LPARAM lParam)

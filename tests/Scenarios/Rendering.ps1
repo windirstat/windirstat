@@ -308,9 +308,10 @@ function Test-ToolbarScaling {
     $toolbar = [TestDesktop]::Children($app.Window) | Where-Object {
         [TestDesktop]::Class($_) -eq 'ToolbarWindow32'
     } | Select-Object -First 1
-    Invoke-AppKeys $app '{ESC}'
-    Wait-Until { [TestDesktop]::Message($toolbar, 0x0409, (Get-ResourceId 'ID_REFRESH_ALL')).ToInt32() -ne 0 } `
-        'Toolbar command states settle after scanning' | Out-Null
+    foreach ($command in 'ID_REFRESH_ALL', 'ID_SEARCH') {
+        Wait-Until { [TestDesktop]::Message($toolbar, 0x0409, (Get-ResourceId $command)).ToInt32() -ne 0 } `
+            "$command becomes available after scanning without keyboard input" | Out-Null
+    }
     [TestDesktop]::ParkCursor($app.Window)
     $baseline = Get-StableFrame $toolbar
     foreach ($percent in 125, 150, 175, 200, 100) {
