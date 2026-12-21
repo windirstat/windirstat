@@ -19,7 +19,6 @@ public:
     enum : std::uint8_t { IDD = IDD_PAGE_CATEGORIES };
 
     CPageCategories();
-    ~CPageCategories() override = default;
 
 protected:
     void InitializePage() override;
@@ -28,7 +27,6 @@ protected:
     bool HasCurrent() const noexcept { return m_current >= 0 && std::cmp_less(m_current, m_categories.size()); }
     void FillList(int selection);
     void SelectCategory(int index);
-    void CurrentToDialog();
     void DialogToCurrent();
     void UpdateListLabels();
     void OnTimer(UINT_PTR id);
@@ -53,10 +51,8 @@ public:
     static std::span<const RouteEntry> Routes();
 
 protected:
-    void OnGroupChanged() { SetModified(); }
     void OnListSelChange();
-    void OnNameChange();
-    void OnExtensionsChange();
+    void OnEditChange(UINT control);
     void OnAdd();
     void OnRemove();
     void OnReset();
@@ -67,10 +63,10 @@ inline std::span<const RouteEntry> CPageCategories::Routes()
     static constexpr std::array entries
     {
         Route::Window<&OnTimer>(WM_TIMER),
-        Route::Control<&OnGroupChanged>(BN_CLICKED, IDC_CATEGORY_GROUP),
+        Route::Control<&OnSettingChanged>(BN_CLICKED, IDC_CATEGORY_GROUP),
         Route::Control<&OnListSelChange>(LBN_SELCHANGE, IDC_CATEGORY_LIST),
-        Route::Control<&OnNameChange>(EN_CHANGE, IDC_CATEGORY_NAME),
-        Route::Control<&OnExtensionsChange>(EN_CHANGE, IDC_CATEGORY_EXTENSIONS),
+        Route::Control<&OnEditChange>(EN_CHANGE, IDC_CATEGORY_NAME),
+        Route::Control<&OnEditChange>(EN_CHANGE, IDC_CATEGORY_EXTENSIONS),
         Route::Control<&OnAdd>(BN_CLICKED, IDC_CATEGORY_ADD),
         Route::Control<&OnRemove>(BN_CLICKED, IDC_CATEGORY_REMOVE),
         Route::Control<&OnReset>(BN_CLICKED, IDC_CATEGORY_RESET),

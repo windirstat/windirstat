@@ -12,7 +12,7 @@
 void CListBox::DrawItem(const LPDRAWITEMSTRUCT pdis)
 {
     // The list box expects its device context back unchanged
-    const int saved = ::SaveDC(pdis->hDC);
+    const ScopedDcState saved(pdis->hDC);
     auto dc = CDC::Borrow(pdis->hDC);
     const bool selected = (pdis->itemState & ODS_SELECTED) != 0;
     const bool disabled = (pdis->itemState & ODS_DISABLED) != 0;
@@ -24,9 +24,10 @@ void CListBox::DrawItem(const LPDRAWITEMSTRUCT pdis)
         const int length = static_cast<int>(SendNativeMessage(LB_GETTEXTLEN, pdis->itemID));
         if (length > 0)
         {
-            std::wstring text(static_cast<std::size_t>(std::max(length, 0)) + 1, L'\0');
-            text.resize(static_cast<std::size_t>(std::max(static_cast<int>(
-                SendNativeMessage(LB_GETTEXT, pdis->itemID, text.data())), 0)));
+            std::wstring text(static_cast<size_t>(length) + 1, L'\0');
+            const auto copied = SendNativeMessage(LB_GETTEXT, pdis->itemID, text.data());
+            if (copied == LB_ERR) return;
+            text.resize(static_cast<size_t>(copied));
 
             dc.SetBkMode(TRANSPARENT);
             dc.SetTextColor(DarkMode::Color(disabled ? DarkMode::ColorRole::DisabledText :
@@ -42,7 +43,6 @@ void CListBox::DrawItem(const LPDRAWITEMSTRUCT pdis)
     {
         dc.DrawFocusRect(pdis->rcItem);
     }
-    ::RestoreDC(pdis->hDC, saved);
 }
 
 // -----------------------------------------------------------------------------

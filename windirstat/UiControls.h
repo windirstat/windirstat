@@ -93,20 +93,10 @@ public:
     // Size the rows of an owner-drawn list box to its font, as a plain list box does
     void FitItemHeight()
     {
-        const HFONT font = reinterpret_cast<HFONT>(SendNativeMessage(WM_GETFONT));
-        const HDC dc = ::GetDC(m_hWnd);
-        if (font == nullptr || dc == nullptr)
-        {
-            if (dc != nullptr) ::ReleaseDC(m_hWnd, dc);
-            return;
-        }
-        const HGDIOBJ old = ::SelectObject(dc, font);
-        TEXTMETRICW metrics{};
-        const bool measured = ::GetTextMetricsW(dc, &metrics) != FALSE;
-        ::SelectObject(dc, old);
-        ::ReleaseDC(m_hWnd, dc);
-        if (measured) SendNativeMessage(LB_SETITEMHEIGHT, 0,
-            static_cast<LPARAM>(std::clamp(static_cast<int>(metrics.tmHeight + metrics.tmExternalLeading), 1, 255)));
+        CClientDC dc(this);
+        const GdiObjectSelection font(&dc, GetFont());
+        if (const auto metrics = dc.GetTextMetrics())
+            SendNativeMessage(LB_SETITEMHEIGHT, 0, std::clamp(metrics->tmHeight + metrics->tmExternalLeading, 1L, 255L));
     }
 
     // Used by owner-drawn list boxes (LBS_OWNERDRAWFIXED) so the selection stays readable in dark mode

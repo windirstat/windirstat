@@ -31,20 +31,13 @@ void CPageCategories::OnTimer(const UINT_PTR id)
 void CPageCategories::FillList(const int selection)
 {
     UpdateListLabels();
-    SelectCategory(m_categories.empty() ? -1 : std::clamp(selection, 0, static_cast<int>(m_categories.size()) - 1));
+    SelectCategory(std::min(selection, static_cast<int>(m_categories.size()) - 1));
 }
 
 void CPageCategories::SelectCategory(const int index)
 {
-    m_list.SetCurSel(index);
-    m_current = index;
-    if (!HasCurrent()) m_current = -1;
-    CurrentToDialog();
-}
-
-void CPageCategories::CurrentToDialog()
-{
     const ScopedValue updating(m_updating, true);
+    m_current = m_list.SetCurSel(index);
     SetText(IDC_CATEGORY_NAME, HasCurrent() ? FileCategories::DisplayName(m_categories[m_current].name) : L"");
     SetText(IDC_CATEGORY_EXTENSIONS, HasCurrent() ?
         FileCategories::FormatExtensions(m_categories[m_current].extensions) : L"");
@@ -76,9 +69,14 @@ void CPageCategories::DialogToCurrent()
 void CPageCategories::UpdateListLabels()
 {
     const ScopedValue updating(m_updating, true);
+    const ScopedRedrawPause pause(&m_list);
+
+    // A rename can change several disambiguated labels. Keep the viewport anchored while rebuilding.
+    const auto top = m_list.SendMessage(LB_GETTOPINDEX);
     m_list.ResetContent();
     for (const auto& label : FileCategories::Labels(m_categories)) m_list.AddString(label);
     if (HasCurrent()) m_list.SetCurSel(m_current);
+    m_list.SendMessage(LB_SETTOPINDEX, top);
 }
 
 void CPageCategories::RefreshControls()
@@ -107,26 +105,16 @@ void CPageCategories::OnListSelChange()
 {
     if (m_updating) return;
     const int selection = m_list.GetCurSel();
-    // The row text already follows each edit of the name, so only the edits need saving
     DialogToCurrent();
     SelectCategory(selection);
 }
 
-void CPageCategories::OnNameChange()
+void CPageCategories::OnEditChange(const UINT control)
 {
     if (m_updating || !HasCurrent()) return;
 
     DialogToCurrent();
-    UpdateListLabels();
-    RefreshControls();
-    SetModified();
-}
-
-void CPageCategories::OnExtensionsChange()
-{
-    if (m_updating || !HasCurrent()) return;
-
-    DialogToCurrent();
+    if (control == IDC_CATEGORY_NAME) UpdateListLabels();
     RefreshControls();
     SetModified();
 }
@@ -134,16 +122,13 @@ void CPageCategories::OnExtensionsChange()
 std::wstring CPageCategories::UniqueNewName() const
 {
     const std::wstring base = Localization::Lookup(IDS_PAGE_CATEGORIES_NEW);
-    const auto taken = [this](const std::wstring& name)
-    {
-        return std::ranges::any_of(m_categories, [&](const auto& category)
-        {
-            return InvariantLower(FileCategories::DisplayName(category.name)) == InvariantLower(name);
-        });
-    };
+    std::unordered_set<std::wstring> taken;
+    for (const auto& category : m_categories)
+        taken.insert(InvariantLower(FileCategories::DisplayName(category.name)));
 
     std::wstring name = base;
-    for (int suffix = 2; taken(name); ++suffix) name = std::format(L"{} {}", base, suffix);
+    for (int suffix = 2; taken.contains(InvariantLower(name)); ++suffix)
+        name = std::format(L"{} {}", base, suffix);
     return name;
 }
 
@@ -162,7 +147,6 @@ void CPageCategories::OnRemove()
     if (!HasCurrent() || m_categories.size() <= 1) return;
 
     m_categories.erase(m_categories.begin() + m_current);
-    // Removing the last row selects the predecessor, or clears selection when the list is empty
     FillList(m_current);
     SetModified();
 }
