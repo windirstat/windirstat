@@ -173,7 +173,7 @@ bool CFileWatcherControl::SetQuickFilter(const std::wstring& pattern)
         items.reserve(m_history.size());
         for (const auto& item : m_history)
         {
-            if (!filter || std::regex_search(item->GetPath(), *filter)) items.push_back(item.get());
+            if (!filter || MatchesRegex(item->GetPath(), *filter)) items.push_back(item.get());
         }
     }
     catch (const std::regex_error&)
@@ -222,7 +222,7 @@ LRESULT CFileWatcherControl::OnWatcherChange(WPARAM, LPARAM)
         m_history.emplace_back(item);
         try
         {
-            if (m_quickFilter && !std::regex_search(item->GetPath(), *m_quickFilter)) continue;
+            if (m_quickFilter && !MatchesRegex(item->GetPath(), *m_quickFilter)) continue;
         }
         catch (const std::regex_error&)
         {

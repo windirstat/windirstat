@@ -182,6 +182,7 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClInclude Include="Dialogs\ProgressDlg.h" />
     <ClInclude Include="Filtering.h" />
     <ClInclude Include="HelpersInterface.h" />
+    <ClInclude Include="HelpersRegex.h" />
     <ClInclude Include="HelpersTasks.h" />
     <ClInclude Include="..\contrib\xxhash\xxhash.h" />
     <ClInclude Include="Pages\PagePrompts.h" />
@@ -305,6 +306,10 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClCompile Include="LegacyOsCompat.cpp">
       <ExcludedFromBuild Condition="'$(Platform)'=='ARM64'">true</ExcludedFromBuild>
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <ClCompile Include="HelpersRegex.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <FavorSizeOrSpeed Condition="'$(Configuration)'=='Release'">Speed</FavorSizeOrSpeed>
     </ClCompile>
     <ClCompile Include="HelpersInterface.cpp" />
     <ClCompile Include="Item.cpp">

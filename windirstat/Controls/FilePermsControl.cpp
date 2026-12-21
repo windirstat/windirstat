@@ -58,7 +58,7 @@ CFilePermsControl::Rows CFilePermsControl::ScanItem(const CItem* item, const std
         // Both supported ACE types place the mask and SID at the same offsets.
         const auto ace = reinterpret_cast<ACCESS_ALLOWED_ACE*>(header);
         std::wstring account = GetNameFromSid(&ace->SidStart);
-        if (excludeRegex && std::regex_search(account, *excludeRegex)) continue;
+        if (excludeRegex && MatchesRegex(account, *excludeRegex)) continue;
 
         ACCESS_MASK mask = ace->Mask;
         MapGenericMask(&mask, &fileMapping);

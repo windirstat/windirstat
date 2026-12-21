@@ -183,7 +183,7 @@ COLORREF CItemPerm::GetRuleColor(const int version) const
     for (const auto& [accountPattern, level, color] : rules)
     {
         if (level != 0 && !LevelSatisfied(static_cast<PERMSLEVEL>(level - 1))) continue;
-        if (std::regex_search(m_account, accountPattern)) return color;
+        if (MatchesRegex(m_account, accountPattern)) return color;
     }
     return CLR_NONE;
 }

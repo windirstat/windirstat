@@ -6,7 +6,7 @@
 
 #include "pch.h"
 #include "ItemSearch.h"
-#include "FileTreeView.h"
+#include "FileTabbedView.h"
 
 CFileSearchControl::CFileSearchControl() : CTreeListControl(COptions::SearchViewColumnOrder.Ptr(), COptions::SearchViewColumnWidths.Ptr(), COptions::SearchViewColumnVisibility.Ptr(), LF_SEARCHLIST, false)
 {
@@ -22,14 +22,23 @@ bool SearchCriteria::CompilePattern()
 {
     // Only regex and glob syntax, including bracket escapes, need a compiled pattern.
     termRegex.reset();
-    regexInitial = 0;
+    requiredText.clear();
     if (term.empty() || (!regex && term.find_first_of(L"*?[") == term.npos)) return true;
 
-    // A leading letter or digit is required unless a quantifier or another branch can bypass it.
-    const auto pattern = std::wstring_view(term).substr(term.starts_with(L'^'));
-    if (regex && !pattern.empty() && pattern.front() < 128 && std::iswalnum(pattern.front()) &&
-        !pattern.contains(L'|') && (pattern.size() == 1 || !std::wstring_view(L"*?{").contains(pattern[1])))
-        regexInitial = AsciiLower(pattern.front());
+    // Use the last literal run in a glob or a required regex prefix to reject impossible matches.
+    if (!regex)
+    {
+        const auto pattern = std::wstring_view(term).substr(0, term.find_last_not_of(L"*?") + 1);
+        requiredText = pattern.substr(pattern.find_last_of(L"*?[]") + 1);
+    }
+    else if (!term.contains(L'|'))
+    {
+        const auto pattern = std::wstring_view(term).substr(term.starts_with(L'^'));
+        size_t length = 0;
+        while (length < pattern.size() && pattern[length] < 128 && std::iswalnum(pattern[length])) ++length;
+        if (length && length < pattern.size() && std::wstring_view(L"*?{").contains(pattern[length])) --length;
+        requiredText = pattern.substr(0, length);
+    }
 
     auto flags = std::regex_constants::optimize;
     if (!caseSensitive) flags |= std::regex_constants::icase;
@@ -63,29 +72,41 @@ bool SearchCriteria::Matches(const CItem* item) const
     // Apply type and size filters before decoding remote names or matching a pattern.
     const bool typeWanted = (includeFiles && item->IsTypeOrFlag(IT_FILE)) ||
         (includeFolders && item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY));
-    if (!typeWanted || !MatchesSize(item)) return false;
+    [[msvc::forceinline_calls]] if (!typeWanted || !MatchesSize(item)) return false;
 
     if (!term.empty())
     {
         const auto matchesName = [this](const std::wstring_view name)
         {
-            // Reject impossible starts before invoking the regex engine. Let it handle non-ASCII case folding.
-            if (regexInitial)
+            // Keep non-ASCII case folding in the regex engine.
+            if (!requiredText.empty())
             {
-                const auto starts = wholePhrase || term.front() == L'^' ? name.substr(0, 1) : name;
-                const auto possible = [this](wchar_t c) { return c >= 128 || AsciiLower(c) == regexInitial; };
-                if (std::ranges::none_of(starts, possible)) return false;
+                const auto possible = [](wchar_t a, wchar_t b)
+                {
+                    return a >= 128 || b >= 128 || AsciiLower(a) == AsciiLower(b);
+                };
+                const auto search = regex && (wholePhrase || term.front() == L'^')
+                    ? name.substr(0, requiredText.size()) : name;
+                [[msvc::flatten]] if (!std::ranges::contains_subrange(search, requiredText, possible)) return false;
             }
 
-            if (termRegex) return wholePhrase ? std::regex_match(name.begin(), name.end(), *termRegex) :
-                std::regex_search(name.begin(), name.end(), *termRegex);
+            if (termRegex) return MatchesRegex(name, *termRegex, wholePhrase);
 
             // Keep the common ASCII comparisons inline while preserving wide-character case mapping.
             if (wholePhrase && name.size() != term.size()) return false;
             if (caseSensitive) return name.contains(term);
             const auto lower = [](wchar_t c) { return c < 128 ? AsciiLower(c) : std::towlower(c); };
-            return std::ranges::contains_subrange(name, term, {}, lower, lower);
+            if (term.size() > name.size()) return false;
+            const auto first = lower(term.front());
+            for (size_t i = 0; i <= name.size() - term.size(); ++i) [[msvc::flatten]]
+            {
+                if (lower(name[i]) != first) continue;
+                if (std::ranges::equal(name.substr(i + 1, term.size() - 1),
+                    std::wstring_view(term).substr(1), {}, lower, lower)) return true;
+            }
+            return false;
         };
+        [[msvc::forceinline_calls]]
         if (item->IsTypeOrFlag(ITF_REMOTE) ? !matchesName(item->GetName()) : !matchesName(item->GetNameView()))
             return false;
     }
@@ -95,21 +116,17 @@ bool SearchCriteria::Matches(const CItem* item) const
         item->GetOwner(true).c_str(), -1, owner.c_str(), -1, TRUE) >= 0;
 }
 
-void CFileSearchControl::ProcessSearch(CItem* item, SearchCriteria criteria)
+void CFileSearchControl::ProcessSearch(SearchCriteria criteria)
 {
-    if (!CWinDirStatModel::Get()->IsScanSettled()) return;
+    const auto* model = CWinDirStatModel::Get();
+    if (!model->IsScanSettled()) return;
+    CItem* root = model->GetRootItem();
 
-    // Show the search tab before matching, including searches that return no rows.
-    CMainFrame::Get()->GetFileTabbedView()->SetTabVisible(FileTab::Search, true);
-
-    // Start each search with an empty result tree.
-    SetRootItem();
-
-    // Process search request using progress dialog
+    // Keep the previous results and their refresh criteria until matching succeeds.
     std::vector<CItem*> matchedItems;
     bool limitExceeded = false;
     std::optional<CItemSearch::SizeTotals> totals;
-    const auto result = CProgressDlg(item->GetItemsCount(),
+    const auto result = CProgressDlg(root->GetItemsCount(),
         CProgressDlg::Flags::None, GetMainWindow(),
         [&](CProgressDlg* pdlg)
     {
@@ -119,7 +136,7 @@ void CFileSearchControl::ProcessSearch(CItem* item, SearchCriteria criteria)
         {
             return lhs->GetSizeLogical() > rhs->GetSizeLogical();
         };
-        std::vector stack{ item };
+        std::vector stack{ root };
         while (!stack.empty() && !pdlg->IsCancelled())
         {
             pdlg->Increment();
@@ -148,24 +165,31 @@ void CFileSearchControl::ProcessSearch(CItem* item, SearchCriteria criteria)
 
     }).ShowModal();
     if (result == -1) return;
-    m_criteria = std::move(criteria);
-    m_rootItem->SetLimitExceeded(limitExceeded || result == IDCANCEL);
 
     // Populate the collapsed tree before sorting and expanding the results.
-    CWaitCursor wait;
-    CollapseItem(0);
-    const ScopedRedrawPause lock(this);
-    m_itemTracker.reserve(matchedItems.size());
-    for (CItem* matchedItem : matchedItems)
     {
-        auto searchItem = new CItemSearch(matchedItem);
-        m_itemTracker.emplace(matchedItem, searchItem);
-        m_rootItem->AddSearchItemChild(searchItem);
+        CWaitCursor wait;
+        const ScopedRedrawPause lock(this);
+        SetRootItem();
+        m_criteria = std::move(criteria);
+        m_rootItem->SetLimitExceeded(limitExceeded || result == IDCANCEL);
+        CollapseItem(0);
+        m_itemTracker.reserve(matchedItems.size());
+        for (CItem* matchedItem : matchedItems)
+        {
+            auto searchItem = new CItemSearch(matchedItem);
+            m_itemTracker.emplace(matchedItem, searchItem);
+            m_rootItem->AddSearchItemChild(searchItem);
+        }
+
+        if (totals) m_rootItem->SetTotals(*totals);
+        SortItems();
+        ExpandItem(0);
     }
 
-    if (totals) m_rootItem->SetTotals(*totals);
-    SortItems();
-    ExpandItem(0);
+    auto* tabs = CMainFrame::Get()->GetFileTabbedView();
+    tabs->SetTabVisible(FileTab::Search, true);
+    tabs->SetActiveTab(FileTab::Search);
 }
 
 void CFileSearchControl::RemoveItems(std::span<CItem* const> items)

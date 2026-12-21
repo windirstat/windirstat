@@ -221,7 +221,7 @@ void RecoveryDlg::OnSourceChanged()
     const int selection = GetComboSelection(IDC_RECOVERY_SOURCE);
     m_root = selection >= 0 && static_cast<size_t>(selection) < m_roots.size() ? m_roots[selection] : L"";
 
-    const auto title = std::regex_replace(Localization::Lookup(IDS_MENU_RECOVERY),
+    const auto title = ReplaceRegex(Localization::Lookup(IDS_MENU_RECOVERY),
         std::wregex(LR"(\(&.\)|&|\.{3}$|…$)"), L"");
     SetText(title + (m_root.empty() ? L"" : L" — " + m_root));
     if (m_root.empty()) DisplayError(ErrorText({ {}, ERROR_NOT_READY }));
@@ -398,7 +398,7 @@ void RecoveryDlg::UpdateList(const size_t first, const bool append)
         for (size_t i = first; i < m_scan.records.size(); ++i)
         {
             const auto& record = m_scan.records[i];
-            if (pattern ? !std::regex_search(record.path, *pattern) : (!filter.empty() &&
+            if (pattern ? !MatchesRegex(record.path, *pattern) : (!filter.empty() &&
                 StrStrIW(record.path.c_str(), filter.c_str()) == nullptr &&
                 !PathMatchSpecW(record.name.c_str(), filter.c_str()))) continue;
             visible.push_back(i);

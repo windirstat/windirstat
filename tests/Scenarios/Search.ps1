@@ -2,11 +2,18 @@
     param($Context, $Case)
     $root = New-TestTree
     New-TestFile (Join-Path $root 'alpha\selected-a-bin') 17 | Out-Null
+    New-TestFile (Join-Path $root (('a' * 29) + 'b')) 17 | Out-Null
     $app = Start-TestApp @($root)
     Get-AppList $app -AllFiles | Out-Null
     $list = Invoke-AppSearch $app 'LECTED-A.B' -Folders $false
     Assert-Sequence (Get-AppListPaths $list) @((Join-Path $root 'alpha\selected-a.bin')) `
         'Plain text matches a substring regardless of case and treats the dot literally'
+    $list = Invoke-AppSearch $app 'selec?ed-a.BIN' -Folders $false
+    Assert-Sequence (Get-AppListPaths $list) @((Join-Path $root 'alpha\selected-a.bin')) `
+        'A glob suffix matches text with different casing'
+    $list = Invoke-AppSearch $app '^missing[(]name$|^selected-b\.bin$' -Regex -Folders $false
+    Assert-Sequence (Get-AppListPaths $list) @((Join-Path $root 'alpha\selected-b.bin')) `
+        'A top-level alternative can bypass a literal prefix containing a parenthesis in a class'
     $list = Invoke-AppSearch $app '^x?selected-b\.bin$' -Regex -Folders $false
     Assert-Sequence (Get-AppListPaths $list) @((Join-Path $root 'alpha\selected-b.bin')) `
         'An anchored regex can skip an optional initial character'
@@ -31,6 +38,24 @@
         'Invalid regex input preserves valid results after cancelling'
     Assert-True ([NativeListViewHelper]::FocusListView($list)) `
         'Search results remain keyboard-focusable after validation recovery'
+
+    # A valid pattern can exceed the regex engine's complexity limit while matching a filename.
+    $dialog = Open-AppDialog $app 'ID_SEARCH' 'IDC_SEARCH_TERM'
+    [TestDesktop]::SetText((Get-DialogControl $dialog 'IDC_SEARCH_TERM'), '^(a+)+$')
+    [void][TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($dialog, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    $window = Wait-Until {
+        if ([TestDesktop]::IsWindowVisible($dialog)) { return }
+        if ([TestDesktop]::IsWindowEnabled($app.Window)) { return $app.Window }
+        Get-AppDialog $app -ButtonName 'OK'
+    } 'Matching completes or reports a worker failure' -StableMilliseconds 150
+    if ($window -eq $app.Window) {
+        Assert-Equal (Get-AppListPaths $list).Count 0 'A completed search finds no matching names'
+        return
+    }
+    Close-AppDialog $window -ButtonName 'OK'
+    Wait-AppIdle $app
+    Assert-Sequence @([NativeListViewHelper]::GetItemTexts($list)) $valid `
+        'A worker failure preserves the last successful search'
 }
 
 function Test-SearchRefresh {

@@ -7,7 +7,6 @@
 #include "pch.h"
 #include "SearchDlg.h"
 #include "FileSearchControl.h"
-#include "FileTabbedView.h"
 
 SearchDlg::SearchDlg(CWnd* pParent)
     : MessageTarget(IDD_SEARCH, COptions::SearchWindowRect.Ptr(), pParent)
@@ -191,10 +190,7 @@ void SearchDlg::OnBnClickedOk()
 
     CLayoutDialog::OnOK();
 
-    // Process search request
-    CFileSearchControl::Get()->ProcessSearch(CWinDirStatModel::Get()->GetRootItem(), std::move(criteria));
-
-    CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Search);
+    CFileSearchControl::Get()->ProcessSearch(std::move(criteria));
 }
 
 void SearchDlg::SaveSearchHistory(const SearchCriteria* criteria) const

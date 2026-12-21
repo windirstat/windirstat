@@ -550,7 +550,7 @@ std::wstring GetLocalizedMenuText(const std::wstring_view textId, const std::wst
 {
     static const std::wregex decorations(LR"(\s*\(&[^&]\)(?=\.{3}|…|\t|$)|\t.*$|&(&?))",
         std::regex_constants::optimize);
-    std::wstring text = std::regex_replace(Localization::Lookup(textId), decorations, L"$1");
+    std::wstring text = ReplaceRegex(Localization::Lookup(textId), decorations, L"$1");
     if (detail.empty()) return text;
     return std::format(L"{} ({})", text, detail);
 }

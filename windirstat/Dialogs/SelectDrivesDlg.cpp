@@ -740,8 +740,7 @@ static bool HandleFolderPaste(const HWND edit)
 
         // Keep each nonblank line without its outer whitespace and quotes.
         static const std::wregex path(LR"([^\s"](?:[^\r\n]*[^\s"])?)");
-        for (std::wcregex_iterator it(text, text + input.size(), path), end; it != end; ++it)
-            paths.push_back(it->str());
+        paths = FindRegexMatches(input, path);
     }
 
     // Leave the selection intact if no usable paths remain.

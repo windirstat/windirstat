@@ -275,7 +275,7 @@ template <> void Setting<std::wstring>::ReadPersistedProperty()
     // Multiline settings store each line break as a record separator.
     if (!m_value.contains(L'\x1E')) return;
     static const std::wregex reRead(LR"(\x1E)");
-    m_value = std::regex_replace(m_value, reRead, L"\r\n");
+    m_value = ReplaceRegex(m_value, reRead, L"\r\n");
 }
 
 template <> void Setting<std::wstring>::WritePersistedProperty()
@@ -285,7 +285,7 @@ template <> void Setting<std::wstring>::WritePersistedProperty()
     else
     {
         static const std::wregex lineBreak(LR"(\r\n|\r|\n)");
-        storage.WriteString(m_section, m_entry, std::regex_replace(m_value, lineBreak, L"\x1E"));
+        storage.WriteString(m_section, m_entry, ReplaceRegex(m_value, lineBreak, L"\x1E"));
     }
 }
 

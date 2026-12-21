@@ -93,7 +93,6 @@
 #include <optional>
 #include <queue>
 #include <ranges>
-#include <regex>
 #include <set>
 #include <shared_mutex>
 #include <source_location>
@@ -137,6 +136,7 @@
 #include "Tracer.h"
 #include "DarkMode.h"
 #include "Constants.h"
+#include "HelpersRegex.h"
 #include "HelpersTasks.h"
 #include "HelpersInterface.h"
 #include "BlockingQueue.h"

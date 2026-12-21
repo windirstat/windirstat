@@ -362,9 +362,7 @@ void CExtensionListControl::OnSearchExtension() const
         .includeFolders = false
     };
     if (!criteria.CompilePattern()) return;
-    CFileSearchControl::Get()->ProcessSearch(CWinDirStatModel::Get()->GetRootItem(), std::move(criteria));
-
-    CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Search);
+    CFileSearchControl::Get()->ProcessSearch(std::move(criteria));
 }
 
 void CExtensionListControl::OnExcludeExtension() const
