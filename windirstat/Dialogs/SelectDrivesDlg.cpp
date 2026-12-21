@@ -1020,7 +1020,7 @@ void CSelectDrivesDlg::UpdateButtons(const std::wstring* const folderOverride)
             if (folder.empty()) break;
 
             // Validate remote targets locally and check filesystem paths without blocking on network shares.
-            auto folders = SplitString(folder);
+            auto folders = SplitString(folder, wds::chrPipe, false);
             std::erase(folders, std::wstring{});
             if (folders.empty()) break;
             remoteOnly = std::ranges::all_of(folders, StorageSource::IsPath);

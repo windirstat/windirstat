@@ -367,12 +367,13 @@ std::wstring QuoteArgument(const std::wstring_view argument)
     return quoted;
 }
 
-std::vector<std::wstring> SplitString(const std::wstring_view text, const WCHAR delim)
+std::vector<std::wstring> SplitString(const std::wstring_view text, const WCHAR delim, const bool trim)
 {
     std::vector<std::wstring> selections;
     for (const auto& part : std::views::split(text, delim))
     {
-        TrimString(selections.emplace_back(std::from_range, part));
+        auto& selection = selections.emplace_back(std::from_range, part);
+        if (trim) TrimString(selection);
     }
     return selections;
 }
@@ -381,7 +382,7 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
 {
     std::vector<std::pair<std::wstring, std::wstring>> roots;
     std::vector<RemoteTarget> remote;
-    for (auto& path : SplitString(pathSpec))
+    for (auto& path : SplitString(pathSpec, wds::chrPipe, false))
     {
         if (path.empty()) continue;
         if (StorageSource::IsPath(path))
@@ -405,8 +406,36 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
         if (!isMtp)
         {
             if (path.back() == L':') path += L'\\';
-            const SmartPointer fullPath(free, _wfullpath(nullptr, path.c_str(), 0));
-            if (fullPath != nullptr) path = fullPath.Get();
+            // Preserve literal trailing dots and spaces instead of resolving a different folder.
+            if (!path.starts_with(LR"(\\?\)"))
+            {
+                std::filesystem::path candidate(path);
+                bool preserveNames = false;
+                for (const auto& part : candidate)
+                {
+                    const auto& name = part.native();
+                    if (!name.empty() && name != L"." && name != L".." &&
+                        (name.back() == L'.' || name.back() == L' ')) preserveNames = true;
+                }
+                if (preserveNames)
+                {
+                    std::error_code error;
+                    if (!candidate.is_absolute())
+                    {
+                        auto base = candidate.has_root_name() ? std::filesystem::absolute(candidate.root_name(), error) :
+                            std::filesystem::current_path(error);
+                        if (error) continue;
+                        if (candidate.has_root_directory()) base = base.root_path();
+                        candidate = base / candidate.relative_path();
+                    }
+                    path = Finder::MakeLongPathCompatible(candidate.lexically_normal().wstring());
+                }
+                else
+                {
+                    const SmartPointer fullPath(free, _wfullpath(nullptr, path.c_str(), 0));
+                    if (fullPath != nullptr) path = fullPath.Get();
+                }
+            }
 
             // The shell and change notifications report long names, so a scan never starts from 8.3 aliases
             path = FinderWsl::ExpandShortNames(std::move(path));

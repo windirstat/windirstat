@@ -168,14 +168,13 @@ void CSunburst::BuildLayout(CItem* root, const CRect& rc, const int maxDepth,
         - OUTER_MARGIN * m_dpiScale);
     if (m_outerRadius < 2.0 * m_dpiScale) return;
 
-    m_centerRadius = std::min(m_outerRadius,
+    // Retain a visible sector when the pane cannot fit a full-width ring.
+    m_centerRadius = std::min(m_outerRadius * 0.5,
         std::max(MIN_CENTER_RADIUS * m_dpiScale, m_outerRadius * 0.20));
     const double availableRadius = std::max(0.0, m_outerRadius - m_centerRadius);
-    const int depthLimit = std::min(
-        static_cast<int>(availableRadius / (MIN_RING_WIDTH * m_dpiScale)), m_maxDepth);
-    const double provisionalRingWidth = depthLimit > 0
-        ? availableRadius / static_cast<double>(depthLimit)
-        : 0.0;
+    const int depthLimit = std::clamp(
+        static_cast<int>(availableRadius / (MIN_RING_WIDTH * m_dpiScale)), 1, m_maxDepth);
+    const double provisionalRingWidth = availableRadius / static_cast<double>(depthLimit);
     const double minArcPixels = std::max(
         MIN_HIT_ARC * m_dpiScale, static_cast<double>(SEPARATOR_WIDTH) * 2.0);
 

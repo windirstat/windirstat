@@ -1098,7 +1098,6 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     std::unordered_set<CItem*> doneItems;
     for (auto* item : items)
         if (item->IsDone()) doneItems.insert(item);
-    for (CItem* root : affectedWslRoots) root->AdjustWslHardlinks(true);
 
     // Paint scan feedback before pruning results and keep it visible through final sorting.
     if (!items.empty())
@@ -1125,6 +1124,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
     // Remove items in UI thread so we do not conflict with the timer updates
     CFileDupeControl::Get()->RemoveItems(items);
+    for (CItem* root : affectedWslRoots) root->AdjustWslHardlinks(true);
     CFileTopControl::Get()->UpdateItems(items);
     CFileSearchControl::Get()->RemoveItems(items);
 
@@ -1416,7 +1416,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
                 [&](const auto& name) { return _wcsicmp(name.c_str(), distro.name.c_str()) == 0; }); });
         }
 
-        // Finder contexts stay at stable addresses until all workers on their queue have joined.
+        // The last worker on each queue releases its enumeration caches.
         struct QueueContext
         {
             explicit QueueContext(const std::wstring& path) : basic(path) {}
@@ -1424,10 +1424,9 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             FinderNtfsContext ntfs;
             FinderWslContext wsl;
         };
-        std::list<QueueContext> contexts;
         for (auto& [path, queue] : m_queues)
         {
-            auto& context = contexts.emplace_back(path);
+            const auto context = std::make_shared<QueueContext>(path);
             auto* folders = path.empty() ? &folderContexts : nullptr;
 
             // Workers on this queue share one connection and credential scope.
@@ -1435,9 +1434,10 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             const auto remoteSource = remote ? StorageSource::Open(path) : nullptr;
             const unsigned int threads = remote ? std::clamp(COptions::ScanningThreads.Obj(), 1, 4) :
                 FinderMtp::IsPath(path) ? 1 : COptions::ScanningThreads.Obj();
-            queue.StartThreads(threads, [&queue, &context, folders, remoteSource, &wslDisks]
+            queue.StartThreads(threads, [&queue, context, folders, remoteSource, &wslDisks]
             {
-                CItem::ScanItems(&queue, context.ntfs, context.basic, context.wsl, folders, remoteSource, &wslDisks);
+                CItem::ScanItems(&queue, context->ntfs, context->basic, context->wsl,
+                    folders, remoteSource, &wslDisks);
             });
         }
 
@@ -1451,9 +1451,8 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         // Wait for all threads to run out of work
         StopReason stopReason = Default;
         for (auto& queue : m_queues | std::views::values)
-            stopReason = static_cast<StopReason>(std::max(static_cast<int>(stopReason), queue.WaitForCompletion()));
+            stopReason = std::max(stopReason, static_cast<StopReason>(queue.WaitForCompletion().value_or(Failed)));
         for (auto& queue : m_queues | std::views::values) queue.JoinThreads();
-        contexts.clear();
 
         // If new scan or closing, complete scan UI cleanup before the old
         // tree is torn down.
@@ -1473,7 +1472,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         for (CItem* parent : recalcParents) parent->UpwardRecalcLastChange(folderContexts);
 
         // Account for virtual disk space that no WSL file uses
-        CItem::UpdateWslDiskItems(items, std::move(affectedWslRoots), !wslDisks.empty());
+        const bool adjustedWsl = CItem::UpdateWslDiskItems(items, std::move(affectedWslRoots), !wslDisks.empty());
 
         // Restore unknown and freespace items
         for (const auto& item : items)
@@ -1524,6 +1523,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             for (auto* folder : CItem::CollectFolders(item) | std::views::reverse)
                 folder->ReconcileScanResult(stopReason == Stop);
         for (auto* parent : parents) parent->ReconcileScanResult();
+        if (stopReason == Failed) GetRootItem()->SetFlag(ITF_SCANERROR);
         constexpr size_t maxReported = 10;
         std::wstring scanErrors;
         std::unordered_set<std::wstring> reported;
@@ -1554,8 +1554,12 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             ExitProcess(saved && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
         }
 
-        CMainFrame::Get()->InvokeInMessageThread([]
+        CMainFrame::Get()->InvokeInMessageThread([adjustedWsl]
         {
+            // WSL moves the allocation between links. Pending groups will read the settled sizes when published.
+            if (adjustedWsl && COptions::ScanForDuplicates)
+                for (auto* group : CFileDupeControl::Get()->GetRootItem()->GetChildren())
+                    group->RecalculatePhysicalSize();
             CFileSearchControl::Get()->RestoreItems();
         });
         const auto searchTotals = CFileSearchControl::Get()->GetRootItem()->CalculateTotals();
@@ -1612,34 +1616,35 @@ void CWinDirStatModel::OnRemoveMarkOfTheWebTags()
     }).ShowModal();
 }
 
-static bool HasSampledDuplicateSelection()
+static std::vector<CItemDupe*> GetHardlinkSelection()
 {
-    return std::ranges::any_of(CFileDupeControl::Get()->GetAllSelected<CItemDupe>(true), [](const auto* item)
+    // Preserve visual order and expand groups only when no individual files are selected.
+    const auto rows = CFileDupeControl::Get()->GetAllSelected<CItemDupe>(true);
+    std::vector<CItemDupe*> files;
+    for (auto* row : rows)
     {
-        return item->IsSampled() || (item->GetParent() != nullptr &&
-            static_cast<const CItemDupe*>(item->GetParent())->IsSampled());
-    });
+        if (row->IsSampled()) return {};
+        if (!row->GetLinkedItem()) continue;
+        if (static_cast<CItemDupe*>(row->GetParent())->IsSampled()) return {};
+        files.push_back(row);
+    }
+    if (files.empty())
+        for (auto* row : rows)
+            if (row->GetParent()) files.append_range(row->GetChildren());
+    return files;
 }
 
 void CWinDirStatModel::OnUpdateCreateHardlink(CCmdUI* pCmdUI)
 {
-    // Only allow when focused on duplicate list after scanning has settled
-    if (!IsScanSettled() || !DupeListHasFocus() || HasSampledDuplicateSelection())
-    {
-        return pCmdUI->Enable(false);
-    }
+    if (!IsScanSettled() || !DupeListHasFocus()) return pCmdUI->Enable(false);
+    const auto selected = GetHardlinkSelection();
+    if (selected.size() < 2) return pCmdUI->Enable(false);
 
-    // Get the selected tree list items directly
-    const auto selected = GetSelectedItemsView();
-    if (selected.size() < 2)
-    {
-        return pCmdUI->Enable(false);
-    }
-
-    // Validate all items are on same logical volume
+    // Validate all items are on the same logical volume.
     std::wstring volume;
-    for (const auto* item : selected)
+    for (auto* row : selected)
     {
+        const auto* item = row->GetLinkedItem();
         // Exclude virtual items because hard links require filesystem files.
         if (!item->SupportsFilesystemApis() || !item->IsTypeOrFlag(IT_FILE)) return pCmdUI->Enable(false);
 
@@ -1654,25 +1659,20 @@ void CWinDirStatModel::OnUpdateCreateHardlink(CCmdUI* pCmdUI)
 
 void CWinDirStatModel::OnCreateHardlink()
 {
-    // Require settled duplicate results before using their hash groups.
-    if (!IsScanSettled() || !DupeListHasFocus() || HasSampledDuplicateSelection()) return;
-    const auto selected = GetAllSelected();
+    if (!IsScanSettled() || !DupeListHasFocus()) return;
+
+    // Keep the first selected file in each group as its source.
+    std::unordered_map<const CTreeListItem*, CItem*> sources;
     std::vector<std::pair<CItem*, CItem*>> hardlinks;
-    std::vector<CItem*> targets;
-    // Choose a separate source within each hash group to preserve unrelated file contents.
-    for (const auto& group : CFileDupeControl::Get()->GetDuplicateGroups())
+    std::vector<CItem*> selected, targets;
+    for (auto* row : GetHardlinkSelection())
     {
-        CItem* source = nullptr;
-        for (auto* item : selected)
-        {
-            if (!group.contains(item)) continue;
-            if (source == nullptr) source = item;
-            else
-            {
-                hardlinks.emplace_back(source, item);
-                targets.push_back(item);
-            }
-        }
+        auto* item = row->GetLinkedItem();
+        selected.push_back(item);
+        const auto [source, first] = sources.try_emplace(row->GetParent(), item);
+        if (first) continue;
+        hardlinks.emplace_back(source->second, item);
+        targets.push_back(item);
     }
 
     // Confirm only replacement targets, excluding the source retained in each group.

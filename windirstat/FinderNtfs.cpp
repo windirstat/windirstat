@@ -227,6 +227,7 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
     };
     std::vector<RecordPartition> partitions(dataRuns.size());
     const auto runIndices = std::views::iota(size_t{}, dataRuns.size());
+    ULONGLONG rootReference = 0;
     std::atomic<bool> readFailed = false;
     const auto readRun = [&](const size_t runIndex)
     {
@@ -331,6 +332,10 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
                 const ULONGLONG baseRecordSequence = isExtensionRecord ?
                     fileRecord->BaseFileRecordSequence : fileRecord->SequenceNumber;
                 const auto baseFileReference = baseRecordIndex | (baseRecordSequence << 48);
+
+                // Only the run containing the root record supplies its full identity for cleanup checks.
+                if (currentRecord == NtfsNodeRoot && !isExtensionRecord && fileRecord->IsDirectory())
+                    rootReference = baseFileReference;
 
                 // Primary records fill their own slot while extension records are merged after all runs finish
                 FileRecordBase localRecord{};
@@ -507,13 +512,13 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
         partition = {};
     }
 
-    // Verify root node exists
-    if (!m_parentToChildMap.contains(NtfsNodeRoot))
+    // Fall back to directory enumeration if the root record or its child list is missing.
+    if (!rootReference || !m_parentToChildMap.contains(NtfsNodeRoot))
     {
         return false;
     }
 
-    driveitem->SetIndex(NtfsNodeRoot);
+    driveitem->SetIndex(rootReference);
     m_isLoaded = true;
     return true;
 }

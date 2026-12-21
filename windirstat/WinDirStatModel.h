@@ -103,8 +103,6 @@ public:
     const CExtensionGroups& GetExtensionGroups() const { return m_grouping.groups; }
     ULONGLONG GetRootLogicalSize() const;
 
-    void RefreshReparsePointItems() const;
-
     bool HasRootItem() const { return m_rootItem != nullptr; }
     bool IsRootDone() const;
     bool IsScanRunning() const;
@@ -126,7 +124,7 @@ public:
     bool UserDefinedCleanupWorksForItem(const USERDEFINEDCLEANUP* udc, const CItem* item) const;
     void RunUserDefinedCleanup(size_t index);
     void StartScanningEngine(std::vector<CItem*> items);
-    enum StopReason : uint8_t { Default, Stop, Abort };
+    enum StopReason : uint8_t { Default, Stop, Failed, Abort };
     void StopScanningEngine(StopReason stopReason = Stop);
     void RefreshItem(std::vector<CItem*> items) const;
     void RefreshItem(CItem* item) const { RefreshItem(std::vector{ item }); }

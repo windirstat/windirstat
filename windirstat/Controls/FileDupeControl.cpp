@@ -120,12 +120,8 @@ void CFileDupeControl::ProcessDuplicate(CItem* item, BlockingQueue<CItem*>* queu
         }
 
         // Publish the first pair together and only the new file on later matches.
-        auto& hashParentNode = m_childTracker[dupeParent];
-        for (auto* itemToAdd : { firstMatch, itemToHash })
-        {
-            if (itemToAdd == nullptr || !hashParentNode.emplace(itemToAdd).second) continue;
-            m_pendingListAdds.push(std::make_pair(dupeParent, new CItemDupe(itemToAdd)));
-        }
+        if (firstMatch) m_pendingListAdds.push(std::make_pair(dupeParent, new CItemDupe(firstMatch)));
+        m_pendingListAdds.push(std::make_pair(dupeParent, new CItemDupe(itemToHash)));
     }
 }
 
@@ -212,20 +208,23 @@ void CFileDupeControl::RemoveItems(std::span<CItem* const> items)
     {
         auto* dupeParent = nodeIter->second;
 
-        // Remove from child tracker
-        auto& childItems = m_childTracker[dupeParent];
-        std::erase_if(childItems, removedFile);
-        if (childItems.size() <= 1)
+        // The pending rows have been drained, so the group owns its complete membership.
+        const auto& children = dupeParent->GetChildren();
+        size_t remaining = children.size();
+        for (auto* child : children)
+        {
+            if (!removedFile(child->GetLinkedItem())) continue;
+            removed.insert(child);
+            --remaining;
+        }
+        if (remaining < 2)
         {
             removed.insert(dupeParent);
-            m_childTracker.erase(dupeParent);
             nodeIter = m_nodeTracker.erase(nodeIter);
         }
         else
         {
-            changed.push_back(dupeParent);
-            for (auto* child : dupeParent->GetChildren())
-                if (!childItems.contains(child->GetLinkedItem())) removed.insert(child);
+            if (remaining != children.size()) changed.push_back(dupeParent);
             ++nodeIter;
         }
     }
@@ -241,7 +240,8 @@ void CFileDupeControl::AfterDeleteAllItems()
 {
     // Snapshot hashing and warning options before new scan workers start.
     m_sampleLargeFiles = COptions::SampleLargeFiles;
-    m_showCloudWarningOnThisScan = COptions::ShowDupeDetectionCloudLinksWarning;
+    m_showCloudWarningOnThisScan = !CDirStatApp::Get()->GetReportCommand().IsExport() &&
+        COptions::ShowDupeDetectionCloudLinksWarning;
 
     // Clean up support lists
     m_pendingListAdds.clear();
@@ -249,7 +249,6 @@ void CFileDupeControl::AfterDeleteAllItems()
     for (auto& tracker : m_hashTrackers) tracker.clear();
     m_pendingHashes.clear();
     m_sizeTracker.clear();
-    m_childTracker.clear();
 
     // Delete and recreate root item
     delete m_rootItem;

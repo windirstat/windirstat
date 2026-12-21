@@ -22,8 +22,6 @@ public:
     void SortItems() override;
     void AfterDeleteAllItems() override;
 
-    auto GetDuplicateGroups() const { return m_childTracker | std::views::values; }
-
 private:
     using HashKey = std::pair<ULONGLONG, std::vector<BYTE>>;
     using HashTracker = std::map<HashKey, std::vector<CItem*>>;
@@ -34,7 +32,6 @@ private:
 
     std::mutex m_nodeTrackerMutex;
     std::map<HashKey, CItemDupe*> m_nodeTracker;
-    std::map<CItemDupe*, std::set<CItem*>> m_childTracker;
 
     SingleConsumerQueue<std::pair<CItemDupe*, CItemDupe*>> m_pendingListAdds;
 
@@ -48,6 +45,6 @@ private:
     inline static CFileDupeControl* m_singleton = nullptr;
     CItemDupe* m_rootItem = nullptr;
     bool m_sampleLargeFiles = COptions::SampleLargeFiles;
-    std::atomic<bool> m_showCloudWarningOnThisScan{ COptions::ShowDupeDetectionCloudLinksWarning.Obj() };
+    std::atomic<bool> m_showCloudWarningOnThisScan = false;
 
 };

@@ -9,6 +9,7 @@ IDS_ALL_FILES=Alle bestanden
 IDS_ANALYTICS_CAPACITY_DISTRIBUTION=Verdeling van opslagruimte
 IDS_ANALYTICS_CONFIG=Parameters
 IDS_ANALYTICS_COST=Kosten voor {0}
+IDS_ANALYTICS_FILE_COUNT=Bestanden: {0}
 IDS_ANALYTICS_FILE_DISTRIBUTION=Verdeling van het aantal bestanden
 IDS_ANALYTICS_NO_STATISTICS=Geen statistieken beschikbaar.
 IDS_ANALYTICS_THRESHOLD=Drempel voor {0}

@@ -94,7 +94,11 @@ bool CSettingsSheet::ConfirmApply(const UINT command)
 
 void CSettingsSheet::OnApplied(const UINT command)
 {
+    // Apply all scan settings together, including freshly compiled filters.
     m_restartApplication = m_restartAfterApply;
+    auto* model = CWinDirStatModel::Get();
+    if (std::exchange(m_rescan, false) && !m_restartApplication && model->HasRootItem())
+        model->StartScan(model->GetScanPathSpec());
     if (m_restartApplication && command == ID_APPLY_NOW) RequestModalExit(IDOK);
 }
 

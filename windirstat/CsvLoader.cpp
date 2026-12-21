@@ -503,13 +503,31 @@ ScanReport::ScanReport(const CItem* root)
 
 static constexpr size_t ReportBufferSize = 64 * 1024;
 
-// Open the report file, or standard output when the path is a dash.
-static std::ofstream OpenReport(const std::wstring& path)
+static bool SaveReport(const std::wstring& path, const auto writeCsv, const auto writeJson, const auto&... args)
 {
-    if (path != L"-") return std::ofstream(path, std::ios::binary);
-    const int fd = _fileno(stdout);
-    if (fd < 0 || _setmode(fd, _O_BINARY) == -1) return {};
-    return std::ofstream(stdout);
+    // A dash streams CSV directly to the caller.
+    if (path == L"-")
+    {
+        const int fd = _fileno(stdout);
+        if (fd < 0 || _setmode(fd, _O_BINARY) == -1) return false;
+        std::ofstream out(stdout);
+        return writeCsv(out, args...);
+    }
+
+    // Publish only a fully written and closed report. Close the stream before cleaning up a failed save.
+    const auto temporary = std::filesystem::path(path).parent_path() /
+        std::format(L".wds-{:x}-{:x}.tmp", GetCurrentThreadId(), GetTickCount64());
+    SmartPointer cleanup(DeleteFileW, LPCWSTR{});
+    std::ofstream out(temporary, std::ios::binary | std::ios::noreplace);
+    if (!out.is_open()) return false;
+    cleanup = temporary.c_str();
+
+    const auto write = IsJsonPath(path) ? writeJson : writeCsv;
+    if (!write(out, args...)) return false;
+    out.close();
+    if (!out || !MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return false;
+    cleanup.Detach();
+    return true;
 }
 
 // Write complete rows in chunks while retaining the buffer for the next rows.
@@ -644,12 +662,7 @@ bool SaveResults(const std::wstring& path, CItem* rootItem)
     auto cols = GetScanColumns();
     if (!includeOwner) cols.erase(cols.begin() + FIELD_OWNER);
 
-    std::ofstream outf = OpenReport(path);
-    if (!outf.is_open()) return false;
-
-    return IsJsonPath(path)
-        ? SaveResultsJson(outf, report, cols, includeOwner)
-        : SaveResultsCsv (outf, report, cols, includeOwner);
+    return SaveReport(path, SaveResultsCsv, SaveResultsJson, report, cols, includeOwner);
 }
 
 static std::vector<std::tuple<std::wstring_view, const CItem*, bool>>
@@ -718,9 +731,6 @@ static bool SaveDuplicatesJson(std::ofstream& outf,
 
 bool SaveDuplicates(const std::wstring& path, const CItemDupe* rootDupe)
 {
-    std::ofstream outf = OpenReport(path);
-    if (!outf.is_open()) return false;
-
     const std::vector cols =
     {
         Localization::Lookup(IDS_COL_HASH),
@@ -734,9 +744,7 @@ bool SaveDuplicates(const std::wstring& path, const CItemDupe* rootDupe)
 
     const auto dupeItems = CollectAndSortDupes(rootDupe);
 
-    return IsJsonPath(path)
-        ? SaveDuplicatesJson(outf, cols, dupeItems)
-        : SaveDuplicatesCsv (outf, cols, dupeItems);
+    return SaveReport(path, SaveDuplicatesCsv, SaveDuplicatesJson, cols, dupeItems);
 }
 
 // ── permissions save ──────────────────────────────────────────────────────────
@@ -778,9 +786,6 @@ static bool SavePermissionsJson(std::ofstream& outf, const std::vector<std::wstr
 
 bool SavePermissions(const std::wstring& path, const std::span<const CItemPerm* const> items)
 {
-    std::ofstream outf = OpenReport(path);
-    if (!outf.is_open()) return false;
-
     const std::vector cols =
     {
         Localization::Lookup(IDS_COL_NAME),
@@ -792,7 +797,5 @@ bool SavePermissions(const std::wstring& path, const std::span<const CItemPerm* 
         Localization::Lookup(IDS_COL_INHERITANCE)
     };
 
-    return IsJsonPath(path)
-        ? SavePermissionsJson(outf, cols, items)
-        : SavePermissionsCsv (outf, cols, items);
+    return SaveReport(path, SavePermissionsCsv, SavePermissionsJson, cols, items);
 }

@@ -262,7 +262,6 @@ public:
     bool TmiIsLeaf() const noexcept { return IsLeaf() || IsTypeOrFlag(IT_HLINKS_IDX); }
     COLORREF TmiGetGraphColor() const { return GetGraphColor(); }
     int TmiGetChildCount() const noexcept;
-    CItem* TmiGetChild(const int c) const noexcept { return GetFolderInfo()->m_children[c]; }
     ULONGLONG TmiGetSize() const noexcept;
 
     // Drive/Volume Specific
@@ -282,7 +281,7 @@ public:
 
     // WSL trees and the virtual disks shown as the distribution's files
     void AdjustWslHardlinks(bool restore, const std::vector<CItem*>& refreshed = {});
-    static void UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_set<CItem*> roots, bool disksShown);
+    static bool UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_set<CItem*> roots, bool disksShown);
 
     // Hardlinks & Hashing
     void CreateHardlinksItem();
@@ -319,8 +318,11 @@ public:
             childStack.pop_back();
             if (item->HasChildren())
             {
-                const auto& children = item->GetChildren();
-                childStack.insert(childStack.end(), children.begin(), children.end());
+                // Enter an embedded distribution only when selected directly, never through its host folder.
+                for (CItem* child : item->GetChildren())
+                {
+                    if (!child->IsWslRoot() || child->IsScanRoot()) childStack.push_back(child);
+                }
             }
             else if (std::invoke(predicate, item)) items.emplace_back(item);
         }

@@ -191,11 +191,17 @@ function Test-ReportOverwrite {
     $path = Join-Path $Context.Root 'previous.csv'
     $hash = (Get-FileHash -LiteralPath $path).Hash
     $smaller = Join-Path $root 'alpha'
+    # Exercise multiple buffered writes before the locked destination rejects replacement.
+    foreach ($number in 1..400) {
+        [IO.File]::WriteAllText((Join-Path $root "replacement-$number.txt"), '')
+    }
+    $before = @([IO.Directory]::GetFiles($Context.Root) | Sort-Object)
     $lock = [IO.File]::Open($path, 'Open', 'Read', 'Read')
     try {
-        $result = Invoke-TestProcess $runner @('/saveto', $path, $smaller)
+        $result = Invoke-TestProcess $runner @('/saveto', $path, $root)
         Assert-Equal $result.ExitCode 1 'Saving over a report held open for reading fails'
         Assert-Equal (Get-FileHash -LiteralPath $path).Hash $hash 'The failed save preserves the existing report'
+        Assert-Sequence @([IO.Directory]::GetFiles($Context.Root) | Sort-Object) $before 'No partial report remains'
     } finally { $lock.Dispose() }
     $result = Invoke-TestProcess $runner @('/saveto', $path, $smaller)
     Assert-Equal $result.ExitCode 0 'Retrying after the reader closes succeeds'

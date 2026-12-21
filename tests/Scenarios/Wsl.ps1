@@ -389,6 +389,42 @@ function Test-WslHostCleanup {
 Register-Scenario wsl.host-cleanup Wsl 'Host cleanup offers no directories inside a virtual disk' `
     Test-WslHostCleanup -Tags Filesystem -Requires Windows,Desktop
 
+function Test-WslRecursiveCleanup {
+    param($Context, $Case)
+    $root = $Context.Fixture
+    $hostFile = New-TestFile (Join-Path $root 'ordinary\host.bin')
+    $guestFile = New-TestFile (Join-Path $root 'guest\nested\file.bin')
+    foreach ($path in $hostFile, $guestFile) {
+        [IO.File]::WriteAllText("${path}:Zone.Identifier", "[ZoneTransfer]`r`nZoneId=3")
+    }
+
+    # Mark a local folder as a distribution in the report. Its path starts at 'guest', so resolve it inside
+    # the fixture to observe real stream changes without touching a live distribution.
+    $runner = New-TestRunner
+    $rows = Invoke-ScanReport $runner @($root) 'host'
+    $guest = $rows | Where-Object Name -EQ (Join-Path $root 'guest')
+    $guest.'WinDirStat Attributes' = '0x00002004'
+    $snapshot = Join-Path $Context.Root 'wsl-recursive.csv'
+    $rows | Export-Csv -LiteralPath $snapshot -Encoding utf8
+    $runner.Directory = $root
+    $app = Start-TestApp -Runner $runner -Report $snapshot -Roots @($root)
+    $list = Get-AppList $app -AllFiles
+    Select-AppRows $app $list @($root)
+    Invoke-AppCommand $app 'ID_CLEANUP_REMOVE_MOTW' -Wait
+    Assert-Equal @(Get-Item -LiteralPath $hostFile -Stream Zone.Identifier -ErrorAction Ignore).Count 0 `
+        'Recursive host cleanup reaches ordinary subfolders'
+    Assert-Equal @(Get-Item -LiteralPath $guestFile -Stream Zone.Identifier -ErrorAction Ignore).Count 1 `
+        'Recursive host cleanup leaves files inside the distribution alone'
+
+    Select-AppRows $app $list @('guest')
+    Invoke-AppCommand $app 'ID_CLEANUP_REMOVE_MOTW' -Wait
+    Assert-Equal @(Get-Item -LiteralPath $guestFile -Stream Zone.Identifier -ErrorAction Ignore).Count 0 `
+        'Selecting the distribution directly reaches its nested files'
+}
+
+Register-Scenario wsl.recursive-cleanup Wsl 'Recursive file cleanup respects the selected side of a WSL disk' `
+    Test-WslRecursiveCleanup -Tags Filesystem -Requires Windows,Desktop,Ntfs
+
 function Test-WslDiskScan {
     param($Context, $Case)
     $distro = Get-WslTestDistro

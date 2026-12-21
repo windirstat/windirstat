@@ -746,8 +746,13 @@ void CWdsListControl::InsertSortedListItems(std::span<CWdsListItem* const> items
     const auto oldSize = m_items.size();
     m_items.append_range(items);
     std::ranges::stable_sort(std::span(m_items).subspan(oldSize), std::cref(m_sorting));
-    std::inplace_merge(m_items.begin(), m_items.begin() + oldSize, m_items.end(), std::cref(m_sorting));
-    ReindexItems();
+    // Ordered batches leave all existing row indices intact.
+    if (oldSize && m_sorting(m_items[oldSize], m_items[oldSize - 1]))
+    {
+        std::inplace_merge(m_items.begin(), m_items.begin() + oldSize, m_items.end(), std::cref(m_sorting));
+        ReindexItems();
+    }
+    else ReindexItems(static_cast<int>(oldSize));
     SetItemCountEx(GetItemCount(), ITEM_COUNT_FLAGS);
     Invalidate();
     UpdateSortIndicator();

@@ -9,6 +9,7 @@ IDS_ALL_FILES=Alla filer
 IDS_ANALYTICS_CAPACITY_DISTRIBUTION=Fördelning av lagringsutrymme
 IDS_ANALYTICS_CONFIG=Parametrar
 IDS_ANALYTICS_COST=Kostnad för {0}
+IDS_ANALYTICS_FILE_COUNT=Filer: {0}
 IDS_ANALYTICS_FILE_DISTRIBUTION=Fördelning av antal filer
 IDS_ANALYTICS_NO_STATISTICS=Ingen statistik tillgänglig.
 IDS_ANALYTICS_THRESHOLD=Tröskel för {0}

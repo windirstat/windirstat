@@ -13,6 +13,69 @@
     }
 }
 
+function Test-SpecialNameScanRoots {
+    param($Context, $Case)
+    $base = '\\?\' + $Context.Fixture
+    $ordinary = "$base\folder"
+    $dotted = "$base\folder."
+    $spaced = "$base\folder "
+    $orphan = "$base\orphan."
+    $alias = "$base\alias"
+    $roots = @($ordinary, $dotted, $spaced, $orphan, $alias)
+    try {
+        foreach ($path in $roots) { [IO.Directory]::CreateDirectory($path) | Out-Null }
+        [IO.File]::WriteAllBytes("$ordinary\ordinary.txt", [byte[]]::new(9))
+        [IO.File]::WriteAllBytes("$dotted\dotted.txt", [byte[]]::new(4))
+        [IO.File]::WriteAllBytes("$spaced\spaced.txt", [byte[]]::new(5))
+        [IO.File]::WriteAllBytes("$orphan\orphan.txt", [byte[]]::new(6))
+        [IO.File]::WriteAllBytes("$alias\wrong.txt", [byte[]]::new(8))
+        $runner = New-TestRunner
+        $missingReport = Join-Path $Context.Root 'missing-special-root.csv'
+        $missing = Invoke-TestProcess $runner @('/saveto', $missingReport, "$($Context.Fixture)\alias.")
+        Assert-Equal $missing.ExitCode 1 'A missing special-name root does not scan its ordinary sibling'
+        Assert-True (-not [IO.File]::Exists($missingReport)) 'A missing root does not write a successful report'
+        $index = 0
+        foreach ($case in @(
+            @{ Path = $ordinary; Name = 'ordinary.txt'; Size = 9 },
+            @{ Path = $dotted; Name = 'dotted.txt'; Size = 4 },
+            @{ Path = $spaced; Name = 'spaced.txt'; Size = 5 },
+            @{ Path = $orphan; Name = 'orphan.txt'; Size = 6 },
+            @{ Path = "$($Context.Fixture)\folder."; Name = 'dotted.txt'; Size = 4 },
+            @{ Path = "$($Context.Fixture)\folder "; Name = 'spaced.txt'; Size = 5 },
+            @{ Path = "$($Context.Fixture)\orphan."; Name = 'orphan.txt'; Size = 6 },
+            @{ Path = ('..\' + [IO.Path]::GetFileName($Context.Fixture) + '\folder.'); Name = 'dotted.txt'; Size = 4 }
+        )) {
+            $rows = Invoke-ScanReport $runner @($case.Path) ('special-root-' + $index)
+            ++$index
+            $files = @(Get-ReportFiles $rows)
+            Assert-Equal $files.Count 1 'A direct root scans exactly its own file'
+            Assert-True ($files[0].Name.EndsWith('\' + $case.Name)) 'The selected root retains its identity'
+            Assert-Equal ([long]$rows[0].'Logical Size') ([long]$case.Size) `
+                'The root total belongs to the selected folder'
+        }
+        $rows = Invoke-ScanReport $runner @("$ordinary|$dotted|$spaced") 'multiple-special-roots'
+        Assert-Equal @(Get-ReportFiles $rows).Count 3 'Distinct special-name roots remain distinct in one scan'
+        Assert-Equal ([long]$rows[0].'Logical Size') 18L 'A multi-root scan includes all selected files'
+        $unprefixed = "$($Context.Fixture)\folder.|$($Context.Fixture)\folder "
+        $rows = Invoke-ScanReport $runner @($unprefixed) 'ordinary-special-roots'
+        Assert-Equal @(Get-ReportFiles $rows).Count 2 'Unprefixed special-name roots remain distinct'
+        Assert-Equal ([long]$rows[0].'Logical Size') 9L 'Unprefixed special roots include their own bytes'
+
+        foreach ($path in @("$ordinary\child", "$dotted\child")) { [IO.Directory]::CreateDirectory($path) | Out-Null }
+        [IO.File]::WriteAllBytes("$ordinary\child\ordinary.txt", [byte[]]::new(7))
+        [IO.File]::WriteAllBytes("$dotted\child\nested.txt", [byte[]]::new(13))
+        $rows = Invoke-ScanReport $runner @("$dotted\child") 'intermediate-dotted-root'
+        $files = @(Get-ReportFiles $rows)
+        Assert-Equal $files.Count 1 'A special-name intermediate component remains distinct'
+        Assert-True ($files[0].Name.EndsWith('\nested.txt')) 'The nested selected folder is scanned'
+        Assert-Equal ([long]$rows[0].'Logical Size') 13L 'The nested folder keeps its own byte total'
+        $rows = Invoke-ScanReport $runner @("$($Context.Fixture)\folder.\child") 'ordinary-intermediate-dotted-root'
+        Assert-Equal ([long]$rows[0].'Logical Size') 13L 'Unprefixed intermediate names retain their identity'
+    } finally {
+        foreach ($path in $roots) { if ([IO.Directory]::Exists($path)) { [IO.Directory]::Delete($path, $true) } }
+    }
+}
+
 function Test-OverlappingRoots {
     param($Context, $Case)
     $root = New-TestTree
@@ -342,6 +405,29 @@ function Test-AttributeExclusions {
     }
 }
 
+function Test-FilterWorkerFailure {
+    param($Context, $Case)
+    $name = 'a-very-long-file-name-with-dashes-and-suffixes-and-a-version-2026-12-19-01-00-00-12345-98765.txt'
+    New-TestFile (Join-Path $Context.Fixture $name) 0 | Out-Null
+    New-TestFile (Join-Path $Context.Fixture 'test.txt') 0 | Out-Null
+    foreach ($threads in 1, 4) {
+        # A valid wildcard can exceed the runtime's regex complexity limit during enumeration.
+        $runner = New-TestRunner @{
+            Options = @{ ScanningThreads = $threads; FilteringUseRegex = 0 }
+            DriveSelect = @{ FilteringExcludeFiles = '*-*-*-*-*-*-*-*-*.log' }
+        }
+        $report = Join-Path $Context.Root "worker-$threads.csv"
+        $result = Invoke-TestProcess $runner @('/saveto', $report, $Context.Fixture) -Seconds 10
+        $rows = Read-ScanReport $report
+        if ($result.ExitCode -eq 0) {
+            Assert-Equal @(Get-ReportFiles $rows).Count 2 'A successful match excludes neither text file'
+        } else {
+            Assert-Equal $result.ExitCode 1 'A matcher failure terminates the scan'
+            Assert-True (Test-ReportIncomplete $rows[0]) 'The failed worker leaves an incomplete report'
+        }
+    }
+}
+
 function Test-DeniedDirectory {
     param($Context, $Case)
     $visible = New-TestFile (Join-Path $Context.Fixture 'a-good\visible.txt') 317
@@ -406,6 +492,8 @@ function Test-DeniedDirectory {
 
 Register-Scenario fs.paths.basic Filesystem 'Long paths, Unicode, aliases, and exact enumeration' `
     Test-EnumerationContract -Tags Filesystem,Smoke
+Register-Scenario fs.roots.special-names Filesystem 'Scan roots preserve trailing dots, spaces, and intermediate names' `
+    Test-SpecialNameScanRoots -Tags Filesystem -Requires Windows,Ntfs
 Register-Scenario fs.roots.basic Filesystem 'Overlapping and similarly named multi-root targets' `
     Test-OverlappingRoots -Tags Filesystem
 Register-Scenario fs.junctions.basic Filesystem 'Reparse boundaries and externally replaced targets' `
@@ -418,6 +506,8 @@ Register-Scenario fs.filters.matching Filesystem 'Directory filters preserve exa
     Test-DirectoryFilterMatching -Tags Filesystem
 Register-Scenario fs.symlinks Filesystem 'File and directory symlinks share targets without losing their paths' `
     Test-SymbolicLinks -Tags Filesystem -Requires Windows,Ntfs
+Register-Scenario fs.filter-worker-failure Filesystem 'A runtime filter failure releases idle scan workers' `
+    Test-FilterWorkerFailure -Tags Filesystem
 Register-Scenario fs.access-denied Filesystem 'Access-denied enumeration preserves visible siblings' `
     Test-DeniedDirectory -Tags Filesystem -Requires Windows,Ntfs,NativeLists -Data @{ Format = 'csv' }
 Register-Scenario fs.access-denied.json Filesystem 'Incomplete folders survive JSON reload and recover on refresh' `

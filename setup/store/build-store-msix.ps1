@@ -7,7 +7,7 @@ param(
     [ValidateSet("x86", "x64", "arm64")][string[]] $Platform = @("x86", "x64", "arm64"),
     [string] $IdentityName = "WinDirStatTeam.WinDirStat",
     [string] $Publisher = "CN=BACE0F4C-E0CC-4A1D-945E-61E8D6D94180",
-    [string] $CertificateThumbprint,
+    [string] $CertificateThumbprint = $env:CodeSigningThumbprint,
     [string] $PublisherDisplayName = "WinDirStat Team",
     [string] $DisplayName = "WinDirStat",
     [string] $MinVersion = "10.0.17763.0",
@@ -130,6 +130,10 @@ If ($CertificateThumbprint)
 ElseIf ($CodeSigningCerts.Count -eq 1)
 {
     $Cert = $CodeSigningCerts[0]
+}
+ElseIf ($env:RequireCodeSigning -eq "true")
+{
+    Throw "A signed MSIX build requires exactly one trusted code-signing certificate or a certificate thumbprint."
 }
 ElseIf ($CodeSigningCerts.Count -eq 0)
 {

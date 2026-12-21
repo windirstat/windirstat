@@ -8,6 +8,10 @@
 #include "RecoveryDlg.h"
 #include "IconHandler.h"
 
+#ifdef NDEBUG
+#pragma optimize("s", on)
+#endif
+
 void RecoveryDlg::ProgressAnimation::DrawItem(LPDRAWITEMSTRUCT item)
 {
     auto target = CDC::Borrow(item->hDC);
@@ -34,7 +38,7 @@ static int GetInitialSourceSelection(const std::vector<std::wstring>& roots)
     if (!model->IsScanSettled()) return 0;
 
     // Resolve scan roots in order so a mounted folder selects the drive for its own volume.
-    for (auto& path : SplitString(model->GetScanPathSpec()))
+    for (auto& path : SplitString(model->GetScanPathSpec(), wds::chrPipe, false))
     {
         if (PathIsRelativeW(path.c_str()) || PathIsNetworkPathW(path.c_str())) continue;
         if (path.size() == 2 && path.back() == L':') path += L'\\';

@@ -9,6 +9,7 @@ IDS_ALL_FILES=Vse datoteke
 IDS_ANALYTICS_CAPACITY_DISTRIBUTION=Porazdelitev prostora za shranjevanje
 IDS_ANALYTICS_CONFIG=Parametri
 IDS_ANALYTICS_COST={0}: strošek
+IDS_ANALYTICS_FILE_COUNT=Datoteke: {0}
 IDS_ANALYTICS_FILE_DISTRIBUTION=Porazdelitev števila datotek
 IDS_ANALYTICS_NO_STATISTICS=Statistika ni na voljo.
 IDS_ANALYTICS_THRESHOLD={0}: prag

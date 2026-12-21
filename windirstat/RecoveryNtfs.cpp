@@ -7,6 +7,10 @@
 #include "pch.h"
 #include "RecoveryNtfs.h"
 
+#ifdef NDEBUG
+#pragma optimize("s", on)
+#endif
+
 enum class NtfsAttributeType : DWORD
 {
     StandardInformation = 0x10, AttributeList = 0x20, FileName = 0x30,

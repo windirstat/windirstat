@@ -21,7 +21,7 @@ class BlockingQueue final
 
     unsigned int m_workersWaiting = 0;
     unsigned int m_workersSuspended = 0;
-    unsigned int m_stopReason = 0;
+    std::optional<int> m_stopReason = 0;
     bool m_started = false;
 
     std::atomic<bool> m_suspended = false;
@@ -31,6 +31,15 @@ class BlockingQueue final
     bool AllThreadsIdling() const noexcept
     {
         return m_totalWorkerThreads == m_workersWaiting;
+    }
+
+    // Wake both the coordinator and workers, leaving all joins to the caller.
+    void CancelLocked()
+    {
+        m_cancelled = true;
+        m_queue.clear();
+        m_waiting.notify_all();
+        m_pushed.notify_all();
     }
 
 public:
@@ -47,12 +56,22 @@ public:
         {
             callback();
         }
-        catch (std::exception&)
+        catch (...)
         {
-            // Exception caught from a long-running task or cancellation
             std::scoped_lock lock(m_mutex);
-            m_workersWaiting++;
-            m_waiting.notify_all();
+            if (m_cancelled) return;
+
+            // A scan must report failure. Independent icon workers can keep serving requests.
+            if (m_exitOnAllIdle)
+            {
+                m_stopReason.reset();
+                CancelLocked();
+            }
+            else
+            {
+                --m_totalWorkerThreads;
+                m_waiting.notify_all();
+            }
         }
     }
 
@@ -149,7 +168,7 @@ public:
         }
     }
 
-    int WaitForCompletion()
+    std::optional<int> WaitForCompletion()
     {
         // Wait for all worker threads to be idled or cancelled
         std::unique_lock lock(m_mutex);
@@ -187,10 +206,7 @@ public:
         {
             std::scoped_lock lock(m_mutex);
             if (stopReason != -1) m_stopReason = stopReason;
-            m_cancelled = true;
-            m_queue.clear();
-            m_waiting.notify_all();
-            m_pushed.notify_all();
+            CancelLocked();
         }
 
         // Interrupt blocking reads after setting cancellation, then join all workers.

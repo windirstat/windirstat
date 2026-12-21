@@ -38,11 +38,10 @@ std::optional<CPropertyPage::ValidationError> CPageAdvanced::PrepareSettings()
     const auto& [largeFileCount, folderHistoryCount, priority, threads, fileHashAlgorithm] = *numbers;
     const auto checkboxes = ReadBinds(CheckboxBindings).value();
 
-    const bool refreshReparsepoints = BindsChanged(checkboxes, {
+    const bool refreshAll = BindsChanged(checkboxes, {
         &COptions::ExcludeJunctions, &COptions::ExcludeSymbolicLinksDirectory,
-        &COptions::ExcludeVolumeMountPoints, &COptions::ExcludeSymbolicLinksFile });
-    const bool refreshAll = BindsChanged(checkboxes, { &COptions::ExcludeHiddenDirectory,
-        &COptions::ExcludeProtectedDirectory, &COptions::ExcludeDropboxIgnored,
+        &COptions::ExcludeVolumeMountPoints, &COptions::ExcludeSymbolicLinksFile,
+        &COptions::ExcludeHiddenDirectory, &COptions::ExcludeProtectedDirectory, &COptions::ExcludeDropboxIgnored,
         &COptions::ExcludeHiddenFile, &COptions::ExcludeProtectedFile, &COptions::ProcessHardlinks,
         &COptions::ScanWslDisks }) ||
         (COptions::ScanForDuplicates && (fileHashAlgorithm.Changed() ||
@@ -55,17 +54,13 @@ std::optional<CPropertyPage::ValidationError> CPageAdvanced::PrepareSettings()
     const auto& history = COptions::SelectDrivesFolder.Obj();
     const auto count = std::min(static_cast<size_t>(folderHistoryCount.value), history.size());
     Stage(COptions::SelectDrivesFolder, std::vector(history.begin(), history.begin() + count));
-    StageEffect([priority = priority.value, refreshAll, refreshReparsepoints, refreshTop = largeFileCount.Changed()]
+    StageEffect([this, priority = priority.value, refreshAll, refreshTop = largeFileCount.Changed()]
     {
         SetProcessPriority(priority);
+        if (refreshAll) GetParent<CSettingsSheet>()->RequestRescan();
+        else if (refreshTop) CFileTopControl::Get()->SortItems();
 
-        // A full scan already covers the reparse points.
-        auto* model = CWinDirStatModel::Get();
-        if (refreshAll) model->StartScan(model->GetScanPathSpec());
-        else if (refreshReparsepoints) model->RefreshReparsePointItems();
-        if (refreshTop) CFileTopControl::Get()->SortItems();
-
-        model->NotifyPanes(MODEL_CHANGE_LIST_STYLE);
+        CWinDirStatModel::Get()->NotifyPanes(MODEL_CHANGE_LIST_STYLE);
     });
     return {};
 }

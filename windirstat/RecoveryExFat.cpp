@@ -7,6 +7,10 @@
 #include "pch.h"
 #include "RecoveryExFat.h"
 
+#ifdef NDEBUG
+#pragma optimize("s", on)
+#endif
+
 // exFAT boot-sector and directory-entry layouts, including their reserved byte ranges.
 // https://learn.microsoft.com/windows/win32/fileio/exfat-specification
 #pragma pack(push, 1)

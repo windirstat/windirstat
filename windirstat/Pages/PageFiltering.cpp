@@ -126,13 +126,10 @@ std::optional<CPropertyPage::ValidationError> CPageFiltering::PrepareSettings()
     Stage(COptions::FilteringMaxAgeDays, filteringMaxAgeDays);
     Stage(COptions::FilteringMaxAgeComparison, filteringMaxAgeComparison);
     StageBinds(patterns);
-    StageEffect([refresh = m_refreshOnFilteringChange]
+    StageEffect([this]
     {
         CFiltering::CompileFilters();
-
-        if (!refresh) return;
-        auto* model = CWinDirStatModel::Get();
-        model->StartScan(model->GetScanPathSpec());
+        if (m_refreshOnFilteringChange) GetParent<CSettingsSheet>()->RequestRescan();
     });
     return {};
 }
