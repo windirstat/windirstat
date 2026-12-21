@@ -346,8 +346,9 @@ private:
     static void* operator new(size_t size, ITEMTYPE type, std::wstring_view name);
     static void operator delete(void* mem, ITEMTYPE, std::wstring_view) noexcept { ::operator delete(mem); }
 
+    int CompareLocalName(const CItem* other) const;
     void SetName(std::wstring_view name);
-    const wchar_t* GetNameBuffer() const noexcept
+    [[msvc::forceinline]] const wchar_t* GetNameBuffer() const noexcept
     {
         return IsTypeOrFlag(IT_DRIVE) ? GetFolderInfo()->m_driveName.get() : IsLeaf() ?
             reinterpret_cast<const wchar_t*>(this + 1) : reinterpret_cast<const wchar_t*>(GetFolderInfo() + 1);

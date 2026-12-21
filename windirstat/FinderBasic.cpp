@@ -27,7 +27,8 @@ bool FinderBasic::FindNext()
             .Buffer = m_search.data()
         };
 
-        constexpr auto LOCAL_BUFFER_SIZE = static_cast<ULONG>(4 * wds::Mi);
+        // Bound the directory buffer retained by each scan worker, including single-file lookups.
+        constexpr auto LOCAL_BUFFER_SIZE = static_cast<ULONG>(128 * wds::Ki);
         constexpr auto REMOTE_BUFFER_SIZE = static_cast<ULONG>(64 * wds::Ki);
         thread_local std::vector<LARGE_INTEGER> directoryInfo(LOCAL_BUFFER_SIZE / sizeof(LARGE_INTEGER));
         constexpr auto FileFullDirectoryInformation = static_cast<FILE_INFORMATION_CLASS>(2);
@@ -185,10 +186,15 @@ bool FinderBasic::FindNext()
             }
         }
 
-        // Avoid compression queries on UNC redirectors that may block on unsupported requests.
+        // Offline cloud placeholders report their locally allocated ranges in the directory entry.
         const DWORD attributes = m_currentInfo->FileAttributes;
+        constexpr DWORD offlineFlags = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+        const bool offlineCloudFile = (attributes & offlineFlags) == offlineFlags &&
+            (m_reparseTag & ~IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD;
+
+        // Avoid compression queries on UNC redirectors that may block on unsupported requests.
         if (!m_isUncPath && attributes != INVALID_FILE_ATTRIBUTES && !IsDirectory() &&
-            m_currentInfo->AllocationSize.QuadPart == 0 &&
+            m_currentInfo->AllocationSize.QuadPart == 0 && !offlineCloudFile &&
             (m_currentInfo->EndOfFile.QuadPart > m_context->ClusterSize ||
             (attributes & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED)) != 0))
         {

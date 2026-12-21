@@ -159,6 +159,13 @@ std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
         }
     }
     const wchar_t* format = timeFormat.empty() ? nullptr : timeFormat.c_str();
+
+    // Most localized times fit on the stack, including the terminator.
+    std::array<WCHAR, 64> clock;
+    if (GetTimeFormat(lcid, timeFlags, &st, format, clock.data(), std::ssize(clock)) > 0)
+        return std::wstring(date.data(), dateSize - 1) + L"  " + clock.data();
+
+    // Custom formats may need a larger buffer.
     std::wstring time(GetTimeFormat(lcid, timeFlags, &st, format, nullptr, 0), L'\0');
     if (time.empty() || GetTimeFormat(lcid, timeFlags, &st, format, time.data(), static_cast<int>(time.size())) == 0)
     {

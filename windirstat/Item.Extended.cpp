@@ -297,7 +297,8 @@ int CItem::CompareSibling(const CTreeListItem* tlib, const int subitem) const
         }
         if (IsTypeOrFlag(ITF_REMOTE) && other->IsTypeOrFlag(ITF_REMOTE))
             return signum(GetNameView().compare(other->GetNameView()));
-        return signum(_wcsicmp(GetNameBuffer(), other->GetNameBuffer()));
+
+        return CompareLocalName(other);
     }
 
     case COL_SIZE_PROPORTION:
