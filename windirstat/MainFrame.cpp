@@ -96,7 +96,7 @@ void CSettingsSheet::OnApplied(const UINT command)
     auto* model = CWinDirStatModel::Get();
     if (std::exchange(m_rescan, false) && !m_restartApplication && model->HasRootItem())
         model->StartScan(model->GetScanPathSpec());
-    if (m_restartApplication && command == ID_APPLY_NOW) RequestModalExit(IDOK);
+    if (m_restartApplication && command == ID_APPLY_NOW) CloseModal(IDOK);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -405,7 +405,7 @@ void CMainFrame::CreatePacmanProgress()
     {
         // Get rectangle and remove top/bottom border dimension
         const CRect rc = m_wndStatusBar.GetPaneRect(CStatusBar::PaneId::Idle);
-        m_pacman.Create(nullptr, nullptr, WS_CHILD | WS_VISIBLE, rc, &m_wndStatusBar, ID_WDS_CONTROL);
+        m_pacman.CreateChild(WS_VISIBLE, rc, &m_wndStatusBar, ID_WDS_CONTROL);
         m_pacman.Start();
     }
 }
@@ -590,9 +590,11 @@ bool CMainFrame::OnCreateClient()
     auto visualizationPane = std::make_unique<CVisualizationPane>();
     auto fileTabbedView = std::make_unique<CFileTabbedView>();
     auto extensionView = std::make_unique<CExtensionView>();
-    for (CWnd* view : std::initializer_list<CWnd*>{ visualizationPane.get(), fileTabbedView.get(), extensionView.get() })
-        if (!view->Create(nullptr, nullptr, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, CRect(), &m_splitter, 0))
-            return false;
+    constexpr DWORD style = WS_VISIBLE | WS_CLIPSIBLINGS;
+    if (!visualizationPane->CreateChild(style | WS_CLIPCHILDREN, CRect(), &m_splitter, 0) ||
+        !fileTabbedView->CreateChild(style, CRect(), &m_splitter, 0) ||
+        !extensionView->CreateChild(style, CRect(), &m_splitter, 0)) return false;
+
     m_visualizationPane = std::move(visualizationPane);
     m_fileTabbedView = std::move(fileTabbedView);
     m_extensionView = std::move(extensionView);
@@ -634,8 +636,9 @@ bool CMainFrame::Create()
     // Set the title and activation policy before Windows creates the frame.
     m_baseTitle = GetFullBaseTitle();
     const DWORD exStyle = CDirStatApp::Get()->GetReportCommand().IsExport() ? WS_EX_NOACTIVATE : 0;
-    const auto className = RegisterWindowClass(CS_DBLCLKS, LoadCursorW(nullptr, IDC_ARROW),
-        reinterpret_cast<HBRUSH>(COLOR_3DFACE + 1), LoadIconW(GetAppInstance(), MAKEINTRESOURCEW(IDR_MAINFRAME)));
+    constexpr auto className = L"WdsWindow.Main";
+    if (!RegisterWindowClass(className, CS_DBLCLKS, reinterpret_cast<HBRUSH>(COLOR_3DFACE + 1),
+        LoadIconW(GetAppInstance(), MAKEINTRESOURCEW(IDR_MAINFRAME)))) return false;
     auto menu = CMenu::LoadResource(IDR_MAINFRAME);
     if (!menu || !CreateEx(exStyle, className, m_baseTitle.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, menu.Handle())) return false;

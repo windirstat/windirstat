@@ -18,10 +18,6 @@ public:
     ~CSunburstView() override = default;
 
 protected:
-    const wchar_t* GetWindowClassName() const override
-    {
-        return L"WinDirStatSunburstClass";
-    }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
     void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;
     void DrawHighlightExtension(CDC* pDC) override;

@@ -247,7 +247,6 @@ POWERSHELL.EXE -NoLogo -ExecutionPolicy Unrestricted -NoProfile -File "$(Project
     <ClInclude Include="UiTypes.h" />
     <ClInclude Include="UiWindow.h" />
     <ClInclude Include="UiControls.h" />
-    <ClInclude Include="UiApplication.h" />
     <ClInclude Include="UiPanes.h" />
     <ClInclude Include="UiFramework.h" />
   </ItemGroup>

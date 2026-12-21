@@ -5,6 +5,7 @@
 // Distributed WITHOUT ANY WARRANTY; see LICENSE.md for details.
 
 #include "pch.h"
+#include "Layout.h"
 
 static int ReadWindowsTextScalePercent() noexcept
 {
@@ -674,8 +675,8 @@ void InitializeDialogFontAndSize(const HWND dialog, const SIZE minimumDlu)
             SetPropW(dialog, DialogSizeDeficitProperty, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(
                 MAKELONG(std::max(0, width - scaled.Width()), std::max(0, height - scaled.Height())))));
 
-        HDWP positions = BeginDeferWindowPos(static_cast<int>(controls.size()));
-        for (const auto& [control, rect] : controls)
+        // Scale trackbar thumbs once, independently of how the child positions are applied.
+        for (auto& [control, rect] : controls)
         {
             if (IsWindowClass(control, TRACKBAR_CLASSW))
             {
@@ -683,12 +684,12 @@ void InitializeDialogFontAndSize(const HWND dialog, const SIZE minimumDlu)
                 SetWindowLongPtrW(control, GWL_STYLE, GetWindowLongPtrW(control, GWL_STYLE) | TBS_FIXEDLENGTH);
                 SendMessageW(control, TBM_SETTHUMBLENGTH, MulDiv(length, percent, 100), 0);
             }
-            positions = DeferWindowPos(positions, control, nullptr,
-                MulDiv(rect.left, percent, 100), MulDiv(rect.top, percent, 100),
-                MulDiv(rect.Width(), percent, 100), MulDiv(rect.Height(), percent, 100),
-                SWP_NOZORDER | SWP_NOACTIVATE);
+            const int left = MulDiv(rect.left, percent, 100);
+            const int top = MulDiv(rect.top, percent, 100);
+            rect = CRect(left, top, left + MulDiv(rect.Width(), percent, 100),
+                top + MulDiv(rect.Height(), percent, 100));
         }
-        if (positions != nullptr) EndDeferWindowPos(positions);
+        PositionDialogControls(controls, SWP_NOZORDER | SWP_NOACTIVATE, std::identity{});
     }
 
     ApplyAppFont(dialog);

@@ -185,29 +185,73 @@ void CCmdTarget::UpdateMenuCommands(MenuRef menu)
     }
 }
 
-LPCWSTR RegisterWindowClass(UINT classStyle, HCURSOR hCursor, HBRUSH hbrBackground, HICON hIcon)
+bool RegisterWindowClass(const LPCWSTR name, const UINT style, const HBRUSH background, const HICON icon)
 {
-    static std::set<std::wstring, std::less<>> registered;
-    wchar_t name[160];
-    swprintf_s(name, L"WdsWindow.%x.%p.%p.%p", classStyle, hCursor, hbrBackground, hIcon);
-    if (const auto it = registered.find(name); it != registered.end()) return it->c_str();
-    WNDCLASSEXW wc{ sizeof(wc) };
-    wc.style = classStyle;
-    wc.lpfnWndProc = FrameworkWindowProc;
-    wc.hInstance = GetAppInstance();
-    wc.hCursor = hCursor ? hCursor : LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = hbrBackground;
-    wc.hIcon = hIcon;
-    wc.lpszClassName = name;
-    ::RegisterClassExW(&wc);
-    return registered.emplace(name).first->c_str();
+    const WNDCLASSEXW wc{
+        .cbSize = sizeof(WNDCLASSEXW),
+        .style = style,
+        .lpfnWndProc = FrameworkWindowProc,
+        .hInstance = GetAppInstance(),
+        .hIcon = icon,
+        .hCursor = LoadCursorW(nullptr, IDC_ARROW),
+        .hbrBackground = background,
+        .lpszClassName = name
+    };
+    return RegisterClassExW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
+bool CWnd::CreateEx(const DWORD exStyle, const LPCWSTR className, const LPCWSTR title, const DWORD style,
+    const int x, const int y, const int width, const int height, const HWND parent, const HMENU menu)
+{
+    if (m_hWnd) return false;
+    const HWND window = CreateWindowExW(exStyle, className, title, style, x, y, width, height, parent,
+        menu, GetAppInstance(), this);
+    if (!window) return false;
+
+    // Framework classes attach during WM_NCCREATE. Subclass system controls once creation completes.
+    if (!m_hWnd && !Attach(window, true))
+    {
+        ::DestroyWindow(window);
+        return false;
+    }
+    SetFont(GetAppFont(window));
+    return true;
+}
+
+bool CWnd::Attach(const HWND window, const bool subclass) noexcept
+{
+    if (!window) return false;
+    if (m_hWnd) return m_hWnd == window && FindAttached(window) == this;
+    if (subclass && reinterpret_cast<WNDPROC>(GetWindowLongPtrW(window, GWLP_WNDPROC)) == FrameworkWindowProc)
+        return false;
+
+    // Publish the window and native procedure together. Allocation failures must stay inside the callback.
+    try
+    {
+        const std::unique_lock lock(s_windowsLock);
+        const auto [entry, inserted] = s_windows.try_emplace(window, AttachedWindow{ this, nullptr });
+        if (!inserted) return false;
+        if (subclass)
+        {
+            m_pfnSuper = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(window, GWLP_WNDPROC,
+                reinterpret_cast<LONG_PTR>(FrameworkWindowProc)));
+            if (!m_pfnSuper)
+            {
+                s_windows.erase(entry);
+                return false;
+            }
+            entry->second.super = m_pfnSuper;
+        }
+        m_hWnd = window;
+        m_ownerThreadId = GetWindowThreadProcessId(window, nullptr);
+        return true;
+    }
+    catch (...) { return false; }
 }
 
 bool WindowRef::CopyTextToClipboard(const std::wstring_view text) const
 {
-    if (!OpenClipboard(m_hWnd)) return false;
-    struct ClipboardGuard final { ~ClipboardGuard() { CloseClipboard(); } } guard;
-    if (!EmptyClipboard() || text.size() >= std::numeric_limits<size_t>::max() / sizeof(wchar_t)) return false;
+    if (!m_hWnd || text.size() >= std::numeric_limits<size_t>::max() / sizeof(wchar_t)) return false;
 
     const SIZE_T bytes = (text.size() + 1) * sizeof(wchar_t);
     SmartPointer data(GlobalFree, GlobalAlloc(GMEM_MOVEABLE, bytes));
@@ -219,7 +263,11 @@ bool WindowRef::CopyTextToClipboard(const std::wstring_view text) const
     if (!text.empty()) std::memcpy(buffer, text.data(), text.size() * sizeof(wchar_t));
     buffer[text.size()] = L'\0';
     GlobalUnlock(data);
-    if (!SetClipboardData(CF_UNICODETEXT, data)) return false;
+
+    // Leave the current clipboard intact until the replacement is ready.
+    if (!OpenClipboard(m_hWnd)) return false;
+    struct ClipboardGuard final { ~ClipboardGuard() { CloseClipboard(); } } guard;
+    if (!EmptyClipboard() || !SetClipboardData(CF_UNICODETEXT, data)) return false;
     data.Detach(); // The clipboard owns the allocation after a successful transfer.
     return true;
 }

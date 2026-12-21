@@ -32,15 +32,7 @@ function Test-VerifiedFileOperation {
         try {
             Select-AppRows $app $list @('untouched.bin')
             Invoke-AppCommand $app $Case.Command
-            $errorDialog = Wait-Until {
-                foreach ($dialog in [TestDesktop]::Windows($app.Process.Id)) {
-                    if ([TestDesktop]::Class($dialog) -ne '#32770') { continue }
-                    foreach ($control in [TestDesktop]::Children($dialog)) {
-                        if ([TestDesktop]::Class($control) -eq 'Button' -and
-                            [TestDesktop]::ControlText($control).Replace('&', '') -eq 'OK') { return $dialog }
-                    }
-                }
-            } 'Sparsify reports the active writer'
+            $errorDialog = Wait-Until { Get-AppDialog $app -ButtonName 'OK' } 'Sparsify reports the active writer'
             Close-AppDialog $errorDialog -ButtonName 'OK'
             Wait-AppIdle $app
         } finally { $writer.Dispose() }

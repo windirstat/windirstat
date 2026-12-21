@@ -96,23 +96,16 @@ void CLayout::OnSize()
 {
     const CSize diff = m_dialog->GetWindowRect().Size() - m_originalDialogSize;
 
-    HDWP positions = BeginDeferWindowPos(static_cast<int>(m_control.size()));
-
-    for (const auto& [control, movex, movey, stretchx, stretchy, originalRectangle] : m_control)
+    PositionDialogControls(m_control, SWP_NOOWNERZORDER | SWP_NOZORDER, [diff](const SControlInfo& info)
     {
-        if (!positions) break;
+        const auto& [control, movex, movey, stretchx, stretchy, originalRectangle] = info;
         CRect rc = originalRectangle;
-
         rc.Offset(static_cast<int>(diff.cx * movex), static_cast<int>(diff.cy * movey));
         rc.right = std::max(rc.left, rc.right + static_cast<int>(diff.cx * stretchx));
         rc.bottom = std::max(rc.top, rc.bottom + static_cast<int>(diff.cy * stretchy));
-
-        positions = DeferWindowPos(positions, control, nullptr, rc.left, rc.top, rc.Width(), rc.Height(),
-            SWP_NOOWNERZORDER | SWP_NOZORDER);
-    }
-
+        return std::pair{ control, rc };
+    });
     m_dialog->Invalidate();
-    if (positions) EndDeferWindowPos(positions);
 }
 
 void CLayout::OnGetMinMaxInfo(MINMAXINFO* mmi) const
@@ -126,8 +119,7 @@ void CLayout::OnGetMinMaxInfo(MINMAXINFO* mmi) const
 
 void CLayout::CSizeGripper::Create(CWnd* parent, const CRect rc)
 {
-    CWnd::Create(RegisterWindowClass(0),
-        wds::strEmpty, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, rc, parent, IDC_SIZEGRIPPER);
+    CreateChild(WS_VISIBLE | WS_CLIPSIBLINGS, rc, parent, IDC_SIZEGRIPPER, L"WdsWindow.Gripper", 0);
 }
 
 void CLayout::CSizeGripper::OnPaint()

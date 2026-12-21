@@ -25,25 +25,6 @@ void CGraphView::SuspendRecalculationDrawing(const bool suspend)
     if (!suspend) Invalidate();
 }
 
-bool CGraphView::PreCreateWindow(CREATESTRUCT& cs)
-{
-    if (!CWinDirStatPane::PreCreateWindow(cs)) return false;
-
-    const wchar_t* className = GetWindowClassName();
-    WNDCLASSW wc{};
-    if (!GetClassInfoW(GetAppInstance(), className, &wc))
-    {
-        if (!GetClassInfoW(GetAppInstance(), cs.lpszClass, &wc)) return false;
-        wc.hbrBackground = nullptr;
-        wc.lpszClassName = className;
-        if (RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-            return false;
-    }
-
-    cs.lpszClass = className;
-    return true;
-}
-
 void CGraphView::TrimRenderCache()
 {
     ResetInputState();

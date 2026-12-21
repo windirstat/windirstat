@@ -44,8 +44,8 @@ void CColorButton::OnPaint()
         rc.right = rc.left + rc.Width() / 3;
         rc.Deflate(4, 4);
 
-        [[maybe_unused]] const bool created = m_preview.Create(RegisterWindowClass(0), wds::strEmpty,
-            WS_CHILD | WS_VISIBLE, rc, this, ID_WDS_CONTROL);
+        [[maybe_unused]] const bool created = m_preview.CreateChild(WS_VISIBLE, rc, this,
+            ID_WDS_CONTROL, L"WdsWindow.Preview", 0);
         assert(created);
 
         ModifyStyle(0, WS_CLIPCHILDREN);

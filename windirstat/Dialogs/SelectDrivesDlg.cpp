@@ -361,7 +361,7 @@ bool CCloudConnectionDlg::OnInitDialog()
     for (const auto protocol : providers)
     {
         auto page = std::make_unique<CStorageSelectionPage>(this, protocol);
-        if (!page->Create(this)) { CloseModal(-1); return false; }
+        if (!page->CreateModeless(m_hWnd)) { CloseModal(-1); return false; }
         providerList.SendMessage(CB_ADDSTRING, 0, page->GetText().c_str());
         page->ShowWindow(SW_HIDE);
         page->EnableWindow(false);

@@ -19,35 +19,21 @@ CVisualizationPane::~CVisualizationPane()
     DestroyWindow();
 }
 
-bool CVisualizationPane::PreCreateWindow(CREATESTRUCT& cs)
-{
-    cs.style |= WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-    return CWinDirStatPane::PreCreateWindow(cs);
-}
-
 int CVisualizationPane::OnCreate(const LPCREATESTRUCT lpCreateStruct)
 {
     if (CWinDirStatPane::OnCreate(lpCreateStruct) == -1) return -1;
 
-    struct ViewDefinition
+    // The native class names identify the graphs independently of their layout.
+    const auto addView = [this](GraphPane pane, std::unique_ptr<CGraphView> view, const wchar_t* name, DWORD style = 0)
     {
-        std::unique_ptr<CGraphView> (*create)();
-        DWORD style;
+        const auto index = std::to_underlying(pane);
+        m_views[index] = std::move(view);
+        return m_views[index]->CreateChild(style, CRect(), this, WDS_PANE_ID_BASE + index, name);
     };
-    static constexpr std::array definitions{
-        ViewDefinition{ []() -> std::unique_ptr<CGraphView> { return std::make_unique<CTreeMapView>(); }, WS_CHILD },
-        ViewDefinition{ []() -> std::unique_ptr<CGraphView> { return std::make_unique<CFlameGraphView>(); },
-            WS_CHILD | WS_VSCROLL },
-        ViewDefinition{ []() -> std::unique_ptr<CGraphView> { return std::make_unique<CSunburstView>(); }, WS_CHILD },
-    };
-
-    for (const auto& [index, def] : std::views::enumerate(definitions))
-    {
-        m_views[index] = def.create();
-        if (!m_views[index]->Create(nullptr, nullptr, def.style, CRect{}, this,
-            static_cast<UINT>(WDS_PANE_ID_BASE + index)))
-            return -1;
-    }
+    if (!addView(GraphPane::TreeMap, std::make_unique<CTreeMapView>(), L"WinDirStatTreeMapClass") ||
+        !addView(GraphPane::FlameGraph, std::make_unique<CFlameGraphView>(),
+            L"WinDirStatFlameGraphClass", WS_VSCROLL) ||
+        !addView(GraphPane::Sunburst, std::make_unique<CSunburstView>(), L"WinDirStatSunburstClass")) return -1;
 
     m_activePane = DecodeGraphPane(COptions::GraphPaneStyle);
     ShowVisualization(COptions::ShowVisualization);

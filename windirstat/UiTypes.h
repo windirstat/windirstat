@@ -716,8 +716,7 @@ private:
 };
 
 LRESULT CALLBACK FrameworkWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-LPCWSTR RegisterWindowClass(UINT classStyle, HCURSOR hCursor = nullptr,
-    HBRUSH hbrBackground = nullptr, HICON hIcon = nullptr);
+bool RegisterWindowClass(LPCWSTR name, UINT style, HBRUSH background = nullptr, HICON icon = nullptr);
 
 inline thread_local MSG g_currentMsg{};
 inline thread_local bool g_waitCursorActive = false;
@@ -751,10 +750,14 @@ public:
     }
     bool ShowWindow(const int nCmdShow) const noexcept { return ::ShowWindow(m_hWnd, nCmdShow); }
     bool UpdateWindow() const noexcept { return ::UpdateWindow(m_hWnd); }
-    void Invalidate(const bool bErase = true) const noexcept { ::InvalidateRect(m_hWnd, nullptr, bErase); }
+    void Invalidate(const bool erase = true) const noexcept
+    {
+        // A null handle would invalidate the entire desktop.
+        if (m_hWnd) ::InvalidateRect(m_hWnd, nullptr, erase);
+    }
     bool RedrawWindow(const UINT flags = RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE) const noexcept
     {
-        return ::RedrawWindow(m_hWnd, nullptr, nullptr, flags);
+        return m_hWnd && ::RedrawWindow(m_hWnd, nullptr, nullptr, flags);
     }
 
     bool MoveWindow(const int x, const int y, const int cx, const int cy, const bool bRepaint = true) const noexcept { return ::MoveWindow(m_hWnd, x, y, cx, cy, bRepaint); }
@@ -797,10 +800,10 @@ public:
     WindowRef GetDlgItem(const int nID) const { return WindowRef(::GetDlgItem(m_hWnd, nID)); }
     WindowRef GetWindow(const UINT nCmd) const { return WindowRef(::GetWindow(m_hWnd, nCmd)); }
     WindowRef GetFocus() const { return WindowRef(::GetFocus()); }
-    bool HasFocus() const noexcept { return ::GetFocus() == m_hWnd; }
+    bool HasFocus() const noexcept { return m_hWnd && ::GetFocus() == m_hWnd; }
     WindowRef ChildWindowFromPoint(const POINT pt) const { return WindowRef(::ChildWindowFromPoint(m_hWnd, pt)); }
     WindowRef ChildWindowFromPoint(const POINT pt, const UINT flags) const { return WindowRef(ChildWindowFromPointEx(m_hWnd, pt, flags)); }
-    bool HasCapture() const noexcept { return ::GetCapture() == m_hWnd; }
+    bool HasCapture() const noexcept { return m_hWnd && ::GetCapture() == m_hWnd; }
 
     LRESULT SendMessage(const UINT msg, const WPARAM wParam = 0, const LPARAM lParam = 0) const noexcept { return ::SendMessageW(m_hWnd, msg, wParam, lParam); }
     template <typename T>
@@ -808,7 +811,10 @@ public:
     {
         return SendMessage(msg, wParam, reinterpret_cast<LPARAM>(lParam));
     }
-    bool PostMessage(const UINT msg, const WPARAM wParam = 0, const LPARAM lParam = 0) const noexcept { return ::PostMessageW(m_hWnd, msg, wParam, lParam); }
+    bool PostMessage(const UINT msg, const WPARAM wParam = 0, const LPARAM lParam = 0) const noexcept
+    {
+        return m_hWnd && ::PostMessageW(m_hWnd, msg, wParam, lParam);
+    }
     void SetText(const LPCWSTR psz) const noexcept { SetWindowTextW(m_hWnd, psz); }
     void SetText(const std::wstring& text) const noexcept { SetWindowTextW(m_hWnd, text.c_str()); }
     std::wstring GetText() const

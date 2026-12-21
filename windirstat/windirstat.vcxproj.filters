@@ -367,9 +367,6 @@
     <ClInclude Include="..\contrib\xxhash\xxhash.h">
       <Filter>Header Files\Contrib</Filter>
     </ClInclude>
-    <ClInclude Include="UiApplication.h">
-      <Filter>Header Files\User Interface\Framework</Filter>
-    </ClInclude>
     <ClInclude Include="UiControls.h">
       <Filter>Header Files\User Interface\Framework</Filter>
     </ClInclude>

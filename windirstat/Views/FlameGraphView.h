@@ -25,10 +25,6 @@ public:
     ~CFlameGraphView() override = default;
 
 protected:
-    const wchar_t* GetWindowClassName() const override
-    {
-        return L"WinDirStatFlameGraphClass";
-    }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
     bool PrepareDrawing(CDC* pDC, CRect& rect) override;
     void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;

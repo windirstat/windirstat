@@ -6,13 +6,12 @@
 
 #pragma once
 
-#include "UiApplication.h"
+#include "UiControls.h"
 #include "SmartPointer.h"
 
 inline constexpr UINT WDS_PANE_ID_BASE = 0xE900;
 inline constexpr UINT WDS_TOOLBAR_ID = 0xE81B;
 inline constexpr UINT WDS_STATUS_BAR_ID = 0xE801;
-inline constexpr UINT ID_APPLY_NOW = 0x3021;
 
 // -----------------------------------------------------------------------------
 //  CSplitterWnd (two-pane splitter)
@@ -32,8 +31,7 @@ public:
 
     bool Create(CWnd* parent)
     {
-        return CreateEx(0, nullptr, nullptr, WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-            CRect(), parent, WDS_PANE_ID_BASE);
+        return CreateChild(WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, CRect(), parent, WDS_PANE_ID_BASE);
     }
     void SetOrientation(const Orientation orientation)
     {
@@ -398,15 +396,8 @@ public:
 
     bool Create(CWnd* pParentWnd)
     {
-        static constexpr wchar_t kCls[] = L"WdsStatusBar32";
-        WNDCLASSEXW wc{ sizeof(wc) };
-        wc.style = CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW;
-        wc.lpfnWndProc = FrameworkWindowProc;
-        wc.hInstance = GetAppInstance();
-        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        wc.lpszClassName = kCls;
-        RegisterClassExW(&wc);
-        return CreateEx(0, kCls, nullptr, WS_CHILD | WS_VISIBLE, CRect(), pParentWnd, WDS_STATUS_BAR_ID);
+        return CreateChild(WS_VISIBLE, CRect(), pParentWnd, WDS_STATUS_BAR_ID, L"WdsStatusBar32",
+            CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW);
     }
     void SetPaneText(const PaneId pane, const std::wstring_view text, const int width)
     {
@@ -523,81 +514,4 @@ private:
     int m_activeTab = -1;
     Style m_style = Style::Bottom;
     bool m_handledPaintedTabMouseDown = false;
-};
-
-// -----------------------------------------------------------------------------
-//  CPropertyPage / CPropertySheet
-// -----------------------------------------------------------------------------
-class CPropertySheet;
-
-class CPropertyPage : public CDialog
-{
-public:
-    // The title is a localization key shown on the sheet's tab.
-    explicit CPropertyPage(const UINT templateId, const std::wstring_view title = {}) :
-        CDialog(templateId), m_title(title) {}
-
-    bool Create(WindowRef parent);
-    void InitializeLayout() override;
-
-    struct ValidationError { HWND control; std::wstring message; };
-    virtual std::optional<ValidationError> PrepareApply() { return {}; }
-    virtual void BeforeApply() {}
-    virtual void CommitApply() { OnOK(); }
-    virtual void AfterApply() {}
-    void SetModified(bool bChanged = true);
-    void OnOK() override {}        // a page does not end its own dialog
-    void OnCancel() override {}
-
-private:
-    friend class CPropertySheet;
-    std::wstring_view m_title;
-    bool m_bModified = false;
-};
-
-class CPropertySheet : public MessageTarget<CPropertySheet, CDialog>
-{
-public:
-    explicit CPropertySheet(std::wstring caption) noexcept : MessageTarget(0), m_caption(std::move(caption)) {}
-
-    template<typename Page, typename... Args>
-        requires std::derived_from<Page, CPropertyPage>
-    void AddPage(Args&&... args)
-    {
-        m_pages.push_back(std::make_unique<Page>(std::forward<Args>(args)...));
-    }
-    int GetPageCount() const { return static_cast<int>(m_pages.size()); }
-    int GetActivePageIndex() const { return m_currentPage >= 0 ? m_currentPage : m_tab.GetActiveTab(); }
-    bool SelectPage(int i);
-    CTabControl& GetTabControl() { return m_tab; }
-
-    void UpdateApplyButton();
-
-    virtual INT_PTR ShowModal();
-
-    static std::span<const RouteEntry> Routes();
-
-protected:
-    virtual bool OnInitDialog();
-    virtual bool ConfirmApply(UINT) { return true; }
-    virtual void OnApplied(UINT) {}
-    bool PreprocessMessage(MSG* pMsg) override;
-    bool OnEraseBkgnd(CDC* pDC) const;
-    LRESULT OnRequestedPageChanged(WPARAM wParam, LPARAM lParam);
-    void OnClose() { if (!m_applying) RequestModalExit(IDCANCEL); }
-    void RequestModalExit(const int result) { CloseModal(result); }
-    bool OnCommand(WPARAM wParam, LPARAM lParam) override;
-
-private:
-    bool EnsurePageCreated(int i);
-    bool ActivatePage(int active);
-    bool ApplyPages(UINT command);
-
-    std::vector<std::unique_ptr<CPropertyPage>> m_pages;
-    CTabControl m_tab;
-    HWND m_applyButton = nullptr;
-    CRect m_pageRect;
-    std::wstring m_caption;
-    int m_currentPage = -1;
-    bool m_applying = false;
 };

@@ -159,13 +159,23 @@ function Wait-AppScanning {
     Wait-Until { (Get-AppCommandState $App 'ID_SCAN_SUSPEND').Enabled } 'The active scan can be suspended' | Out-Null
 }
 
+function Get-DialogButton {
+    param([IntPtr] $Dialog, [string] $Name)
+    foreach ($control in [TestDesktop]::Children($Dialog)) {
+        if ([TestDesktop]::Class($control) -eq 'Button' -and [TestDesktop]::IsWindowVisible($control) -and
+            [TestDesktop]::ControlText($control).Replace('&', '').Trim() -eq $Name) { return $control }
+    }
+}
+
 function Get-AppDialog {
-    param([object] $App, [string] $Control, [switch] $IncludeHidden)
+    param([object] $App, [string] $Control, [switch] $IncludeHidden, [string] $ButtonName)
     $id = if ($Control) { Get-ResourceId $Control } else { 0 }
     foreach ($window in [TestDesktop]::Windows($App.Process.Id)) {
         if ([TestDesktop]::Class($window) -ne '#32770') { continue }
         if (-not $IncludeHidden -and -not [TestDesktop]::IsWindowVisible($window)) { continue }
-        if (-not $id -or [TestDesktop]::GetDlgItem($window, $id) -ne [IntPtr]::Zero) { return $window }
+        if ($id -and [TestDesktop]::GetDlgItem($window, $id) -eq [IntPtr]::Zero) { continue }
+        if ($ButtonName -and -not (Get-DialogButton $window $ButtonName)) { continue }
+        return $window
     }
 }
 
@@ -178,12 +188,11 @@ function Open-AppDialog {
 function Close-AppDialog {
     param([IntPtr] $Dialog, [int] $Button = 2, [string] $ButtonName)
     $buttonWindow = if ($ButtonName) {
-        @([TestDesktop]::Children($Dialog) | Where-Object {
-            [TestDesktop]::Class($_) -eq 'Button' -and [TestDesktop]::IsWindowVisible($_) -and
-            [TestDesktop]::ControlText($_).Replace('&', '').Trim() -eq $ButtonName
-        } | Select-Object -First 1)
+        Get-DialogButton $Dialog $ButtonName
     } else { [TestDesktop]::GetDlgItem($Dialog, $Button) }
-    if (-not $buttonWindow -or $buttonWindow -eq [IntPtr]::Zero) { throw "Dialog does not expose button $Button" }
+    if (-not $buttonWindow -or $buttonWindow -eq [IntPtr]::Zero) {
+        throw "Dialog does not expose button $($ButtonName ? $ButtonName : $Button)"
+    }
     [void] [TestDesktop]::PostMessage($buttonWindow, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Wait-Until { -not [TestDesktop]::IsWindow($Dialog) } 'The dialog closes after the requested action' -Seconds 20 |
         Out-Null

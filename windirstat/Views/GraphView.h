@@ -28,11 +28,9 @@ public:
     HoverInfo GetHoverInfo() const final;
 
 protected:
-    bool PreCreateWindow(CREATESTRUCT& cs) final;
     void OnUpdate(CWnd* sender, MODEL_CHANGE change, CItem* item) override;
     void OnDraw(CDC* pDC) final;
 
-    virtual const wchar_t* GetWindowClassName() const = 0;
     virtual void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) = 0;
     virtual bool CreateRenderBitmap(CDC* pDC, CSize size);
     virtual bool PrepareDrawing(CDC* pDC, CRect& rect);

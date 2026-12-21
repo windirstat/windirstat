@@ -16,7 +16,6 @@ public:
     CVisualizationPane() = default;
     ~CVisualizationPane() override;
 
-    bool PreCreateWindow(CREATESTRUCT& cs) override;
     void OnDraw(CDC* pDC) override;
 
 GraphPane GetActivePaneType() const { return m_activePane; }

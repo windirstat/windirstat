@@ -23,10 +23,6 @@ public:
 
     ~CTreeMapView() override = default;
 
-    const wchar_t* GetWindowClassName() const override
-    {
-        return L"WinDirStatTreeMapClass";
-    }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
     bool CreateRenderBitmap(CDC* pDC, CSize size) override;
     void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;

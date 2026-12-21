@@ -24,8 +24,7 @@ int CFileTabbedView::OnCreate(const LPCREATESTRUCT lpCreateStruct)
     {
         const int index = std::to_underlying(tab);
         assert(index == m_tabControl.GetTabCount());
-        if (!pane->Create(nullptr, nullptr, WS_CHILD, CRect(), &m_tabControl,
-            static_cast<UINT>(WDS_PANE_ID_BASE + index))) return false;
+        if (!pane->CreateChild(0, CRect(), &m_tabControl, WDS_PANE_ID_BASE + index)) return false;
         m_panes.push_back(std::move(pane));
         m_tabControl.AddTab(m_panes.back().get(), label, tab == FileTab::Tree || tab == FileTab::Largest);
         return true;

@@ -8,6 +8,27 @@
 
 #include "pch.h"
 
+// Recompute every placement if Windows discards a batch, including controls already submitted.
+template<typename Controls, typename Placement>
+void PositionDialogControls(const Controls& controls, const UINT flags, Placement placement)
+{
+    if (controls.empty()) return;
+    HDWP batch = BeginDeferWindowPos(static_cast<int>(controls.size()));
+    for (const auto& item : controls)
+    {
+        if (!batch) break;
+        const auto [control, rect] = placement(item);
+        batch = DeferWindowPos(batch, control, nullptr, rect.left, rect.top, rect.Width(), rect.Height(), flags);
+    }
+    if (batch && EndDeferWindowPos(batch)) return;
+
+    for (const auto& item : controls)
+    {
+        const auto [control, rect] = placement(item);
+        SetWindowPos(control, nullptr, rect.left, rect.top, rect.Width(), rect.Height(), flags);
+    }
+}
+
 //
 // Control movement and stretching are fractions of the dialog's change in size.
 //

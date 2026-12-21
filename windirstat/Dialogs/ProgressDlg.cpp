@@ -178,8 +178,7 @@ bool CProgressDlg::ShowModeless(std::function<bool()> again, std::function<void(
 {
     m_again = std::move(again);
     m_closed = std::move(closed);
-    return CreateDialogParamW(GetAppInstance(), MAKEINTRESOURCEW(m_nIDTemplate), GetDialogOwner(m_parent),
-        FrameworkDialogProc, reinterpret_cast<LPARAM>(static_cast<CWnd*>(this))) != nullptr;
+    return CreateModeless(GetDialogOwner(m_parent));
 }
 
 INT_PTR CProgressDlg::ShowModal()

@@ -51,96 +51,26 @@ public:
         requires std::derived_from<T, CWnd>
     T* GetParent() const { return static_cast<T*>(FindAttached(::GetParent(m_hWnd))); }
     using WindowRef::GetParent;
-    bool Attach(const HWND hWnd)
+    bool Attach(HWND window, bool subclass = false) noexcept;
+    void Detach() noexcept
     {
-        if (hWnd == nullptr) return false;
-        if (m_hWnd != nullptr) return m_hWnd == hWnd && FindAttached(hWnd) == this;
-        {
-            const std::unique_lock lock(s_windowsLock);
-            if (!s_windows.try_emplace(hWnd, AttachedWindow{ this, nullptr }).second) return false;
-        }
-
-        m_hWnd = hWnd;
-        m_ownerThreadId = GetWindowThreadProcessId(hWnd, nullptr);
-        return true;
-    }
-    HWND Detach() noexcept
-    {
-        const HWND h = std::exchange(m_hWnd, nullptr);
+        const HWND window = std::exchange(m_hWnd, nullptr);
+        m_pfnSuper = nullptr;
         m_ownerThreadId = 0;
         const std::unique_lock lock(s_windowsLock);
-        if (const auto found = s_windows.find(h); found != s_windows.end() && found->second.window == this)
+        if (const auto found = s_windows.find(window); found != s_windows.end() && found->second.window == this)
             s_windows.erase(found);
-        return h;
     }
 
     // ---- creation ----
-    virtual bool PreCreateWindow(CREATESTRUCT& cs);
-    virtual void PostNcDestroy();
+    virtual void PostNcDestroy() {}
     virtual bool PreprocessMessage(MSG*) { return false; }
     virtual void OnFontSizeChanged(int, int) {}
     virtual void OnAppearanceChanged() {}
     virtual void SavePersistentAttributes() const {}
 
-    bool CreateEx(const DWORD dwExStyle, const LPCWSTR lpszClassName, const LPCWSTR lpszWindowName, const DWORD dwStyle,
-        const int x, const int y, const int nWidth, const int nHeight,
-        const HWND hwndParent, const HMENU nIDorHMenu)
-    {
-        if (m_hWnd != nullptr) return false;
-
-        CREATESTRUCT cs{};
-        cs.dwExStyle = dwExStyle; cs.lpszClass = lpszClassName; cs.lpszName = lpszWindowName;
-        cs.style = dwStyle; cs.x = x; cs.y = y; cs.cx = nWidth; cs.cy = nHeight;
-        cs.hwndParent = hwndParent; cs.hMenu = nIDorHMenu;
-        cs.hInstance = GetAppInstance();
-        try
-        {
-            if (!PreCreateWindow(cs))
-            {
-                PostNcDestroy();
-                return false;
-            }
-        }
-        catch (...)
-        {
-            PostNcDestroy();
-            throw;
-        }
-        Creation creation{ this };
-        const HWND h = CreateWindowExW(cs.dwExStyle, cs.lpszClass, cs.lpszName, cs.style,
-            cs.x, cs.y, cs.cx, cs.cy, cs.hwndParent, cs.hMenu, cs.hInstance, &creation);
-        if (h == nullptr)
-        {
-            if (!creation.attached) PostNcDestroy();
-            return false;
-        }
-        // If the window used our FrameworkWindowProc class, it already attached at WM_NCCREATE.
-        // Otherwise it is a system/common-control class — subclass it so our message dispatch runs
-        // (this is how MFC routes WM_ERASEBKGND, custom-draw, etc. to control-derived classes).
-        if (m_hWnd == nullptr)
-        {
-            try
-            {
-                if (SubclassNativeWindow(h))
-                {
-                    SetFont(GetAppFont(m_hWnd));
-                    return true;
-                }
-            }
-            catch (...)
-            {
-                ::DestroyWindow(h);
-                PostNcDestroy();
-                throw;
-            }
-
-            ::DestroyWindow(h);
-            PostNcDestroy();
-            return false;
-        }
-        SetFont(GetAppFont(m_hWnd));
-        return true;
-    }
+    bool CreateEx(DWORD exStyle, LPCWSTR className, LPCWSTR title, DWORD style,
+        int x, int y, int width, int height, HWND parent, HMENU menu);
     bool CreateEx(const DWORD dwExStyle, const LPCWSTR lpszClassName, const LPCWSTR lpszWindowName, const DWORD dwStyle,
         const RECT& rect, CWnd* pParentWnd, const UINT nID)
     {
@@ -148,40 +78,15 @@ public:
             rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
             pParentWnd ? pParentWnd->m_hWnd : nullptr, reinterpret_cast<HMENU>(static_cast<UINT_PTR>(nID)));
     }
-    bool Create(const LPCWSTR lpszClassName, const LPCWSTR lpszWindowName, const DWORD dwStyle,
-        const RECT& rect, CWnd* pParentWnd, const UINT nID)
+    bool CreateChild(const DWORD style, const RECT& rect, CWnd* parent, const UINT id,
+        const wchar_t* name = L"WdsWindow.Pane", const UINT classStyle = CS_DBLCLKS)
     {
-        return CreateEx(0, lpszClassName, lpszWindowName, dwStyle, rect, pParentWnd, nID);
+        return RegisterWindowClass(name, classStyle) && CreateEx(0, name, nullptr, WS_CHILD | style, rect, parent, id);
     }
 
     bool SubclassDlgItem(const int id, WindowRef parent)
     {
-        return parent != nullptr && SubclassNativeWindow(::GetDlgItem(parent.Handle(), id));
-    }
-
-    bool SubclassNativeWindow(const HWND hWnd)
-    {
-        if (!IsWindow(hWnd)) return false;
-        if (m_hWnd != nullptr) return m_hWnd == hWnd && FindAttached(hWnd) == this;
-        if (reinterpret_cast<WNDPROC>(GetWindowLongPtrW(hWnd, GWLP_WNDPROC)) == FrameworkWindowProc) return false;
-
-        // Publish the entry and procedure together so FrameworkWindowProc never sees a partial subclass.
-        const std::unique_lock lock(s_windowsLock);
-        const auto [entry, inserted] = s_windows.try_emplace(hWnd);
-        if (!inserted) return false;
-        const auto previous = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(hWnd, GWLP_WNDPROC,
-            reinterpret_cast<LONG_PTR>(FrameworkWindowProc)));
-        if (previous == nullptr)
-        {
-            s_windows.erase(entry);
-            return false;
-        }
-
-        entry->second = { this, previous };
-        m_hWnd = hWnd;
-        m_ownerThreadId = GetWindowThreadProcessId(hWnd, nullptr);
-        m_pfnSuper = previous;
-        return true;
+        return parent && Attach(::GetDlgItem(parent.Handle(), id), true);
     }
 
     // ---- message dispatch ----
@@ -204,7 +109,6 @@ public:
         if (msg == WM_NCDESTROY)
         {
             Detach();
-            m_pfnSuper = nullptr;
             try { PostNcDestroy(); }
             catch (...) {}
         }
@@ -254,9 +158,6 @@ protected:
     DWORD   m_ownerThreadId = 0;
 
 private:
-    // Passed as lpCreateParams so framework-class windows attach at WM_NCCREATE.
-    struct Creation { CWnd* window; bool attached = false; };
-
     // A null window keeps forwarding a subclassed control to its native procedure until WM_NCDESTROY.
     struct AttachedWindow { CWnd* window; WNDPROC super; };
     inline static std::unordered_map<HWND, AttachedWindow> s_windows;
@@ -544,21 +445,9 @@ inline LRESULT CALLBACK FrameworkWindowProc(const HWND hWnd, const UINT msg, con
 
     if (msg == WM_NCCREATE)
     {
-        auto* creation = static_cast<CWnd::Creation*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
-        if (creation == nullptr || !creation->window->Attach(hWnd)) return false;
-        creation->attached = true;
-        return creation->window->DispatchWindowMessage(msg, wParam, lParam);
+        auto* window = static_cast<CWnd*>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams);
+        if (!window || !window->Attach(hWnd)) return false;
+        return window->DispatchWindowMessage(msg, wParam, lParam);
     }
     return DefWindowProcW(hWnd, msg, wParam, lParam);
 }
-
-inline bool CWnd::PreCreateWindow(CREATESTRUCT& cs)
-{
-    if (cs.lpszClass == nullptr)
-    {
-        static const LPCWSTR defaultClass = RegisterWindowClass(CS_DBLCLKS);
-        cs.lpszClass = defaultClass;
-    }
-    return true;
-}
-inline void CWnd::PostNcDestroy() {}

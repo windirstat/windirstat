@@ -70,30 +70,9 @@ std::array<CLayoutPopup::Pane, 3> CLayoutPopup::LayoutDef::PreviewPanes() const
 
 bool CLayoutPopup::Create(CWnd* parent)
 {
-    static ATOM s_atom = 0;
-    if (s_atom == 0)
-    {
-        const WNDCLASSEX wc = {
-            .cbSize        = sizeof(WNDCLASSEX),
-            .style         = CS_DROPSHADOW,
-            .lpfnWndProc   = ::DefWindowProc,
-            .hInstance     = GetAppInstance(),
-            .hCursor       = LoadCursor(nullptr, IDC_ARROW),
-            .hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1),
-            .lpszClassName = L"WdsLayoutPopup",
-        };
-        s_atom = ::RegisterClassEx(&wc);
-        if (s_atom == 0) return false;
-    }
-
-    return CreateEx(
-        WS_EX_TOOLWINDOW,
-        L"WdsLayoutPopup",
-        nullptr,
-        WS_POPUP | WS_BORDER,
-        0, 0, 1, 1,
-        parent->Handle(),
-        nullptr);
+    constexpr auto className = L"WdsLayoutPopup";
+    if (!RegisterWindowClass(className, CS_DROPSHADOW, reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1))) return false;
+    return CreateEx(WS_EX_TOOLWINDOW, className, nullptr, WS_POPUP | WS_BORDER, 0, 0, 1, 1, parent->Handle(), nullptr);
 }
 
 void CLayoutPopup::ShowAtButton(const CRect& buttonScreenRect)
@@ -227,7 +206,7 @@ void CLayoutPopup::DrawListPane(CDC& dc, const CRect r, const LAYOUT_VIEW_TYPE v
     const int count = static_cast<int>(files ? fileRows.size() : typeColors.size());
     for (int i = 0, top = r.top + rowH + 2; i < count && top < r.bottom; ++i, top += rowH)
     {
-        dc.FillSolidRect(r.left, top, r.Width(), std::min<int>(rowH, r.bottom - top), i % 2 ? alt : bg);
+        dc.FillSolidRect(r.left, top, r.Width(), std::min<int>(rowH, r.bottom - top), (i % 2) ? alt : bg);
         const int y = top + (rowH - icon + 1) / 2;
         const auto drawText = [&](const int x, const int width, const int seed)
         {
