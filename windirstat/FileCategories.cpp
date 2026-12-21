@@ -9,69 +9,50 @@
 
 namespace FileCategories
 {
-    static std::vector<Category> BuildDefaults()
+    const std::vector<Category>& Defaults()
     {
-        const auto make = [](const std::wstring_view key, std::initializer_list<std::wstring_view> extensions)
-        {
-            return Category{ std::wstring(key), { extensions.begin(), extensions.end() } };
-        };
-
         // Classification is by extension only. Ambiguous extensions are placed where they are
         // most often large on a typical PC: .ts is a video stream far more often than TypeScript
         // by bytes, and .bin is left uncategorized because it is as often weights or firmware.
-        return {
-            make(L"IDS_CATEGORY_IMAGES", { L".jpg", L".jpeg", L".jpe", L".jfif", L".png", L".gif", L".bmp",
-                L".tif", L".tiff", L".webp", L".heic", L".heif", L".avif", L".jxl", L".raw", L".cr2", L".cr3",
-                L".nef", L".arw", L".dng", L".orf", L".rw2", L".raf", L".psd", L".psb", L".xcf", L".svg",
-                L".ico", L".exr", L".hdr", L".tga", L".dds", L".kra", L".afphoto" }),
-            make(L"IDS_CATEGORY_VIDEO", { L".mp4", L".m4v", L".mkv", L".mov", L".avi", L".wmv", L".webm",
-                L".mts", L".m2ts", L".ts", L".mpg", L".mpeg", L".flv", L".3gp", L".vob", L".braw", L".r3d",
-                L".prproj", L".veg" }),
-            make(L"IDS_CATEGORY_AUDIO", { L".mp3", L".wav", L".flac", L".aac", L".m4a", L".ogg", L".opus",
-                L".wma", L".aif", L".aiff", L".mid", L".midi", L".ape", L".alac", L".m4b" }),
-            make(L"IDS_CATEGORY_DOCUMENTS", { L".pdf", L".doc", L".docx", L".docm", L".dot", L".dotx",
-                L".xls", L".xlsx", L".xlsm", L".xlsb", L".ppt", L".pptx", L".pptm", L".odt", L".ods", L".odp",
-                L".rtf", L".txt", L".md", L".csv", L".epub", L".mobi", L".azw3", L".one", L".pst", L".ost",
-                L".msg", L".eml", L".vsd", L".vsdx", L".xps", L".oxps", L".pages", L".numbers", L".key",
-                L".tex" }),
-            make(L"IDS_CATEGORY_ARCHIVES", { L".zip", L".7z", L".rar", L".tar", L".gz", L".tgz", L".bz2",
-                L".xz", L".zst", L".lz", L".lzma", L".cab", L".arj", L".z", L".aea" }),
-            make(L"IDS_CATEGORY_PROGRAMS", { L".exe", L".dll", L".msi", L".msix", L".msixbundle", L".appx",
-                L".appxbundle", L".ocx", L".cpl", L".scr", L".com", L".jar", L".apk", L".so", L".dylib",
-                L".node", L".pyd", L".drv", L".efi", L".lib", L".pdb", L".vsix", L".asar", L".nupkg", L".whl", L".msu",
-                L".deb", L".rpm" }),
-            make(L"IDS_CATEGORY_DISK_IMAGES", { L".iso", L".img", L".vhd", L".vhdx", L".avhdx", L".vmdk",
-                L".vdi", L".qcow2", L".wim", L".esd", L".swm", L".dmg", L".ova", L".vmem", L".vmsn", L".vmsd",
-                L".nvram", L".vmrs", L".vmgs", L".hc", L".tc" }),
+        static const std::vector<Category> defaults = {
+            { L"IDS_CATEGORY_IMAGES", ParseExtensions(
+                L".jpg .jpeg .jpe .jfif .png .gif .bmp .tif .tiff .webp .heic .heif .avif .jxl .raw .cr2 .cr3 "
+                L".nef .arw .dng .orf .rw2 .raf .psd .psb .xcf .svg .ico .exr .hdr .tga .dds .kra .afphoto") },
+            { L"IDS_CATEGORY_VIDEO", ParseExtensions(
+                L".mp4 .m4v .mkv .mov .avi .wmv .webm .mts .m2ts .ts .mpg .mpeg .flv .3gp .vob .braw .r3d "
+                L".prproj .veg") },
+            { L"IDS_CATEGORY_AUDIO", ParseExtensions(
+                L".mp3 .wav .flac .aac .m4a .ogg .opus .wma .aif .aiff .mid .midi .ape .alac .m4b") },
+            { L"IDS_CATEGORY_DOCUMENTS", ParseExtensions(
+                L".pdf .doc .docx .docm .dot .dotx .xls .xlsx .xlsm .xlsb .ppt .pptx .pptm .odt .ods .odp .rtf "
+                L".txt .md .csv .epub .mobi .azw3 .one .pst .ost .msg .eml .vsd .vsdx .xps .oxps .pages .numbers "
+                L".key .tex") },
+            { L"IDS_CATEGORY_ARCHIVES", ParseExtensions(
+                L".zip .7z .rar .tar .gz .tgz .bz2 .xz .zst .lz .lzma .cab .arj .z .aea") },
+            { L"IDS_CATEGORY_PROGRAMS", ParseExtensions(
+                L".exe .dll .msi .msix .msixbundle .appx .appxbundle .ocx .cpl .scr .com .jar .apk .so .dylib "
+                L".node .pyd .drv .efi .lib .pdb .vsix .asar .nupkg .whl .msu .deb .rpm") },
+            { L"IDS_CATEGORY_DISK_IMAGES", ParseExtensions(
+                L".iso .img .vhd .vhdx .avhdx .vmdk .vdi .qcow2 .wim .esd .swm .dmg .ova .vmem .vmsn .vmsd "
+                L".nvram .vmrs .vmgs .hc .tc") },
             // Game engines use many container formats; saves and replays are included because they
             // commonly grow to gigabytes in user profiles.
-            make(L"IDS_CATEGORY_GAMES", { L".pak", L".pack", L".pck", L".vpk", L".uasset", L".uexp", L".ubulk",
-                L".ucas", L".utoc", L".ushaderprecache", L".bsa", L".ba2", L".gcf", L".forge", L".rpf",
-                L".assets", L".ress", L".resource", L".unity3d", L".bundle", L".cas", L".big", L".wad",
-                L".obb", L".bank", L".wem", L".bik", L".bk2", L".xnb", L".mesh", L".mwm", L".vx2", L".sbc",
-                L".sbs", L".sbsb5", L".lsv", L".lsf", L".sav", L".save", L".rbxm", L".hod" }),
-            make(L"IDS_CATEGORY_DATA", { L".safetensors", L".ckpt", L".gguf", L".ggml", L".pt", L".pth",
-                L".onnx", L".h5", L".hdf5", L".npy", L".npz", L".pkl", L".parquet", L".arrow", L".feather",
-                L".db", L".sqlite", L".sqlite3", L".mdb", L".accdb", L".mdf", L".ldf", L".ndf", L".ldb", L".bak",
-                L".qbb", L".qbw" }),
-            make(L"IDS_CATEGORY_CODE", { L".c", L".cc", L".cpp", L".cxx", L".h", L".hpp", L".cs", L".py",
-                L".js", L".mjs", L".tsx", L".jsx", L".java", L".kt", L".go", L".rs", L".rb", L".php", L".swift",
-                L".lua", L".html", L".htm", L".css", L".scss", L".json", L".xml", L".yaml", L".yml", L".toml",
-                L".ini", L".sh", L".bat", L".cmd", L".ps1", L".psm1", L".sql", L".ipynb", L".vue", L".sln",
-                L".vcxproj", L".csproj", L".obj", L".o", L".pch", L".ipch", L".idb", L".ilk", L".class", L".pyc",
-                L".pyo" }),
-            make(L"IDS_CATEGORY_SYSTEM", { L".sys", L".log", L".etl", L".evtx", L".tmp", L".temp", L".dmp",
-                L".mdmp", L".hdmp", L".pf", L".cat", L".mum", L".manifest", L".mui", L".pri", L".dat",
-                L".regtrans-ms", L".blf", L".edb", L".jrs", L".chk", L".msp", L".mun", L".cache", L".nvph", L".lock",
-                L".old", L".download", L".crdownload", L".part", L".partial", L".ttf", L".ttc", L".otf", L".fon",
-                L".woff", L".woff2" }),
+            { L"IDS_CATEGORY_GAMES", ParseExtensions(
+                L".pak .pack .pck .vpk .uasset .uexp .ubulk .ucas .utoc .ushaderprecache .bsa .ba2 .gcf .forge "
+                L".rpf .assets .ress .resource .unity3d .bundle .cas .big .wad .obb .bank .wem .bik .bk2 .xnb "
+                L".mesh .mwm .vx2 .sbc .sbs .sbsb5 .lsv .lsf .sav .save .rbxm .hod") },
+            { L"IDS_CATEGORY_DATA", ParseExtensions(
+                L".safetensors .ckpt .gguf .ggml .pt .pth .onnx .h5 .hdf5 .npy .npz .pkl .parquet .arrow "
+                L".feather .db .sqlite .sqlite3 .mdb .accdb .mdf .ldf .ndf .ldb .bak .qbb .qbw") },
+            { L"IDS_CATEGORY_CODE", ParseExtensions(
+                L".c .cc .cpp .cxx .h .hpp .cs .py .js .mjs .tsx .jsx .java .kt .go .rs .rb .php .swift .lua "
+                L".html .htm .css .scss .json .xml .yaml .yml .toml .ini .sh .bat .cmd .ps1 .psm1 .sql .ipynb "
+                L".vue .sln .vcxproj .csproj .obj .o .pch .ipch .idb .ilk .class .pyc .pyo") },
+            { L"IDS_CATEGORY_SYSTEM", ParseExtensions(
+                L".sys .log .etl .evtx .tmp .temp .dmp .mdmp .hdmp .pf .cat .mum .manifest .mui .pri .dat "
+                L".regtrans-ms .blf .edb .jrs .chk .msp .mun .cache .nvph .lock .old .download .crdownload .part "
+                L".partial .ttf .ttc .otf .fon .woff .woff2") },
         };
-    }
-
-    const std::vector<Category>& Defaults()
-    {
-        // Built once: validation and the settings page consult the defaults often
-        static const std::vector<Category> defaults = BuildDefaults();
         return defaults;
     }
 
@@ -88,7 +69,8 @@ namespace FileCategories
             if (!IsValidName(name)) continue;
             categories.push_back({ std::move(name), ParseExtensions(std::wstring_view(entry).substr(equals + 1)) });
         }
-        return categories.empty() ? Defaults() : categories;
+        if (categories.empty()) return Defaults();
+        return categories;
     }
 
     std::vector<std::wstring> Save(const std::vector<Category>& categories)
@@ -147,24 +129,20 @@ namespace FileCategories
     {
         std::vector<std::wstring> extensions;
         std::unordered_set<std::wstring> seen;
-        std::wstring token;
-        const auto flush = [&]
+        for (size_t start = 0; start < text.size();)
         {
-            while (!token.empty() && token.front() == L'*') token.erase(0, 1);
-            if (!token.empty() && token != L".")
-            {
-                if (token.front() != L'.') token.insert(0, 1, L'.');
-                token = InvariantLower(token);
-                if (seen.insert(token).second) extensions.push_back(token);
-            }
-            token.clear();
-        };
-        for (const wchar_t c : text)
-        {
-            if (c == L' ' || c == L',' || c == L';' || c == L'\t' || c == L'\r' || c == L'\n' || c == L'|') flush();
-            else token.push_back(c);
+            const auto end = text.find_first_of(L" ,;\t\r\n|", start);
+            auto token = text.substr(start, end - start);
+            start += token.size() + 1;
+
+            // Accept jpg, .jpg and *.jpg as the same extension.
+            while (token.starts_with(L'*')) token.remove_prefix(1);
+            if (token.empty() || token == L".") continue;
+
+            auto extension = InvariantLower(token);
+            if (extension.front() != L'.') extension.insert(0, 1, L'.');
+            if (seen.insert(extension).second) extensions.push_back(std::move(extension));
         }
-        flush();
         return extensions;
     }
 
