@@ -11,7 +11,7 @@ static constexpr UINT c_MaxHeight = 200;
 static constexpr int CustomPresetIndex = std::to_underlying(CTreeMap::Preset::HighContrast) + 1;
 
 CPageTreeMap::CPageTreeMap()
-    : MessageTarget(IDD, L"IDS_PAGE_GRAPHS_TITLE")
+    : MessageTarget(IDD)
 {
 }
 
@@ -71,7 +71,7 @@ void CPageTreeMap::InitializePage()
     m_preview.SetOptions(&m_options);
 }
 
-std::optional<CPropertyPage::ValidationError> CPageTreeMap::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPageTreeMap::PrepareSettings()
 {
     int style = 0;
     if (auto error = ReadSelection(IDC_TREEMAPSTYLE, style,

@@ -9,8 +9,12 @@
 #include "pch.h"
 
 // Pages validate drafts first, commit settings together, then apply effects against the new values.
-class CSettingsPage : public MessageTarget<CSettingsPage, CPropertyPage>
+class CSettingsPage : public MessageTarget<CSettingsPage, CDialog>
 {
+public:
+    struct ValidationError { HWND control; std::wstring message; };
+    static std::span<const RouteEntry> Routes();
+
 protected:
     template<std::ranges::range Bindings, typename... Owner>
     void LoadBinds(const Bindings& bindings, Owner&... owner)
@@ -74,10 +78,10 @@ protected:
         });
     }
 
-    CSettingsPage(UINT templateId, std::wstring_view title);
+    explicit CSettingsPage(const UINT templateId) : MessageTarget(templateId) {}
 
     bool IsInitialized() const { return m_initialized; }
-    void SetModified(bool changed = true);
+    void SetModified();
     std::optional<ValidationError> ReadInteger(UINT control, int& value, int minimum, int maximum) const;
     std::optional<ValidationError> ReadSelection(UINT control, int& value, int minimum, int maximum) const;
     std::optional<ValidationError> ValidateRegex(UINT control, const std::wstring& pattern) const;
@@ -90,27 +94,26 @@ protected:
     void Stage(std::move_only_function<void()> commit) { m_pending.push_back(std::move(commit)); }
     void StageEffect(std::move_only_function<void()> effect) { m_effects.push_back(std::move(effect)); }
     virtual std::optional<ValidationError> PrepareSettings() = 0;
-    std::optional<ValidationError> PrepareApply() final;
-    void CommitApply() final;
-    void AfterApply() final;
-
+    virtual void BeforeApply() {}
     virtual void InitializePage() = 0;
     virtual void AdjustControls();
-
-    bool OnInitDialog() final;
 
     void OnSettingChanged() { SetModified(); }
 
 private:
+    friend class CSettingsSheet;
+    void InitializeLayout() final;
+    bool OnInitDialog() final;
+    void OnOK() final {} // The sheet owns confirmation and cancellation.
+    void OnCancel() final {}
+    bool OnEraseBkgnd(CDC* pDC);
+    std::optional<ValidationError> PrepareApply();
+    void CommitApply();
+    void AfterApply();
+
     bool m_initialized = false;
     std::vector<std::move_only_function<void()>> m_pending;
     std::vector<std::move_only_function<void()>> m_effects;
-
-public:
-    static std::span<const RouteEntry> Routes();
-
-protected:
-    bool OnEraseBkgnd(CDC* pDC);
 };
 
 inline std::span<const RouteEntry> CSettingsPage::Routes()
@@ -121,3 +124,49 @@ inline std::span<const RouteEntry> CSettingsPage::Routes()
     };
     return entries;
 }
+
+class CSettingsSheet final : public MessageTarget<CSettingsSheet, CDialog>
+{
+public:
+    static bool ShowSettings(int initialPage = -1, bool refreshOnFilteringChange = true);
+    static std::span<const RouteEntry> Routes();
+
+    void RequestRescan() { m_rescan = true; }
+    void SetRestartRequired(const int darkMode, const int language)
+    {
+        m_restartRequest = darkMode != m_initialDarkMode || language != m_initialLanguage;
+    }
+
+private:
+    CSettingsSheet(int initialPage, bool refreshOnFilteringChange);
+    bool OnInitDialog() override;
+    bool PreprocessMessage(MSG* pMsg) override;
+    void OnOK() override { ApplyPages(IDOK); }
+    void OnCancel() override { if (!m_applying) CDialog::OnCancel(); }
+    bool OnEraseBkgnd(CDC* pDC) const;
+    LRESULT OnRequestedPageChanged(WPARAM wParam, LPARAM lParam);
+
+    bool EnsurePageCreated(int index);
+    bool SelectPage(int index);
+    void ApplyPages(UINT command);
+
+    struct Page
+    {
+        std::wstring_view title;
+        std::move_only_function<std::unique_ptr<CSettingsPage>()> create;
+        std::unique_ptr<CSettingsPage> dialog;
+    };
+    static constexpr int PageCount = 8;
+    std::array<Page, PageCount> m_pages;
+    CTabControl m_tab;
+    CRect m_pageRect;
+    const int m_initialPage;
+    int m_currentPage = -1;
+    const int m_initialDarkMode = COptions::DarkMode;
+    const int m_initialLanguage = COptions::LanguageId;
+    bool m_applying = false;
+    bool m_rescan = false;
+    bool m_restartApplication = false;
+    bool m_restartRequest = false;
+    bool m_alreadyAsked = false;
+};

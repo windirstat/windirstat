@@ -9,7 +9,7 @@
 #include "PageFiltering.h"
 
 CPageFiltering::CPageFiltering(const bool refreshOnFilteringChange) :
-    MessageTarget(IDD, L"IDS_PAGE_FILTERING_TITLE"),
+    MessageTarget(IDD),
     m_refreshOnFilteringChange(refreshOnFilteringChange)
 {
 }
@@ -83,7 +83,7 @@ void CPageFiltering::SetToolTips()
     setToolTip(&m_ctrlFilteringIncludeFiles, files);
 }
 
-std::optional<CPropertyPage::ValidationError> CPageFiltering::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPageFiltering::PrepareSettings()
 {
     m_filtersChanged = false;
     int filteringSizeMinimum = 0, filteringSizeUnits = 0, filteringSizeComparison = 0;

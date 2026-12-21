@@ -13,11 +13,12 @@ function Test-SettingsRoundTrip {
     $threadLimit = [Math]::Max(16, [Environment]::ProcessorCount)
     $app = Start-TestApp @($root) -Settings @{
         TreeMapView = @{ TreeMapHeightFactor = 38 }
-        Options = @{ ScanningThreads = $threadLimit; FileHashAlgorithm = 0 }
+        Options = @{ ConfigPage = 3; ScanningThreads = $threadLimit; FileHashAlgorithm = 0 }
     }
     $settings = Open-AppDialog $app 'ID_CONFIGURE'
-    Select-SettingsPage $settings 'Graphs'
     $height = Get-DialogControl $settings 'IDC_HEIGHT'
+    $pages = @([TestDesktop]::Children($settings) | Where-Object { [TestDesktop]::Class($_) -eq '#32770' })
+    Assert-Equal $pages.Count 1 'Restoring Graphs initializes only that page'
     $label = Get-DialogControl $settings 'IDC_STATICHEIGHT'
     Assert-Equal ([TestDesktop]::Text($label)) '38' 'The height label matches the active treemap factor'
     [void] [TestDesktop]::Message($height, 0x0405, 1, 159)
@@ -43,6 +44,9 @@ function Test-SettingsRoundTrip {
     Stop-TestApp $app
     $app = Start-TestApp @($root) -Runner $app.Runner
     $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    [void](Get-DialogControl $settings 'IDC_COMBO_THREADS')
+    $pages = @([TestDesktop]::Children($settings) | Where-Object { [TestDesktop]::Class($_) -eq '#32770' })
+    Assert-Equal $pages.Count 1 'Reopening on Advanced leaves other pages uninitialized'
     Select-SettingsPage $settings 'Graphs'
     Assert-Equal ([TestDesktop]::Text((Get-DialogControl $settings 'IDC_STATICHEIGHT'))) '160' `
         'Height values above 100 survive a fresh process with matching display values'
@@ -56,6 +60,20 @@ function Test-SettingsRoundTrip {
         'The first scanning thread choice persists as one thread'
     Assert-Equal ([TestDesktop]::ControlText((Get-DialogControl $settings 'IDC_HASH_ALGORITHM'))) 'xxHash' `
         'The final hash algorithm survives a fresh process'
+
+    # Cycle from the last page and close with an unapplied edit.
+    [void][NativeListViewHelper]::FocusWindow((Get-DialogControl $settings 'IDC_COMBO_THREADS'))
+    Invoke-AppKeys $app '^{TAB}' -Window $settings
+    $suffixes = Get-DialogControl $settings 'IDC_SIZE_SUFFIXES'
+    Assert-Equal ([TestDesktop]::Focus($settings)) $suffixes 'Cycling into General focuses its first control'
+    $original = [TestDesktop]::Message($suffixes, 0x00F0)
+    [void][TestDesktop]::Message($suffixes, 0x00F5)
+    [void][TestDesktop]::PostMessage($settings, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    Wait-Until { -not [TestDesktop]::IsWindow($settings) } 'The title bar closes Settings' | Out-Null
+    $settings = Open-AppDialog $app 'ID_CONFIGURE'
+    $suffixes = Get-DialogControl $settings 'IDC_SIZE_SUFFIXES'
+    Assert-Equal ([TestDesktop]::Message($suffixes, 0x00F0)) $original `
+        'Closing from the title bar remembers the page and discards its draft'
     Close-AppDialog $settings
 }
 
@@ -74,7 +92,10 @@ function Test-SettingsTransaction {
     $unscanned = New-TestFile (Join-Path $root 'must-not-be-rescanned.txt') 109
     $settings = Open-AppDialog $app 'ID_CONFIGURE'
     Select-SettingsPage $settings 'General'
+    $apply = [TestDesktop]::GetDlgItem($settings, 0x3021)
+    Assert-True (-not [TestDesktop]::IsWindowEnabled($apply)) 'Opening Settings leaves Apply disabled'
     Set-DialogCheck $settings 'IDC_SHOW_TIME_SECONDS' $true
+    Assert-True ([TestDesktop]::IsWindowEnabled($apply)) 'Editing a page enables Apply'
     Select-SettingsPage $settings 'Advanced'
     [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_LARGEST_FILE_COUNT'), '10001')
     [void] [TestDesktop]::PostMessage([TestDesktop]::GetDlgItem($settings, 1), 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
@@ -86,7 +107,10 @@ function Test-SettingsTransaction {
         'Failed settings validation leaves portable settings unchanged'
     Close-AppDialog $errorDialog -ButtonName 'OK'
     [TestDesktop]::SetText((Get-DialogControl $settings 'IDC_LARGEST_FILE_COUNT'), '50')
-    Close-AppDialog $settings 1
+    [void][TestDesktop]::PostMessage($apply, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    Wait-Until { [TestDesktop]::IsWindow($apply) -and -not [TestDesktop]::IsWindowEnabled($apply) } `
+        'Apply commits all valid pages and stays disabled until the next edit' | Out-Null
+    Close-AppDialog $settings
     Wait-AppIdle $app
     $withSeconds = [NativeListViewHelper]::GetItemTexts($list, 8)
     Assert-True ($withSeconds[$indexOne] -ne $withSeconds[$indexTwo]) `

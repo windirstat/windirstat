@@ -52,12 +52,7 @@ int PersistedSettingStorage::ReadInt(const std::wstring& section, const std::wst
 bool PersistedSettingStorage::WriteInt(const std::wstring& section, const std::wstring& entry,
     const int value) const
 {
-    if (m_iniPath)
-    {
-        wchar_t buffer[32] = {};
-        if (_itow_s(value, buffer, 10) != 0) return false;
-        return WritePrivateProfileStringW(section.c_str(), entry.c_str(), buffer, m_iniPath->c_str());
-    }
+    if (m_iniPath) return WriteString(section, entry, std::to_wstring(value));
 
     CRegKey key;
     return key.Create(HKEY_CURRENT_USER, RegistryPath(section).c_str(), nullptr, REG_OPTION_NON_VOLATILE,
@@ -114,6 +109,9 @@ bool PersistedSettingStorage::WriteString(const std::wstring& section, const std
 {
     if (m_iniPath)
     {
+        // Skip unchanged profile writes. A missing key must differ even when saving an empty string.
+        if (ReadString(section, entry, value.empty() ? L"1" : L"") == value) return true;
+
         // INI profile reads discard unquoted boundary spaces.
         const std::wstring stored = value.starts_with(L' ') || value.ends_with(L' ')
             ? std::format(L"\"{}\"", value) : value;

@@ -8,7 +8,7 @@
 #include "PageFileTree.h"
 #include "FileTreeControl.h"
 
-CPageFileTree::CPageFileTree() : MessageTarget(IDD, L"IDS_PAGE_TREELIST_TITLE")
+CPageFileTree::CPageFileTree() : MessageTarget(IDD)
 {
 }
 
@@ -38,7 +38,7 @@ void CPageFileTree::InitializePage()
     EnableButtons();
 }
 
-std::optional<CPropertyPage::ValidationError> CPageFileTree::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPageFileTree::PrepareSettings()
 {
     const bool animate = IsChecked(IDC_PACMANANIMATION);
     const bool pacmanChanged = COptions::PacmanAnimation != animate;

@@ -7,7 +7,7 @@
 #include "pch.h"
 #include "PageCleanups.h"
 
-CPageCleanups::CPageCleanups() : MessageTarget(IDD, L"IDS_PAGE_CLEANUPS_TITLE") {}
+CPageCleanups::CPageCleanups() : MessageTarget(IDD) {}
 
 void CPageCleanups::InitializePage()
 {
@@ -26,7 +26,7 @@ void CPageCleanups::InitializePage()
     OnLbnSelchangeList();
 }
 
-std::optional<CPropertyPage::ValidationError> CPageCleanups::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPageCleanups::PrepareSettings()
 {
     if (HasCurrentUdc())
     {

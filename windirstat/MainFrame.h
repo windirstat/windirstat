@@ -33,42 +33,6 @@ enum LOGICAL_FOCUS : uint8_t
 };
 
 //
-// CSettingsSheet.
-//
-class CSettingsSheet final : public MessageTarget<CSettingsSheet, CPropertySheet>
-{
-public:
-    CSettingsSheet();
-    void RequestRescan() { m_rescan = true; }
-    void SetRestartRequired(const int darkMode, const int language)
-    {
-        m_restartRequest = darkMode != m_initialDarkMode || language != m_initialLanguage;
-    }
-    bool OnInitDialog() override;
-    static bool ShowSettings(int initialPage = -1, bool refreshOnFilteringChange = true);
-
-    bool m_restartApplication = false; // [out]
-    int m_initialPage = -1;
-
-protected:
-    bool OnCommand(WPARAM wParam, LPARAM lParam) override;
-    bool OnEraseBkgnd(CDC* pDC) const;
-    bool ConfirmApply(UINT command) override;
-    void OnApplied(UINT command) override;
-
-    const int m_initialDarkMode = COptions::DarkMode;
-    const int m_initialLanguage = COptions::LanguageId;
-    bool m_rescan = false;
-    bool m_restartAfterApply = false;
-    bool m_restartRequest = false;
-    bool m_alreadyAsked = false;
-
-public:
-    static std::span<const RouteEntry> Routes();
-
-};
-
-//
 // CPacmanControl. Pacman on the status bar.
 //
 class CPacmanControl final : public MessageTarget<CPacmanControl, CWnd>
@@ -302,15 +266,6 @@ private:
     void OnFontSizeChanged(int oldPercent, int newPercent) override;
     void BuildSplitterLayout();
 };
-
-inline std::span<const RouteEntry> CSettingsSheet::Routes()
-{
-    static constexpr std::array entries
-    {
-        Route::Window<&OnEraseBkgnd>(WM_ERASEBKGND),
-    };
-    return entries;
-}
 
 inline std::span<const RouteEntry> CPacmanControl::Routes()
 {

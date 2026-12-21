@@ -6,6 +6,7 @@
 
 #include "pch.h"
 #include "SelectDrivesDlg.h"
+#include "PageShared.h"
 #include "AboutDlg.h"
 #include "CsvLoader.h"
 #include "Filtering.h"

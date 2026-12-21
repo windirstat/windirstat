@@ -7,7 +7,7 @@
 #include "pch.h"
 #include "PageGeneral.h"
 
-CPageGeneral::CPageGeneral() : MessageTarget(IDD, L"IDS_PAGE_GENERAL_TITLE")
+CPageGeneral::CPageGeneral() : MessageTarget(IDD)
 {
 }
 
@@ -108,7 +108,7 @@ void CPageGeneral::InitializePage()
 
 }
 
-std::optional<CPropertyPage::ValidationError> CPageGeneral::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPageGeneral::PrepareSettings()
 {
     int languageIndex = 0;
     if (auto error = ReadSelection(IDC_COMBO, languageIndex, 0, m_combo.GetCount() - 1)) return error;

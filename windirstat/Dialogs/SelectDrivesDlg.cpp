@@ -7,6 +7,7 @@
 #include "pch.h"
 #include "Filtering.h"
 #include "SelectDrivesDlg.h"
+#include "PageShared.h"
 #include "FinderBasic.h"
 #include "FinderMtp.h"
 #include "FinderWsl.h"
@@ -54,7 +55,7 @@ private:
     int m_footerSpace = 0;
 };
 
-class CStorageSelectionPage final : public MessageTarget<CStorageSelectionPage, CPropertyPage>
+class CStorageSelectionPage final : public MessageTarget<CStorageSelectionPage, CDialog>
 {
 public:
     CStorageSelectionPage(CCloudConnectionDlg* owner, const RemoteProtocol protocol) :
@@ -66,7 +67,6 @@ public:
 
     bool OnInitDialog() override
     {
-        CPropertyPage::OnInitDialog();
         Localization::UpdateDialogs(*this);
         DarkMode::AdjustControls(Handle());
         m_headingFont.Attach(CFont(GetDlgItem(IDC_REMOTE_CREDENTIALS).GetFont(), FW_BOLD).Detach());
@@ -179,12 +179,12 @@ public:
 
     bool OnCommand(const WPARAM wParam, const LPARAM lParam) override
     {
-        if (m_loading || lParam == 0) return CPropertyPage::OnCommand(wParam, lParam);
+        if (m_loading || lParam == 0) return CDialog::OnCommand(wParam, lParam);
         const auto notification = HIWORD(wParam);
         if (notification == EN_SETFOCUS || notification == BN_SETFOCUS)
         {
             ScrollIntoView(reinterpret_cast<HWND>(lParam));
-            return CPropertyPage::OnCommand(wParam, lParam);
+            return CDialog::OnCommand(wParam, lParam);
         }
         if (notification == EN_CHANGE)
         {
@@ -215,7 +215,7 @@ public:
             if (LOWORD(wParam) == IDC_REMOTE_CHANGE) FocusInput();
             return true;
         }
-        return CPropertyPage::OnCommand(wParam, lParam);
+        return CDialog::OnCommand(wParam, lParam);
     }
 
     static std::span<const RouteEntry> Routes()

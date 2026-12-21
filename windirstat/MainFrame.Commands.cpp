@@ -14,6 +14,7 @@
 #include "DrawTextCache.h"
 #include "ExtensionView.h"
 #include "ProgressDlg.h"
+#include "PageShared.h"
 #include "RecoveryDlg.h"
 
 static const int UdcMenuTag = 0;
@@ -932,9 +933,6 @@ void CMainFrame::OnUpdateViewFontSize(CCmdUI* pCmdUI) const
 void CMainFrame::OnConfigure()
 {
     const bool restart = CSettingsSheet::ShowSettings();
-
-    // Rebuild the toolbar so icons (e.g. the filter indicator) reflect the new settings
-    RebuildToolBar();
 
     // Save settings in case the application exits abnormally
     PersistedSetting::WritePersistedProperties();
