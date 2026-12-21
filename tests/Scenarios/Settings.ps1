@@ -204,8 +204,12 @@ function Test-CategoryGrouping {
     $tree = Get-AppList $app -AllFiles
     Assert-True ('.jpg' -in (Get-ExtensionRows $app)) 'Extensions are listed individually by default'
 
+    # Grouping also controls the graph colors when the type list is hidden.
+    Invoke-AppCommand $app 'ID_VIEW_GROUP_TYPES'
+    Invoke-AppCommand $app 'ID_VIEW_SHOWFILETYPES'
     Invoke-AppCommand $app 'ID_VIEW_GROUP_CATEGORIES'
-    Assert-True (Get-AppCommandState $app 'ID_VIEW_GROUP_CATEGORIES').Checked 'Category grouping turns on'
+    Assert-True (Get-AppCommandState $app 'ID_VIEW_GROUP_CATEGORIES').Checked 'The graph can be grouped on its own'
+    Invoke-AppCommand $app 'ID_VIEW_SHOWFILETYPES'
     Assert-True (-not (Get-AppCommandState $app 'ID_VIEW_GROUP_TYPES').Enabled) `
         'Unregistered type grouping is unavailable while categories group every type'
     Wait-Until { 'Images' -in (Get-ExtensionRows $app) } 'The type list shows category rows' | Out-Null
@@ -225,10 +229,13 @@ function Test-CategoryGrouping {
     } 'Selecting an extensionless file first selects Other' | Out-Null
 
     Select-AppRows $app $app.ExtensionList @('Images')
+    Assert-True (-not (Get-AppCommandState $app 'ID_FILTER_EXCLUDE_ITEM').Enabled) 'A category cannot be excluded'
     [void][TestDesktop]::Message($app.ExtensionList, 0x0100, 0x27)
     $expanded = Get-ExtensionRows $app
     Assert-Sequence @($expanded[($images + 1)..($images + 2)] | Sort-Object) @('.jpg', '.png') `
         'Images includes both the JPG and the uppercase PNG'
+    Select-AppRows $app $app.ExtensionList @('.png')
+    Assert-True (Get-AppCommandState $app 'ID_FILTER_EXCLUDE_ITEM').Enabled 'A member extension can be excluded'
 
     # Right expands a category to list its extensions beneath it, and Left collapses it again
     Select-AppRows $app $app.ExtensionList @('Documents')
@@ -261,6 +268,8 @@ function Test-CategoryGrouping {
     Get-AppList $app -AllFiles | Out-Null
     Assert-True ('Images' -in (Get-ExtensionRows $app)) 'The menu setting survives a restart'
     Invoke-AppCommand $app 'ID_VIEW_GROUP_CATEGORIES'
+    Assert-True (Get-AppCommandState $app 'ID_VIEW_GROUP_TYPES').Checked 'The previous grouping preference returns'
+    Invoke-AppCommand $app 'ID_VIEW_GROUP_TYPES'
     Wait-Until { '.jpg' -in (Get-ExtensionRows $app) } 'Turning grouping off restores extension rows' | Out-Null
     Stop-TestApp $app
     Assert-True ([IO.File]::ReadAllText($app.Runner.Ini) -match '(?m)^GroupByCategory=0\r?$') `

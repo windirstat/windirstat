@@ -439,19 +439,18 @@ void CMainFrame::OnUpdateViewShowFileTypes(CCmdUI* pCmdUI) const
     pCmdUI->SetCheck(GetExtensionView()->IsShowTypes());
 }
 
-void CMainFrame::OnUpdateViewGroupUnregisteredTypes(CCmdUI* pCmdUI) const
+bool CMainFrame::CanGroupTypes(const UINT command) const
 {
-    const CWinDirStatModel* model = CWinDirStatModel::Get();
-    // Category grouping supersedes unregistered grouping, so disable the older toggle while it is on
-    pCmdUI->Enable(GetExtensionView()->IsShowTypes() && model->IsScanSettled() && !COptions::GroupByCategory);
-    pCmdUI->SetCheck(COptions::GroupUnregisteredTypes);
+    // Grouping controls the graph colors even when the type list is hidden.
+    return (GetExtensionView()->IsShowTypes() || IsVisualizationShown()) && CWinDirStatModel::Get()->IsScanSettled() &&
+        (command == ID_VIEW_GROUP_CATEGORIES || !COptions::GroupByCategory);
 }
 
-void CMainFrame::OnUpdateViewGroupByCategory(CCmdUI* pCmdUI) const
+void CMainFrame::OnUpdateViewGrouping(CCmdUI* pCmdUI) const
 {
-    const CWinDirStatModel* model = CWinDirStatModel::Get();
-    pCmdUI->Enable(GetExtensionView()->IsShowTypes() && model->IsScanSettled());
-    pCmdUI->SetCheck(COptions::GroupByCategory);
+    pCmdUI->Enable(CanGroupTypes(pCmdUI->m_nID));
+    pCmdUI->SetCheck(pCmdUI->m_nID == ID_VIEW_GROUP_CATEGORIES ?
+        COptions::GroupByCategory : COptions::GroupUnregisteredTypes);
 }
 
 void CMainFrame::OnUpdateViewShowWatcher(CCmdUI* pCmdUI) const
@@ -605,17 +604,11 @@ void CMainFrame::OnViewShowFileTypes()
     ApplyPaneVisibility();
 }
 
-void CMainFrame::OnViewGroupUnregisteredTypes() const
+void CMainFrame::OnViewGrouping(const UINT command) const
 {
-    if (!CWinDirStatModel::Get()->IsScanSettled() || COptions::GroupByCategory) return;
-    COptions::GroupUnregisteredTypes = !COptions::GroupUnregisteredTypes;
-    RegroupExtensions();
-}
-
-void CMainFrame::OnViewGroupByCategory() const
-{
-    if (!CWinDirStatModel::Get()->IsScanSettled()) return;
-    COptions::GroupByCategory = !COptions::GroupByCategory;
+    if (!CanGroupTypes(command)) return;
+    auto& option = command == ID_VIEW_GROUP_CATEGORIES ? COptions::GroupByCategory : COptions::GroupUnregisteredTypes;
+    option = !option;
     RegroupExtensions();
 }
 

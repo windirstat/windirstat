@@ -471,27 +471,17 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
         point = ToScreen(CPoint(rc.left, rc.bottom));
     }
 
-    // Excluding needs a concrete extension, and catch-all groups are too large to search; categories can be
-    // searched. Like the main window's commands, these wait while deletions run.
-    const bool deleting = CWinDirStatModel::Get()->IsDeleting();
-    const auto* row = GetSelectedRow();
-    const UINT aggregateFlags = deleting || row == nullptr || row->IsAggregate() || row->GetExtension().empty() ?
-        MF_GRAYED : 0;
-    const UINT searchFlags = deleting || row == nullptr || row->IsCatchAllGroup() ||
-        !CWinDirStatModel::Get()->IsScanSettled() ? MF_GRAYED : 0;
-
+    // Route availability through the same handlers as the main and graph menus.
+    SetFocus();
     CMenu menu = CMenu::CreatePopup();
-    menu.Append(MF_STRING | searchFlags, ID_EXTLIST_SEARCH_EXTENSION, std::format(
-        L"{} - {}", Localization::Lookup(IDS_COL_EXTENSION), Localization::Lookup(IDS_SEARCH_TITLE)).c_str());
-    menu.Append(MF_STRING | (CWinDirStatModel::Get()->IsScanSettled() && !deleting && !COptions::GroupByCategory ?
-        MF_ENABLED : MF_GRAYED) | (COptions::GroupUnregisteredTypes ? MF_CHECKED : 0),
-        ID_VIEW_GROUP_TYPES, Localization::Lookup(IDS_MENU_GROUP_TYPES).c_str());
-    menu.Append(MF_STRING | (CWinDirStatModel::Get()->IsScanSettled() && !deleting ? MF_ENABLED : MF_GRAYED) |
-        (COptions::GroupByCategory ? MF_CHECKED : 0),
-        ID_VIEW_GROUP_CATEGORIES, Localization::Lookup(IDS_MENU_GROUP_CATEGORIES).c_str());
-    menu.Append(MF_STRING | aggregateFlags, ID_FILTER_EXCLUDE_ITEM, Localization::Lookup(IDS_MENU_EXCLUDE_ITEM));
-    // Double-clicking a category expands it rather than searching
-    if (!searchFlags && !row->IsExpandable()) menu.SetDefaultItem(ID_EXTLIST_SEARCH_EXTENSION);
+    menu.Append(MF_STRING, ID_EXTLIST_SEARCH_EXTENSION, std::format(
+        L"{} - {}", Localization::Lookup(IDS_COL_EXTENSION), Localization::Lookup(IDS_SEARCH_TITLE)));
+    menu.Append(MF_STRING, ID_VIEW_GROUP_TYPES, Localization::Lookup(IDS_MENU_GROUP_TYPES));
+    menu.Append(MF_STRING, ID_VIEW_GROUP_CATEGORIES, Localization::Lookup(IDS_MENU_GROUP_CATEGORIES));
+    menu.Append(MF_STRING, ID_FILTER_EXCLUDE_ITEM, Localization::Lookup(IDS_MENU_EXCLUDE_ITEM));
+    CMainFrame::Get()->UpdateMenuCommands(menu);
+    if (const auto* row = GetCommandRow(ID_EXTLIST_SEARCH_EXTENSION); row && !row->IsExpandable())
+        menu.SetDefaultItem(ID_EXTLIST_SEARCH_EXTENSION);
 
     // Add search bitmap to menu
     if (!m_searchBitmap)
@@ -507,16 +497,27 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
     menu.SetItemInfo(ID_EXTLIST_SEARCH_EXTENSION, &mii, CMenu::ItemLookup::Command);
     if (const UINT id = menu.ShowPopup(TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD, point, this))
     {
-        if (id == ID_VIEW_GROUP_TYPES || id == ID_VIEW_GROUP_CATEGORIES) GetMainWindow()->RouteCommand(id, CommandCode, nullptr);
-        else RouteCommand(id, CommandCode, nullptr);
+        if (!RouteCommand(id, CommandCode, nullptr)) GetMainWindow()->RouteCommand(id, CommandCode, nullptr);
     }
+}
+
+const CExtensionListControl::CListItem* CExtensionListControl::GetCommandRow(const UINT command) const
+{
+    const auto* model = CWinDirStatModel::Get();
+    const auto* row = GetSelectedRow();
+    if (!row || model->IsDeleting() || !model->IsScanSettled()) return nullptr;
+
+    // Only concrete extensions can be excluded. Named categories can also be searched.
+    if (command == ID_FILTER_EXCLUDE_ITEM)
+        return row->IsAggregate() || row->GetExtension().empty() ? nullptr : row;
+    return row->IsCatchAllGroup() ? nullptr : row;
 }
 
 void CExtensionListControl::OnSearchExtension() const
 {
-    const auto* row = GetSelectedRow();
+    const auto* row = GetCommandRow(ID_EXTLIST_SEARCH_EXTENSION);
+    if (!row) return;
     auto* model = CWinDirStatModel::Get();
-    if (row == nullptr || row->IsCatchAllGroup() || model->IsDeleting() || !model->IsScanSettled()) return;
 
     // Keep the exact extension keys for searches restored after a refresh, including encoded remote names.
     SearchCriteria criteria{ .includeFolders = false };
@@ -528,8 +529,8 @@ void CExtensionListControl::OnSearchExtension() const
 
 void CExtensionListControl::OnExcludeExtension() const
 {
-    const auto* row = GetSelectedRow();
-    if (row == nullptr || row->IsAggregate() || row->GetExtension().empty()) return;
+    const auto* row = GetCommandRow(ID_FILTER_EXCLUDE_ITEM);
+    if (!row) return;
 
     // Store the extension in the active filter syntax.
     auto pattern = L"*" + EscapeGlobLiteral(row->GetExtension());

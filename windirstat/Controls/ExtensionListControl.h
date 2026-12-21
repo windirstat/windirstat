@@ -113,6 +113,8 @@ protected:
     void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
     void OnLButtonDown(UINT nFlags, CPoint point);
     void OnTimer(UINT_PTR id);
+    const CListItem* GetCommandRow(UINT command) const;
+    void OnUpdateExtensionCommand(CCmdUI* ui) const { ui->Enable(GetCommandRow(ui->m_nID) != nullptr); }
     void OnSearchExtension() const;
     void OnExcludeExtension() const;
 };
@@ -126,6 +128,8 @@ inline std::span<const RouteEntry> CExtensionListControl::Routes()
         Route::ReflectNotify<&OnLvnItemChanged>(LVN_ITEMCHANGED),
         Route::Command<&OnSearchExtension>(ID_EXTLIST_SEARCH_EXTENSION),
         Route::Command<&OnExcludeExtension>(ID_FILTER_EXCLUDE_ITEM),
+        Route::Update<&OnUpdateExtensionCommand>(ID_FILTER_EXCLUDE_ITEM),
+        Route::Update<&OnUpdateExtensionCommand>(ID_EXTLIST_SEARCH_EXTENSION),
         Route::Window<&OnTimer>(WM_TIMER),
         Route::Window<&OnKeyDown>(WM_KEYDOWN),
         Route::Window<&OnLButtonDown>(WM_LBUTTONDOWN),
