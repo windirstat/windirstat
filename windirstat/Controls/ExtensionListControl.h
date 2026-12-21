@@ -51,7 +51,10 @@ protected:
         bool IsExpandable() const { return IsAggregate() && m_extension != CWinDirStatModel::UnregisteredGroupKey; }
         const CListItem* GetParentRow() const { return m_parent; }
         void SetParentRow(const CListItem* parent) { m_parent = parent; }
-        const CRect& GetExpanderRect() const { return m_expanderRect; }
+        CRect GetExpanderRect(const CRect& column) const
+        {
+            return { column.left, column.top, column.left + m_extensionList->GetRowHeight(), column.bottom };
+        }
 
     private:
         void DrawColor(CDC* pdc, CRect rc, UINT state, int* width) const;
@@ -71,7 +74,6 @@ protected:
         COLORREF m_color = 0;
         std::wstring m_label;
         const CListItem* m_parent = nullptr; // Category row of a member extension row
-        CRect m_expanderRect; // Expander hit area, relative to the first column
     };
 
 public:

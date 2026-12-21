@@ -34,18 +34,13 @@ bool CExtensionListControl::CListItem::DrawSubItem(const int subitem, CDC* pdc, 
     {
     case COL_EXT_EXTENSION:
     {
-        // With categories, the first column starts with an expander on category rows, and member rows
-        // are indented by the same step so that their labels line up beneath the category's label
-        const int step = COptions::GroupByCategory ? m_extensionList->GetRowHeight() : 0;
-        if (step > 0 && width == nullptr && IsExpandable())
-        {
-            const CRect expander(rc.left, rc.top, rc.left + step, rc.bottom);
-            pdc->DrawTreeExpander(expander, m_extensionList->IsGroupExpanded(m_extension));
-            m_expanderRect = CRect(0, 0, step, rc.Height());
-        }
-        rc.left += step + (m_parent != nullptr ? step : 0);
+        // Measure and draw with the same indentation for categories and their children.
+        if (width == nullptr && IsExpandable())
+            pdc->DrawTreeExpander(GetExpanderRect(rc), m_extensionList->IsGroupExpanded(m_extension));
+        const int indent = (m_parent ? 2 : IsExpandable() ? 1 : 0) * m_extensionList->GetRowHeight();
+        rc.left += indent;
         DrawLabel(m_extensionList, pdc, rc, state, width, focusLeft);
-        if (width != nullptr) *width += step + (m_parent != nullptr ? step : 0);
+        if (width != nullptr) *width += indent;
         return true;
     }
     case COL_EXT_COLOR:
@@ -273,8 +268,7 @@ void CExtensionListControl::SetExtensionData(const CExtensionData* ed)
         if (row->IsExpandable() && IsGroupExpanded(key)) AppendMembers(items, row, group);
     }
 
-    InsertListItem(0, items);
-    SortItems();
+    InsertSortedListItems(items);
 
     m_fitPending = COptions::GroupByCategory && !m_items.empty();
     FitCategoryColumn();
@@ -384,8 +378,8 @@ void CExtensionListControl::OnLButtonDown(UINT /*nFlags*/, const CPoint point)
     if (const int i = HitTest(point); i != -1)
     {
         const auto* item = static_cast<const CListItem*>(GetItem(i));
-        const CRect column = GetWholeSubitemRect(i, COL_EXT_EXTENSION);
-        if (item != nullptr && item->IsExpandable() && item->GetExpanderRect().Contains(CPoint(point.x - column.left, point.y - column.top)))
+        if (item && item->IsExpandable() &&
+            item->GetExpanderRect(GetWholeSubitemRect(i, COL_EXT_EXTENSION)).Contains(point))
         {
             SetFocus();
             SetGroupExpanded(item, !IsGroupExpanded(item->GetExtension()));
