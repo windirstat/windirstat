@@ -199,7 +199,7 @@ static void Emit(Worker* worker, const auto& record, const char* name = "", size
     const size_t size = sizeof(record) + nameLength;
     if (size > worker->output.size() - worker->outputUsed) Flush(worker);
     auto* output = worker->output.data() + worker->outputUsed;
-    memcpy(output, &record, sizeof(record));
+    __builtin_memcpy_inline(output, &record, sizeof(record));
     memcpy(output + sizeof(record), name, nameLength);
     worker->outputUsed += size;
 }

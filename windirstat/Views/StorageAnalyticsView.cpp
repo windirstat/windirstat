@@ -7,10 +7,6 @@
 #include "pch.h"
 #include "StorageAnalyticsView.h"
 
-#ifdef NDEBUG
-#pragma optimize("s", on)
-#endif
-
 void CCenteredEdit::OnNcCalcSize(const bool bCalcValidRects, NCCALCSIZE_PARAMS* lpncsp)
 {
     CallDefaultHandler();
