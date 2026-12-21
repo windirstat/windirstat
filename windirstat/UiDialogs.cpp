@@ -137,24 +137,6 @@ HBRUSH CDialog::OnCtlColor(CDC* pDC, WindowRef, const UINT nCtlColor)
     return brush ? brush : reinterpret_cast<HBRUSH>(CallDefaultHandler());
 }
 
-std::optional<std::wstring> CDialog::PickFile(const FilePickerMode mode, std::wstring filter, WindowRef parent)
-{
-    std::ranges::replace(filter, L'|', L'\0');
-    filter.push_back(L'\0');
-    std::wstring file(4096, L'\0');
-    OPENFILENAMEW dialog{ .lStructSize = sizeof(OPENFILENAMEW) };
-    dialog.hwndOwner = GetDialogOwner(parent);
-    dialog.lpstrFilter = filter.c_str();
-    dialog.lpstrFile = file.data();
-    dialog.nMaxFile = static_cast<DWORD>(file.size());
-    dialog.lpstrDefExt = L"csv";
-    dialog.Flags = OFN_EXPLORER | OFN_DONTADDTORECENT |
-        (mode == FilePickerMode::Open ? OFN_PATHMUSTEXIST : OFN_OVERWRITEPROMPT);
-    if (!(mode == FilePickerMode::Open ? GetOpenFileNameW(&dialog) : GetSaveFileNameW(&dialog)))
-        return std::nullopt;
-    return file.c_str();
-}
-
 std::optional<std::wstring> CDialog::PickFolder(WindowRef parent)
 {
     auto folders = PickFolders(parent, false);

@@ -39,7 +39,7 @@ static std::string JsonQuote(const std::string_view utf8)
     std::string out;
     out.reserve(utf8.size() + 2);
     out.push_back('"');
-    for (const unsigned char c : utf8)
+    for (const unsigned char c : utf8) [[msvc::flatten]]
     {
         if (c == '"') out += "\\\"";
         else if (c == '\\') out += "\\\\";
@@ -81,51 +81,51 @@ enum : std::uint8_t
     FIELD_COUNT
 };
 
-// Read one object's recognized fields, keeping the first occurrence of each key.
-static bool JsonReadObject(std::istream& in, const std::unordered_map<std::string, size_t>& columns,
-    std::wstring (&fields)[FIELD_COUNT], std::string& linebuf, std::string& decoded)
+// A UTF-8 input byte can produce at most one UTF-16 code unit. Reuse the destination between records.
+static void DecodeReportText(const std::string_view text, std::wstring& value)
 {
-    std::array<bool, FIELD_COUNT> seen{};
-    while (std::getline(in, linebuf))
+    if (text.empty() || text.size() > INT_MAX)
     {
-        // Trim leading whitespace
-        const char* p = linebuf.c_str();
-        while (*p == ' ' || *p == '\t') ++p;
+        value.clear();
+        return;
+    }
 
-        if (*p == '}') return true;   // end of this object
-        if (*p == ']') return false;  // end of array
-        if (*p != '"') continue;      // skip blank lines, '[', etc.
+    const auto length = static_cast<int>(text.size());
+    value.resize_and_overwrite(text.size(), [&](wchar_t* data, size_t) noexcept
+    {
+        return static_cast<size_t>(MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+            text.data(), length, data, length));
+    });
+}
 
-        // Parse key then locate ':'
-        const char* keyStart = p + 1;
-        const char* colon = strchr(keyStart, ':');
-        if (!colon) continue;
-        JsonUnescape({ keyStart, colon }, decoded);
-        const auto field = columns.find(decoded);
-        if (field == columns.end() || std::exchange(seen[field->second], true)) continue;
+// Split blocks on LF, retaining partial lines and a final record without a newline.
+struct ReportReader
+{
+    std::ifstream& input;
+    std::unique_ptr<char[]> buffer = std::make_unique_for_overwrite<char[]>(wds::Mi);
+    std::string_view remaining;
 
-        // Parse value (string or bare numeric)
-        const char* valp = colon + 1;
-        while (*valp == ' ' || *valp == '\t') ++valp;
-
-        auto& value = fields[field->second];
-        if (*valp == '"')
+    bool ReadLine(std::string& line)
+    {
+        line.clear();
+        for (;;)
         {
-            // Quoted string — unescape inner content
-            ++valp;
-            JsonUnescape({ valp, linebuf.data() + linebuf.size() }, decoded);
-            value = Localization::ConvertToWideString(decoded);
-        }
-        else
-        {
-            // Bare numeric — strip trailing comma if present
-            std::string_view raw(valp);
-            if (raw.ends_with(',')) raw.remove_suffix(1);
-            value = Localization::ConvertToWideString(raw);
+            if (const auto end = remaining.find('\n'); end != remaining.npos)
+            {
+                line.append(remaining.data(), end);
+                remaining.remove_prefix(end + 1);
+                return true;
+            }
+
+            line += remaining;
+            remaining = {};
+            if (input.eof()) return !line.empty();
+            input.read(buffer.get(), wds::Mi);
+            if (input.bad() || (input.fail() && !input.eof())) return false;
+            remaining = { buffer.get(), static_cast<size_t>(input.gcount()) };
         }
     }
-    return false;
-}
+};
 
 static std::vector<std::wstring> GetScanColumns()
 {
@@ -162,9 +162,23 @@ static std::string ToTimePoint(const FILETIME& fileTime)
 {
     SYSTEMTIME sysTime;
     if (!FileTimeToSystemTime(&fileTime, &sysTime)) return {};
-    return std::format("{}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
-        sysTime.wYear, sysTime.wMonth, sysTime.wDay,
-        sysTime.wHour, sysTime.wMinute, sysTime.wSecond);
+
+    // Only the year has variable width. Emit the two-digit components directly.
+    char stamp[sizeof("65535-12-31T23:59:59Z")];
+    char* next = std::to_chars(std::begin(stamp), std::end(stamp), sysTime.wYear).ptr;
+    const auto append = [&](const char separator, const WORD value)
+    {
+        *next++ = separator;
+        *next++ = static_cast<char>('0' + value / 10);
+        *next++ = static_cast<char>('0' + value % 10);
+    };
+    append('-', sysTime.wMonth);
+    append('-', sysTime.wDay);
+    append('T', sysTime.wHour);
+    append(':', sysTime.wMinute);
+    append(':', sysTime.wSecond);
+    *next++ = 'Z';
+    return { stamp, next };
 }
 
 static FILETIME FromTimeString(const std::wstring_view time)
@@ -333,7 +347,7 @@ bool ImportedScan::Add(const auto& field)
     return true;
 }
 
-static CItem* LoadResultsCsv(std::ifstream& reader)
+static CItem* LoadResultsCsv(ReportReader& reader)
 {
     ImportedScan scan;
     std::string linebuf;
@@ -341,17 +355,13 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
 
     std::array<size_t, FIELD_COUNT> orderMap{};
     size_t requiredFields = 0;
-    for (std::vector<std::wstring_view> fields; std::getline(reader, linebuf); fields.clear())
+    for (std::vector<std::wstring_view> fields; reader.ReadLine(linebuf); fields.clear())
     {
         // Decode the entire record, rejecting embedded terminators and invalid UTF-8.
         if (linebuf.ends_with('\r')) linebuf.pop_back();
         if (linebuf.empty()) continue;
-        if (linebuf.size() > INT_MAX || linebuf.contains('\0') || linebuf.contains('\x1a')) return nullptr;
-        const auto length = static_cast<int>(linebuf.size());
-        line.resize_and_overwrite(linebuf.size(), [&](wchar_t* data, size_t)
-        {
-            return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, linebuf.data(), length, data, length);
-        });
+        if (linebuf.contains('\0') || linebuf.contains('\x1a')) return nullptr;
+        DecodeReportText(linebuf, line);
         if (line.empty()) return nullptr;
 
         // Parse all fields
@@ -386,13 +396,13 @@ static CItem* LoadResultsCsv(std::ifstream& reader)
         if (!scan.Add(field)) return nullptr;
     }
 
-    if (reader.bad() || !reader.eof()) return nullptr;
+    if (reader.input.bad() || !reader.input.eof()) return nullptr;
     return scan.Finish();
 }
 
 // ── JSON load ─────────────────────────────────────────────────────────────────
 
-static CItem* LoadResultsJson(std::ifstream& reader)
+static CItem* LoadResultsJson(ReportReader& reader)
 {
     // Build the same column-name → field-index mapping reused from CSV
     std::unordered_map<std::string, size_t> keyToField;
@@ -403,43 +413,78 @@ static CItem* LoadResultsJson(std::ifstream& reader)
 
     // Skip lines until '[' (start of JSON array)
     std::string linebuf, decoded;
-    while (std::getline(reader, linebuf))
+    while (reader.ReadLine(linebuf))
     {
         const char* p = linebuf.c_str();
         while (*p == ' ' || *p == '\t') ++p;
         if (*p == '[') break;
     }
 
-    // Read each object in the array
-    for (;;)
+    // Keep the first occurrence of each recognized field.
+    std::wstring fields[FIELD_COUNT];
+    std::array<bool, FIELD_COUNT> seen{};
+    while (reader.ReadLine(linebuf))
     {
-        std::wstring fields[FIELD_COUNT];
-        if (!JsonReadObject(reader, keyToField, fields, linebuf, decoded)) break;
+        // Trim leading whitespace
+        const char* p = linebuf.c_str();
+        while (*p == ' ' || *p == '\t') ++p;
 
-        // Each row must describe a named item that can be attached to the tree.
-        const auto field = [&](const size_t index) { return std::wstring_view(fields[index]); };
-        if (!scan.Add(field)) return nullptr;
+        // Attach a row only after all its fields are available. Reuse the buffers across rows.
+        if (*p == ']') return scan.Finish();
+        if (*p == '}')
+        {
+            const auto get = [&](const size_t index) { return std::wstring_view(fields[index]); };
+            if (!scan.Add(get)) return nullptr;
+            for (auto& field : fields) field.clear();
+            seen.fill(false);
+            continue;
+        }
+        if (*p != '"') continue;
+
+        // Parse key then locate ':'
+        const char* keyStart = p + 1;
+        const char* colon = strchr(keyStart, ':');
+        if (!colon) continue;
+        JsonUnescape({ keyStart, colon }, decoded);
+        const auto field = keyToField.find(decoded);
+        if (field == keyToField.end() || std::exchange(seen[field->second], true)) continue;
+
+        // Parse value (string or bare numeric)
+        const char* valp = colon + 1;
+        while (*valp == ' ' || *valp == '\t') ++valp;
+
+        std::string_view value;
+        if (*valp == '"')
+        {
+            // Quoted string — unescape inner content
+            ++valp;
+            JsonUnescape({ valp, linebuf.data() + linebuf.size() }, decoded);
+            value = decoded;
+        }
+        else
+        {
+            // Bare numeric — strip trailing comma if present
+            value = valp;
+            if (value.ends_with(',')) value.remove_suffix(1);
+        }
+        DecodeReportText(value, fields[field->second]);
     }
-
-    if (!reader) return nullptr;
-    return scan.Finish();
+    return nullptr;
 }
 
 CItem* LoadResults(const std::wstring& path)
 {
-    std::unique_ptr<char[]> buffer;
-    std::ifstream reader(path, std::ios::binary);
-    if (!reader.is_open()) return nullptr;
-    buffer = std::make_unique_for_overwrite<char[]>(wds::Mi);
-    reader.rdbuf()->pubsetbuf(buffer.get(), wds::Mi);
+    std::ifstream input(path, std::ios::binary);
+    if (!input.is_open()) return nullptr;
 
     char bom[3] = {};
-    if (reader.read(bom, 3); std::string_view(bom, 3) != "\xEF\xBB\xBF")
+    if (input.read(bom, 3); std::string_view(bom, 3) != "\xEF\xBB\xBF")
     {
-        reader.clear();
-        reader.seekg(0);
+        input.clear();
+        input.seekg(0);
     }
 
+    ReportReader reader{ input };
     return IsJsonPath(path) ? LoadResultsJson(reader) : LoadResultsCsv(reader);
 }
 
@@ -592,8 +637,11 @@ static bool SaveResultsCsv(std::ofstream& outf, const ScanReport& report,
     return SaveCsv(outf, cols, report.items, false, [&](const CItem* item, std::string& buffer)
     {
         const auto row = report.GetFields(item, "");
-        std::format_to(std::back_inserter(buffer), R"("{}",{},{},{},{},"{}",{},0x{:08X},0x{:016X})",
-            WideToUtf8(row.name),
+
+        // Append the full path in bulk before formatting the remaining columns.
+        buffer += '"';
+        buffer += WideToUtf8(row.name);
+        std::format_to(std::back_inserter(buffer), R"(",{},{},{},{},"{}",{},0x{:08X},0x{:016X})",
             item->GetFilesCount(),
             item->GetFoldersCount(),
             item->GetSizeLogical(),
@@ -635,21 +683,23 @@ static bool SaveResultsJson(std::ofstream& outf, const ScanReport& report,
     return SaveJson(outf, cols, report.items, [&](const CItem* item, const auto& keys, std::string& buffer)
     {
         const auto row = report.GetFields(item, "null");
-        std::format_to(std::back_inserter(buffer),
-            "{{\r\n  {}: {},\r\n  {}: {},\r\n  {}: {},\r\n  {}: {},\r\n  {}: {},\r\n"
-            "  {}: {},\r\n  {}: {},\r\n  {}: \"0x{:08X}\",\r\n  {}: \"0x{:016X}\"",
-            keys[FIELD_NAME], JsonQuoteW(row.name),
-            keys[FIELD_FILES], item->GetFilesCount(),
-            keys[FIELD_FOLDERS], item->GetFoldersCount(),
-            keys[FIELD_SIZE_LOGICAL], item->GetSizeLogical(),
-            keys[FIELD_SIZE_PHYSICAL], row.physical,
-            keys[FIELD_ATTRIBUTES], JsonQuoteW(FormatAttributes(item->GetAttributes())),
-            keys[FIELD_LAST_CHANGE], JsonQuote(ToTimePoint(item->GetLastChange())),
-            keys[FIELD_ATTRIBUTES_WDS], std::to_underlying(row.type),
-            keys[FIELD_INDEX], row.index);
-        if (includeOwner)
-            std::format_to(std::back_inserter(buffer), ",\r\n  {}: {}",
-                keys[FIELD_OWNER], JsonQuoteW(item->GetOwner(true)));
+        const auto append = [&](const size_t field, const std::string_view value)
+        {
+            buffer += field == FIELD_NAME ? "{\r\n  " : ",\r\n  ";
+            buffer += keys[field];
+            buffer += ": ";
+            buffer += value;
+        };
+        append(FIELD_NAME, JsonQuoteW(row.name));
+        append(FIELD_FILES, std::to_string(item->GetFilesCount()));
+        append(FIELD_FOLDERS, std::to_string(item->GetFoldersCount()));
+        append(FIELD_SIZE_LOGICAL, std::to_string(item->GetSizeLogical()));
+        append(FIELD_SIZE_PHYSICAL, row.physical);
+        append(FIELD_ATTRIBUTES, JsonQuoteW(FormatAttributes(item->GetAttributes())));
+        append(FIELD_LAST_CHANGE, JsonQuote(ToTimePoint(item->GetLastChange())));
+        append(FIELD_ATTRIBUTES_WDS, std::format("\"0x{:08X}\"", std::to_underlying(row.type)));
+        append(FIELD_INDEX, std::format("\"0x{:016X}\"", row.index));
+        if (includeOwner) append(FIELD_OWNER, JsonQuoteW(item->GetOwner(true)));
         buffer += "\r\n}";
     });
 }

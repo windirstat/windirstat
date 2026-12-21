@@ -17,11 +17,8 @@ HWND GetDialogOwner(WindowRef parent = {}) noexcept;
 class CDialog : public MessageTarget<CDialog, CWnd>
 {
 public:
-    enum class FilePickerMode : char { Open, Save };
-
     explicit CDialog(const UINT templateId, WindowRef parent = {}) : m_parent(parent), m_templateId(templateId) {}
 
-    static std::optional<std::wstring> PickFile(FilePickerMode mode, std::wstring filter, WindowRef parent = nullptr);
     static std::optional<std::wstring> PickFolder(WindowRef parent = nullptr);
     static std::vector<std::wstring> PickFolders(WindowRef parent = nullptr, bool multiSelect = true);
     static std::optional<COLORREF> PickColor(COLORREF initial, WindowRef parent = nullptr);

@@ -457,22 +457,27 @@ function Set-DialogCheck {
     [void] [TestDesktop]::Message($control, 0x00F5)
 }
 
-function Save-AppReport {
-    param([object] $App, [string] $Name = 'ui-export', [string] $Command = 'ID_SAVE_RESULTS', [string] $Format = 'csv')
-    $path = Join-Path $script:Context.Root "$Name.$Format"
-    if (Test-Path -LiteralPath $path) { throw "Report already exists: $path" }
+function Select-AppReportPath {
+    param([object] $App, [string] $Command, [string] $Path)
     $dialog = Open-AppDialog $App $Command
     $edit = Wait-Until {
         @([TestDesktop]::Children($dialog) | Where-Object {
             [TestDesktop]::Class($_) -eq 'Edit' -and [TestDesktop]::IsWindowVisible($_) -and
-            [TestDesktop]::GetDlgCtrlID($_) -in @(1001, 1152)
+            [TestDesktop]::GetDlgCtrlID($_) -in @(1001, 1148, 1152)
         } | Select-Object -First 1)
     } 'The file picker exposes its native filename field'
-    [TestDesktop]::SetText($edit, $path)
-    Wait-Until { [TestDesktop]::ControlText($edit) -eq $path } `
-        'The file picker accepts the exact output path' | Out-Null
+    [TestDesktop]::SetText($edit, $Path)
+    Wait-Until { [TestDesktop]::ControlText($edit) -eq $Path } `
+        'The file picker accepts the exact report path' | Out-Null
     Close-AppDialog $dialog 1
     Wait-AppIdle $App
+}
+
+function Save-AppReport {
+    param([object] $App, [string] $Name = 'ui-export', [string] $Command = 'ID_SAVE_RESULTS', [string] $Format = 'csv')
+    $path = Join-Path $script:Context.Root "$Name.$Format"
+    if (Test-Path -LiteralPath $path) { throw "Report already exists: $path" }
+    Select-AppReportPath $App $Command $path
     Wait-Until { Test-Path -LiteralPath $path -PathType Leaf } 'The UI export writes its report' | Out-Null
     return Read-ScanReport $path
 }

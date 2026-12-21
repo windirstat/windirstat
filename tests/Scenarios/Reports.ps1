@@ -128,6 +128,7 @@ function Test-ReportSerialization {
 function Test-ReportRoundTrip {
     param($Context, $Case)
     $root = New-TestTree
+    New-TestFile (Join-Path $root 'split-雪.bin') 125 | Out-Null
     $snapshot = Get-DiskSnapshot $root
     $runner = New-TestRunner
     $source = Invoke-ScanReport $runner @($root) 'saved' -Format $Case.Format
@@ -149,6 +150,16 @@ function Test-ReportRoundTrip {
     Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $refreshed = Save-AppReport $app 'refreshed'
     Assert-ScanSnapshot $refreshed (Get-DiskSnapshot $root) $root -Physical
+
+    # Split the UTF-8 filename across input blocks, then reopen the saved snapshot through the native picker.
+    $path = Join-Path $Context.Root "saved.$($Case.Format)"
+    $text = [IO.File]::ReadAllText($path)
+    $offset = [Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $text.IndexOf('雪.bin')))
+    [IO.File]::WriteAllText($path, ("`n" * (1MB - $offset - 1)) + $text)
+    Select-AppReportPath $app 'ID_LOAD_RESULTS' $path
+    $reopened = Save-AppReport $app 'reopened' -Format $Case.Format
+    Assert-Sequence (Get-ReportSignature $reopened $fields) (Get-ReportSignature $source $fields) `
+        'The file picker restores the saved snapshot in its original format'
 }
 
 function Test-QuietFailure {
@@ -315,6 +326,12 @@ function Test-MalformedReportType {
     # Reader-specific failures use the same control reports.
     if ($format -eq 'json') {
         Assert-ReportImport $runner 'interrupted.json' $valid.TrimEnd().TrimEnd(']') $Context.Fixture -Reject
+
+        # A required field must not carry over from the previous object.
+        $missingIndex = $local[1].PSObject.Copy()
+        $missingIndex.PSObject.Properties.Remove('Index')
+        $incomplete = ConvertTo-TestReport @($local[0], $missingIndex) $format
+        Assert-ReportImport $runner 'missing-index.json' $incomplete $Context.Fixture -Reject
     } else {
         $badRoot = $local[0].PSObject.Copy()
         $badRoot.Name = ''

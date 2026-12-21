@@ -24,6 +24,7 @@ class CItem::ScanBatch final
     ULONGLONG m_physical = 0, m_logical = 0, m_lastFlush = GetTickCount64();
     FILETIME m_lastChange{};
     ULONG m_files = 0, m_folders = 0;
+    const bool m_updateViews = !CDirStatApp::Get()->GetReportCommand().IsExport();
 
 public:
     ScanBatch(CItem* parent, BlockingQueue<CItem*>* queue) : m_parent(parent), m_queue(queue)
@@ -48,6 +49,9 @@ public:
 
         if (COptions::ScanForDuplicates && !child->IsTypeOrFlag(ITF_REMOTE)) m_duplicates.push_back(child);
         ++m_files;
+
+        // Quiet reports need the file totals and duplicate candidates, but no extension statistics.
+        if (!m_updateViews) return;
         auto& [files, bytes] = m_extensions[child->GetExtension()];
         ++files;
         bytes += child->GetSizeLogical();
@@ -87,13 +91,16 @@ public:
         if (!m_parent->MutateHiddenChildren(append)) CMainFrame::Get()->InvokeInMessageThread([&]
         {
             append();
-            if (!m_parent->IsExpanded()) return;
+            if (!m_updateViews || !m_parent->IsExpanded()) return;
             const std::vector<CTreeListItem*> rows(m_children.begin(), m_children.end());
             CFileTreeControl::Get()->OnChildrenAdded(m_parent, rows);
         });
         for (CItem* child : m_children)
         {
-            if (child->IsTypeOrFlag(IT_FILE)) CFileTopControl::Get()->ProcessTop(child);
+            if (child->IsTypeOrFlag(IT_FILE))
+            {
+                if (m_updateViews) CFileTopControl::Get()->ProcessTop(child);
+            }
             else if (child->GetReadJobs() > 0) m_queue->Push(child);
         }
         m_children.clear();

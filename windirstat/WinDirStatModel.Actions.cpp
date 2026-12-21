@@ -19,12 +19,24 @@
 #include "ProgressDlg.h"
 #include "Filtering.h"
 
-static std::optional<std::wstring> ChooseReportPath(const CDialog::FilePickerMode mode)
+static std::optional<std::wstring> ChooseReportPath(const CLSID& picker)
 {
-    return CDialog::PickFile(mode,
-        std::format(L"{} (*.csv;*.json)|*.csv;*.json|{} (*.*)|*.*||",
-        Localization::Lookup(IDS_FILE_FILTER), Localization::Lookup(IDS_ALL_FILES)));
+    // Preserve the shell's open and save defaults, including overwrite confirmation.
+    const auto reports = std::format(L"{} (*.csv;*.json)", Localization::Lookup(IDS_FILE_FILTER));
+    const auto all = std::format(L"{} (*.*)", Localization::Lookup(IDS_ALL_FILES));
+    const COMDLG_FILTERSPEC filters[]{ { reports.c_str(), L"*.csv;*.json" }, { all.c_str(), L"*.*" } };
+    CComPtr<IFileDialog> dialog;
+    DWORD options = 0;
+    CComPtr<IShellItem> result;
+    CComHeapPtr<wchar_t> path;
+    if (FAILED(dialog.CoCreateInstance(picker)) || FAILED(dialog->GetOptions(&options)) ||
+        FAILED(dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_DONTADDTORECENT)) ||
+        FAILED(dialog->SetFileTypes(ARRAYSIZE(filters), filters)) || FAILED(dialog->SetDefaultExtension(L"csv")) ||
+        FAILED(dialog->Show(GetDialogOwner())) || FAILED(dialog->GetResult(&result)) ||
+        FAILED(result->GetDisplayName(SIGDN_FILESYSPATH, &path)) || !path) return {};
+    return std::wstring(path);
 }
+
 void CWinDirStatModel::OnUpdateCentralHandler(CCmdUI* pCmdUI)
 {
     struct commandFilter
@@ -301,7 +313,7 @@ static bool WriteReport(const UINT commandId, const std::wstring& path, const bo
 
 void CWinDirStatModel::OnSaveReport(const UINT commandId) const
 {
-    const auto path = ChooseReportPath(CDialog::FilePickerMode::Save);
+    const auto path = ChooseReportPath(CLSID_FileSaveDialog);
     if (!path) return;
     bool saved = false;
     CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
@@ -314,7 +326,7 @@ void CWinDirStatModel::OnSaveReport(const UINT commandId) const
 void CWinDirStatModel::OnLoadResults()
 {
     // Request the file path from the user
-    const auto path = ChooseReportPath(CDialog::FilePickerMode::Open);
+    const auto path = ChooseReportPath(CLSID_FileOpenDialog);
     if (!path) return;
 
     CItem* newroot = nullptr;
@@ -1543,7 +1555,6 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
 
         // Sorting and other finalization tasks
         CItem::ScanItemsFinalize(GetRootItem());
-        Get()->RebuildExtensionData();
 
         // Export partial results too, but return failure for an incomplete scan.
         if (const auto& report = CDirStatApp::Get()->GetReportCommand(); report.IsExport())
@@ -1552,6 +1563,8 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             ExitProcess(saved && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
         }
 
+        // Prepare extension colors only when the scan will be displayed.
+        Get()->RebuildExtensionData();
         CMainFrame::Get()->InvokeInMessageThread([adjustedWsl]
         {
             // WSL moves the allocation between links. Pending groups will read the settled sizes when published.
