@@ -311,6 +311,9 @@ protected:
     void OnDestroy();
 
 private:
+    friend class ScopedRedrawPause;
+    unsigned m_redrawDepth = 0;
+
     struct DragMetrics { int top; int bottom; int rowHeight; };
     DragMetrics GetDragMetrics() const;
     void UpdateDragSelect(CPoint point);
@@ -348,47 +351,51 @@ private:
 class ScopedRedrawPause final
 {
 public:
-    explicit ScopedRedrawPause(CWnd* window) : m_window(window) { m_window->SetRedraw(false); }
-    ~ScopedRedrawPause() { m_window->SetRedraw(true); m_window->Invalidate(); }
+    explicit ScopedRedrawPause(CListCtrl* list) noexcept
+    {
+        // WM_SETREDRAW can make a hidden control visible when drawing resumes.
+        if (!list->m_redrawDepth && !(list->GetStyle() & WS_VISIBLE)) return;
+        m_list = list;
+        if (list->m_redrawDepth++ == 0) list->SetRedraw(false);
+    }
+
+    ~ScopedRedrawPause()
+    {
+        if (!m_list || --m_list->m_redrawDepth != 0) return;
+        m_list->SetRedraw(true);
+        m_list->Invalidate();
+    }
 
     ScopedRedrawPause(const ScopedRedrawPause&) = delete;
     ScopedRedrawPause& operator=(const ScopedRedrawPause&) = delete;
 
 private:
-    CWnd* m_window;
+    CListCtrl* m_list = nullptr;
 };
 
 class CBufferedDC final : public CDC
 {
 public:
     CBufferedDC(CDC& target, WindowRef window)
-        : CDC(&target), m_target(target), m_bitmap(&target, window.GetClientRect().Width(),
-            window.GetClientRect().Height()), m_rect(window.GetClientRect())
+        : CDC(target.Handle(), false), m_target(target), m_rect(window.GetClientRect()), m_buffer(&target),
+        m_bitmap(&target, m_rect.Width(), m_rect.Height()), m_selection(&m_buffer, &m_bitmap),
+        m_restore(m_selection ? nullptr : &target)
     {
-        if (!*this || !m_bitmap) return;
-        const HGDIOBJ previousBitmap = SelectObject(m_hDC, m_bitmap);
-        if (previousBitmap == nullptr || previousBitmap == HGDI_ERROR) return;
-        m_previousBitmap = static_cast<HBITMAP>(previousBitmap);
-        SetViewportOrg(-m_rect.left, -m_rect.top);
+        // Paint directly into the caller's DC if a back buffer is unavailable.
+        if (m_selection) m_hDC = m_buffer.Handle();
     }
     ~CBufferedDC()
     {
-        if (m_previousBitmap == nullptr) return;
+        if (!m_selection) return;
         SetViewportOrg(0, 0);
-        m_target.BitBlt(m_rect.left, m_rect.top, m_rect.Width(), m_rect.Height(), this, 0, 0, SRCCOPY);
-        SelectObject(m_hDC, m_previousBitmap);
+        m_target.BitBlt(0, 0, m_rect.Width(), m_rect.Height(), this, 0, 0, SRCCOPY);
     }
-
-    CBufferedDC(const CBufferedDC&) = delete;
-    CBufferedDC& operator=(const CBufferedDC&) = delete;
 
 private:
     CDC& m_target;
-    CBitmap m_bitmap;
-    HBITMAP m_previousBitmap = nullptr;
     CRect m_rect;
+    CDC m_buffer;
+    CBitmap m_bitmap;
+    GdiObjectSelection m_selection;
+    ScopedDcState m_restore;
 };
-
-// -----------------------------------------------------------------------------
-//  Native common-dialog helpers
-// -----------------------------------------------------------------------------

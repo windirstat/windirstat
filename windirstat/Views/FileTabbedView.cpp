@@ -24,10 +24,10 @@ int CFileTabbedView::OnCreate(const LPCREATESTRUCT lpCreateStruct)
     {
         const int index = std::to_underlying(tab);
         assert(index == m_tabControl.GetTabCount());
-        if (!pane->Create(nullptr, nullptr, WS_CHILD | WS_VISIBLE, CRect(), &m_tabControl,
+        if (!pane->Create(nullptr, nullptr, WS_CHILD, CRect(), &m_tabControl,
             static_cast<UINT>(WDS_PANE_ID_BASE + index))) return false;
         m_panes.push_back(std::move(pane));
-        m_tabControl.AddTab(m_panes.back().get(), label);
+        m_tabControl.AddTab(m_panes.back().get(), label, tab == FileTab::Tree || tab == FileTab::Largest);
         return true;
     };
     if (!addPane(FileTab::Tree, std::make_unique<CFileTreeView>(), IDS_ALL_FILES) ||
@@ -39,8 +39,6 @@ int CFileTabbedView::OnCreate(const LPCREATESTRUCT lpCreateStruct)
         !addPane(FileTab::StorageAnalytics, std::make_unique<CStorageAnalyticsView>(), IDS_STORAGE_ANALYTICS))
         return -1;
 
-    Localization::UpdateTabControl(m_tabControl);
-    ResetOptionalTabVisibility();
     return 0;
 }
 

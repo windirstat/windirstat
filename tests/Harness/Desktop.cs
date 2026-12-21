@@ -536,10 +536,37 @@ public static class TestDesktop
     public static void Expose(IntPtr window)
     {
         IntPtr root = GetAncestor(window, 2);
-        int[] rect = Rectangle(window);
-        IntPtr covering = WindowFromPoint(new POINT { X = (rect[0] + rect[2]) / 2, Y = (rect[1] + rect[3]) / 2 });
-        if (covering == root || IsChild(root, covering)) return;
-        KeepVisible(root);
+
+        // Keep selection colors consistent and check for overlays covering only part of the control.
+        for (int attempt = 0; ; ++attempt)
+        {
+            int[] rect = ClientRectangle(window);
+            int left = rect[0], top = rect[1], right = rect[2] - 1, bottom = rect[3] - 1;
+            var points = new POINT[]
+            {
+                new() { X = (left + right) / 2, Y = (top + bottom) / 2 },
+                new() { X = left, Y = top }, new() { X = right, Y = top },
+                new() { X = left, Y = bottom }, new() { X = right, Y = bottom }
+            };
+            string problem = null;
+            foreach (var point in points)
+            {
+                IntPtr hit = WindowFromPoint(point);
+                if (hit == root || IsChild(root, hit)) continue;
+                problem = hit == IntPtr.Zero ? "The test window is off screen." :
+                    $"{Class(hit)} is covering {Class(window)}.";
+                break;
+            }
+            if (problem == null && GetForegroundWindow() == root) return;
+            if (attempt == 10) throw new InvalidOperationException(problem ?? "The test window lost focus.");
+            if (attempt == 0 || attempt == 5)
+            {
+                Activate(root);
+                Message(root, 0);
+                KeepVisible(root);
+            }
+            System.Threading.Thread.Sleep(50);
+        }
     }
 
     public static void Repaint(IntPtr window, bool partial = false)
@@ -567,7 +594,7 @@ public static class TestDesktop
         return cover;
     }
 
-    public static TestFrame Capture(IntPtr window)
+    public static TestFrame Capture(IntPtr window, bool allowOcclusion = false)
     {
         // Read displayed pixels without sending WM_PRINT or forcing the target to repaint.
         IntPtr previousDpi = SetThreadDpiAwarenessContext((IntPtr)(-4));
@@ -575,6 +602,7 @@ public static class TestDesktop
         try
         {
             if (!IsWindowVisible(window)) throw new InvalidOperationException("Cannot capture a hidden window.");
+            if (!allowOcclusion) Expose(window);
             GetClientRect(window, out RECT rect);
             var point = new POINT();
             ClientToScreen(window, ref point);

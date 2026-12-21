@@ -407,61 +407,23 @@ void CStatusBar::OnPaint()
     }
 }
 
-void CTabControl::SetLocation(const Location loc)
+bool CTabControl::Create(const RECT& rect, CWnd* parent, const UINT id, const Style style)
 {
-    m_location = loc;
-    if (!IsWindow(m_hWnd)) return;
-
-    ModifyStyle(m_location == Location::Bottom ? 0 : TCS_BOTTOM,
-        m_location == Location::Bottom ? TCS_BOTTOM : 0, SWP_FRAMECHANGED);
-    LayoutPanes();
-    Invalidate(false);
-}
-
-std::wstring_view CTabControl::GetTabLabel(const int index) const
-{
-    return index >= 0 && index < GetTabCount() ? m_tabs[index].label : std::wstring_view();
-}
-
-void CTabControl::SetTabLabel(const int i, const std::wstring_view label)
-{
-    if (i < 0 || i >= GetTabCount()) return;
-
-    m_tabs[i].label = label;
-    if (const int native = NativeIndexFromLogical(i); native >= 0)
-    {
-        TCITEMW item{};
-        item.mask = TCIF_TEXT;
-        item.pszText = const_cast<LPWSTR>(m_tabs[i].label.c_str());
-        SendNativeMessage(TCM_SETITEMW, static_cast<WPARAM>(native), &item);
-    }
-    if (IsWindow(m_hWnd)) Invalidate(false);
-}
-
-bool CTabControl::Create(const RECT& rect, CWnd* pParentWnd, const UINT nID, const bool focusTabStrip)
-{
-    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_TAB_CLASSES };
-    ::InitCommonControlsEx(&icc);
-    m_focusTabStrip = focusTabStrip;
-    DWORD tabStyle = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS |
-        TCS_TABS | TCS_SINGLELINE | TCS_RAGGEDRIGHT;
-    if (m_focusTabStrip)
-        tabStyle |= WS_TABSTOP;
-    if (m_location == Location::Bottom)
-        tabStyle |= TCS_BOTTOM;
-    if (!CreateEx(0, WC_TABCONTROLW, nullptr, tabStyle, rect, pParentWnd, nID)) return false;
-    SendNativeMessage(TCM_SETUNICODEFORMAT, true, 0);
+    m_style = style;
+    DWORD flags = WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | TCS_SINGLELINE | TCS_RAGGEDRIGHT;
+    if (style == Style::Strip) flags |= WS_TABSTOP;
+    if (style == Style::Bottom) flags |= TCS_BOTTOM;
+    if (!CreateEx(0, WC_TABCONTROLW, nullptr, flags, rect, parent, id)) return false;
+    UpdateNativePadding();
     return true;
 }
 
-int CTabControl::AddTab(CWnd* window, const std::wstring_view label)
+int CTabControl::AddTab(CWnd* window, const std::wstring_view label, const bool visible)
 {
-    m_tabs.push_back({ window, std::wstring(label) });
-    if (m_activeTab < 0) m_activeTab = static_cast<int>(m_tabs.size()) - 1;
-    RebuildNativeTabs();
-    LayoutPanes();
-    Invalidate(false);
-    return static_cast<int>(m_tabs.size()) - 1;
+    const int index = GetTabCount();
+    m_tabs.push_back({ window, Localization::TabLabel(label) });
+    if (visible) SetTabVisible(index, true);
+    return index;
 }
 
 bool CTabControl::PreprocessMessage(MSG* pMsg)
@@ -477,85 +439,80 @@ bool CTabControl::PreprocessMessage(MSG* pMsg)
     return CWnd::PreprocessMessage(pMsg);
 }
 
-void CTabControl::SetTabVisible(const int i, const bool show)
+void CTabControl::SetTabVisible(const int index, const bool show)
 {
-    if (i < 0 || i >= GetTabCount()) return;
-    if (m_tabs[i].visible == show) return;
+    if (index < 0 || index >= GetTabCount()) return;
 
-    const int previousActiveTab = m_activeTab;
-    const bool moveFocusToActiveTab = previousActiveTab == i &&
-        ShouldMoveFocusOnTabActivation(previousActiveTab);
-    int activeTab = previousActiveTab;
-    if (!show && previousActiveTab == i)
+    // Keep native items in pane order as optional tabs appear and disappear.
+    const auto pos = std::ranges::lower_bound(m_visibleToLogical, index);
+    const bool visible = pos != m_visibleToLogical.end() && *pos == index;
+    if (visible == show) return;
+    const int native = static_cast<int>(pos - m_visibleToLogical.begin());
+    if (show)
     {
-        activeTab = -1;
-        for (const auto [k, tab] : std::views::enumerate(m_tabs))
-        {
-            if (static_cast<int>(k) != i && tab.visible) { activeTab = static_cast<int>(k); break; }
-        }
+        m_visibleToLogical.insert(pos, index);
+        InsertNativeTab(native, index);
     }
-    else if (show && previousActiveTab < 0) activeTab = i;
-
-    if (activeTab != previousActiveTab)
+    else
     {
-        if (const auto p = GetParent())
-            ::SendMessageW(p.Handle(), WM_WDS_TAB_CHANGING, static_cast<WPARAM>(activeTab), 0);
+        SendNativeMessage(TCM_DELETEITEM, static_cast<WPARAM>(native));
+        m_visibleToLogical.erase(pos);
     }
 
-    m_tabs[i].visible = show;
-    m_activeTab = activeTab;
-    RebuildNativeTabs();
-    LayoutPanes();
-    if (moveFocusToActiveTab) FocusActiveTabWindow();
-    if (m_activeTab != previousActiveTab) NotifyParentOfTabChange(m_activeTab);
-    Invalidate(false);
+    if (m_activeTab < 0) ActivateTab(index, false);
+    else if (m_activeTab == index) ActivateTab(m_visibleToLogical.empty() ? -1 : m_visibleToLogical.front(), true);
+    else
+    {
+        SyncNativeSelection();
+        Invalidate(false);
+    }
 }
 
 LRESULT CTabControl::OnNcHitTest(const CPoint point)
 {
     const CPoint clientPt = ToClient(point);
-    if (TabStripRect().Contains(clientPt))
+    if (TabStripRect(GetClientRect()).Contains(clientPt))
         return HTCLIENT;
     return CallDefaultHandler();
 }
 
 void CTabControl::OnSize(UINT, int, int)
 {
-    CallDefaultHandler(); LayoutPanes(); Invalidate(false);
+    CallDefaultHandler();
+    LayoutActivePane();
+    Invalidate(false);
 }
 
 void CTabControl::OnFontSizeChanged(int, int)
 {
-    RebuildNativeTabs();
-    LayoutPanes();
+    // The native control uses the current padding when inserting items.
+    UpdateNativePadding();
+    SendNativeMessage(TCM_DELETEALLITEMS);
+    for (const auto [native, logical] : std::views::enumerate(m_visibleToLogical))
+        InsertNativeTab(static_cast<int>(native), logical);
+    SyncNativeSelection();
+    LayoutActivePane();
     Invalidate(false);
 }
 
 void CTabControl::OnLButtonDown(UINT, const CPoint point)
 {
-    const CRect rcStrip = TabStripRect();
-    UpdatePaintedTabRects(rcStrip, m_location == Location::Bottom, UsesLabelOnlyTabs());
+    UpdatePaintedTabRects(TabStripRect(GetClientRect()));
 
-    int logical = -1;
-    if (m_activeTab >= 0 && m_activeTab < GetTabCount() && m_tabs[m_activeTab].paintedRect.Contains(point))
+    // Hit test in reverse paint order, with the active tab on top.
+    m_handledPaintedTabMouseDown = m_activeTab >= 0 && m_tabs[m_activeTab].paintedRect.Contains(point);
+    if (!m_handledPaintedTabMouseDown)
     {
-        logical = m_activeTab;
-    }
-    else
-    {
-        for (int native = static_cast<int>(m_visibleToLogical.size()) - 1; native >= 0; --native)
+        for (const int index : std::views::reverse(m_visibleToLogical))
         {
-            const int candidate = m_visibleToLogical[static_cast<size_t>(native)];
-            if (candidate < 0 || candidate >= GetTabCount() || candidate == m_activeTab) continue;
-            if (m_tabs[candidate].paintedRect.Contains(point)) { logical = candidate; break; }
+            if (!m_tabs[index].paintedRect.Contains(point)) continue;
+            m_handledPaintedTabMouseDown = true;
+            ActivateTab(index, true);
+            break;
         }
     }
-
-    m_handledPaintedTabMouseDown = logical >= 0;
-    if (logical >= 0 && logical != m_activeTab) ActivateTab(logical, true);
-    if (!m_handledPaintedTabMouseDown)
-        CallDefaultHandler();
-    if (m_focusTabStrip) SetFocus();
+    if (!m_handledPaintedTabMouseDown) CallDefaultHandler();
+    if (m_style == Style::Strip) SetFocus();
     else RedirectFocusAwayFromTabControl();
 }
 
@@ -569,24 +526,20 @@ void CTabControl::OnLButtonUp(UINT, CPoint)
 
 void CTabControl::OnSetFocus(WindowRef)
 {
-    if (m_focusTabStrip) CallDefaultHandler();
+    if (m_style == Style::Strip) CallDefaultHandler();
     else RedirectFocusAwayFromTabControl();
     Invalidate(false);
 }
 
 void CTabControl::OnKillFocus(WindowRef)
 {
-    if (m_focusTabStrip) CallDefaultHandler();
+    if (m_style == Style::Strip) CallDefaultHandler();
     Invalidate(false);
 }
 
-void CTabControl::OnKeyDown(const UINT nChar, const UINT nRepCnt, const UINT nFlags)
+void CTabControl::OnKeyDown(UINT, UINT, UINT)
 {
-    MSG msg{};
-    msg.hwnd = m_hWnd;
-    msg.message = WM_KEYDOWN;
-    msg.wParam = nChar;
-    msg.lParam = MAKELPARAM(nRepCnt, nFlags);
+    const MSG& msg = CurrentMessage();
     if (!IsPlainTabTraversal(msg) && ForwardKeyboardMessageToActiveTab(msg)) return;
     CallDefaultHandler();
 }
@@ -596,7 +549,7 @@ void CTabControl::OnTabSelectionChanged(NMHDR*, LRESULT* pResult)
     const int native = static_cast<int>(SendNativeMessage(TCM_GETCURSEL));
     if (native >= 0 && std::cmp_less(native, m_visibleToLogical.size()))
     {
-        ActivateTab(m_visibleToLogical[static_cast<size_t>(native)], false);
+        ActivateTab(m_visibleToLogical[static_cast<size_t>(native)], true);
     }
     if (pResult) *pResult = 0;
 }
@@ -614,16 +567,13 @@ void CTabControl::OnPaint()
         ? DarkMode::SystemColor(COLOR_WINDOW) : GetSysColor(COLOR_3DFACE);
     const COLORREF buttonFace = DarkMode::SystemColor(COLOR_BTNFACE);
 
-    const int tabH = TabStripHeight();
-    const bool bottomTabs = m_location == Location::Bottom;
-    const bool labelOnlyTabs = UsesLabelOnlyTabs();
+    const bool bottomTabs = m_style == Style::Bottom;
+    const bool labelOnlyTabs = m_style == Style::Strip;
     const bool dark = IsDarkColor(tabStrip) || IsDarkColor(tabPane);
     const COLORREF controlBackground = labelOnlyTabs ? buttonFace : tabPane;
     dc.FillSolidRect(rcClient, controlBackground);
 
-    CRect rcStrip = bottomTabs ?
-        CRect(rcClient.left, std::max(rcClient.top, rcClient.bottom - tabH), rcClient.right, rcClient.bottom) :
-        CRect(rcClient.left, rcClient.top, rcClient.right, std::min(rcClient.bottom, rcClient.top + tabH));
+    const CRect rcStrip = TabStripRect(rcClient);
     const COLORREF stripBg = dark ? tabStrip
                                   : (labelOnlyTabs ? buttonFace : tabStrip);
     const COLORREF stripBorder = dark ? RGB(95, 95, 95) : tabBorder;
@@ -643,16 +593,7 @@ void CTabControl::OnPaint()
     CFont boldFont(font, FW_BOLD);
     dc.SetBkMode(TRANSPARENT);
 
-    struct TabPaintInfo
-    {
-        int logical = -1;
-        CRect rect;
-    };
-
-    TabPaintInfo activeTab;
-    bool hasActiveTab = false;
-
-    UpdatePaintedTabRects(rcStrip, bottomTabs, labelOnlyTabs);
+    UpdatePaintedTabRects(rcStrip);
 
     const int dpi = GetWindowDpi(m_hWnd);
     const auto scale = [dpi](const int value) { return MulDiv(value, dpi, 96); };
@@ -660,17 +601,17 @@ void CTabControl::OnPaint()
     const int textInsetY = scale(1);
     const int minSlant = scale(4);
     const int maxSlant = scale(8);
-    const bool drawFocus = m_focusTabStrip && HasFocus() &&
+    const bool drawFocus = labelOnlyTabs && HasFocus() &&
         (SendMessage(WM_QUERYUISTATE) & UISF_HIDEFOCUS) == 0;
     CBrush activeBrush(activeTabBg);
     CBrush inactiveBrush(inactiveTabBg);
     CPen borderPen(PS_SOLID, 1, stripBorder);
     CPen focusPen(PS_DOT, 1, activeText);
 
-    auto drawTab = [&](const TabPaintInfo& tab, const bool active)
+    const auto drawTab = [&](const TabInfo& tab, const bool active)
         {
-            if (tab.logical < 0 || tab.logical >= GetTabCount()) return;
-            const CRect rcTab = tab.rect;
+            const CRect rcTab = tab.paintedRect;
+            if (rcTab.IsEmpty()) return;
             const int slant = std::clamp(rcTab.Width() / 5, minSlant, maxSlant);
             POINT points[4] = {};
             if (bottomTabs)
@@ -716,43 +657,16 @@ void CTabControl::OnPaint()
             GdiObjectSelection selectTextFont(&dc, textFont);
             CRect rcText = rcTab;
             rcText.Deflate(textInsetX, textInsetY, textInsetX, textInsetY);
-            const std::wstring& text = m_tabs[tab.logical].label;
-            const int oldBk = dc.SetBkMode(TRANSPARENT);
-            const CSize textExtent = dc.GetTextExtent(text);
-            const auto textMetrics = dc.GetTextMetrics();
-
-            const int x = static_cast<int>(rcText.left) +
-                std::max<int>(0, (static_cast<int>(rcText.Width()) - textExtent.cx) / 2);
-            const int y = static_cast<int>(rcText.top) +
-                std::max<int>(0, (static_cast<int>(rcText.Height()) -
-                    (textMetrics ? textMetrics->tmHeight : 0)) / 2);
-            ExtTextOutW(dc, x, y, ETO_CLIPPED, &rcText, text.c_str(),
-                static_cast<UINT>(text.size()), nullptr);
-            dc.SetBkMode(oldBk);
+            const CSize extent = dc.GetTextExtent(tab.label);
+            const int x = rcText.left + std::max<int>(0, (rcText.Width() - extent.cx) / 2);
+            const int y = rcText.top + std::max<int>(0, (rcText.Height() - extent.cy) / 2);
+            ExtTextOutW(dc, x, y, ETO_CLIPPED, &rcText, tab.label.c_str(),
+                static_cast<UINT>(tab.label.size()), nullptr);
         };
 
     for (const int logical : m_visibleToLogical)
-    {
-        if (logical < 0 || logical >= GetTabCount()) continue;
-
-        const CRect rcTab = m_tabs[logical].paintedRect;
-        if (rcTab.IsEmpty()) continue;
-
-        if (logical == m_activeTab)
-        {
-            activeTab.logical = logical;
-            activeTab.rect = rcTab;
-            hasActiveTab = true;
-            continue;
-        }
-
-        drawTab({ logical, rcTab }, false);
-    }
-
-    if (hasActiveTab)
-    {
-        drawTab(activeTab, true);
-    }
+        if (logical != m_activeTab) drawTab(m_tabs[logical], false);
+    if (m_activeTab >= 0) drawTab(m_tabs[m_activeTab], true);
 }
 
 std::span<const RouteEntry> CTabControl::Routes()
@@ -785,106 +699,54 @@ bool CTabControl::IsDarkColor(const COLORREF color)
     return luminance < 128000;
 }
 
-int CTabControl::NativeIndexFromLogical(const int logical) const
+void CTabControl::InsertNativeTab(const int native, const int logical)
 {
-    const auto it = std::ranges::find(m_visibleToLogical, logical);
-    return it != m_visibleToLogical.end() ?
-        static_cast<int>(std::ranges::distance(m_visibleToLogical.begin(), it)) : -1;
-}
-
-void CTabControl::RebuildNativeTabs()
-{
-    if (!IsWindow(m_hWnd)) return;
-
-    UpdateNativePadding();
-    SendNativeMessage(TCM_DELETEALLITEMS);
-    m_visibleToLogical.clear();
-    m_visibleToLogical.reserve(m_tabs.size());
-
-    int native = 0;
-    for (const auto [logical, tab] : std::views::enumerate(m_tabs))
-    {
-        if (!tab.visible)
-        {
-            tab.paintedRect.Clear();
-            continue;
-        }
-
-        TCITEMW item{};
-        item.mask = TCIF_TEXT;
-        item.pszText = const_cast<LPWSTR>(tab.label.c_str());
-        SendNativeMessage(TCM_INSERTITEMW, static_cast<WPARAM>(native), &item);
-        m_visibleToLogical.push_back(static_cast<int>(logical));
-        ++native;
-    }
-
-    SyncNativeSelection();
+    TCITEMW item{};
+    item.mask = TCIF_TEXT;
+    item.pszText = m_tabs[logical].label.data();
+    SendNativeMessage(TCM_INSERTITEMW, static_cast<WPARAM>(native), &item);
 }
 
 void CTabControl::UpdateNativePadding()
 {
-    if (!IsWindow(m_hWnd)) return;
-
-    const bool labelOnlyTabs = UsesLabelOnlyTabs();
-    SendNativeMessage(TCM_SETPADDING, 0, MAKELPARAM(
-        ::ScaleForDpi(labelOnlyTabs ? 8 : 12, m_hWnd),
-        ::ScaleForDpi(labelOnlyTabs ? 2 : 3, m_hWnd)));
+    const bool strip = m_style == Style::Strip;
+    SendNativeMessage(TCM_SETPADDING, 0, MAKELPARAM(ScaleForDpi(strip ? 8 : 12), ScaleForDpi(strip ? 2 : 3)));
 }
 
 void CTabControl::SyncNativeSelection()
 {
-    if (!IsWindow(m_hWnd)) return;
-    if (const int native = NativeIndexFromLogical(m_activeTab); native >= 0)
+    const auto pos = std::ranges::find(m_visibleToLogical, m_activeTab);
+    if (pos == m_visibleToLogical.end()) return;
+    const auto native = pos - m_visibleToLogical.begin();
+    if (SendNativeMessage(TCM_GETCURSEL) != native)
         SendNativeMessage(TCM_SETCURSEL, static_cast<WPARAM>(native));
 }
 
-bool CTabControl::ActivateTab(const int i, const bool syncNative)
+void CTabControl::SelectTab(const int index, const bool notify)
 {
-    if (i < 0 || i >= GetTabCount() || !m_tabs[i].visible) return false;
-    if (i == m_activeTab) return true;
+    if (IsTabVisible(index)) ActivateTab(index, notify);
+}
 
-    const int previousActiveTab = m_activeTab;
-    const bool moveFocusToActiveTab = ShouldMoveFocusOnTabActivation(previousActiveTab);
+void CTabControl::ActivateTab(const int index, const bool notify)
+{
+    if (index == m_activeTab) return;
 
-    if (const auto p = GetParent())
-        ::SendMessageW(p.Handle(), WM_WDS_TAB_CHANGING, static_cast<WPARAM>(i), 0);
-
-    m_activeTab = i;
-    if (syncNative) SyncNativeSelection();
-    LayoutPanes();
-    if (moveFocusToActiveTab) FocusActiveTabWindow();
-
-    NotifyParentOfTabChange(i);
+    // Move focus with the pane only when it was inside this tab control.
+    const bool moveFocus = HasFocus() || IsChild(::GetFocus());
+    CWnd* previous = GetTabWindow(m_activeTab);
+    m_activeTab = index;
+    SyncNativeSelection();
+    if (previous) previous->ShowWindow(SW_HIDE);
+    LayoutActivePane();
+    if (moveFocus) FocusActiveTabWindow();
+    if (notify) GetParent().SendMessage(WM_WDS_TAB_CHANGED, static_cast<WPARAM>(index));
     Invalidate(false);
-    return true;
-}
-
-void CTabControl::NotifyParentOfTabChange(const int activeTab) const
-{
-    if (const auto p = GetParent())
-        ::SendMessageW(p.Handle(), WM_WDS_TAB_CHANGED, static_cast<WPARAM>(activeTab), 0);
-}
-
-bool CTabControl::ShouldMoveFocusOnTabActivation(const int previousActiveTab) const
-{
-    const HWND focus = ::GetFocus();
-    if (focus == nullptr) return false;
-    if (focus == m_hWnd || IsChild(focus)) return true;
-
-    const CWnd* previous = GetTabWindow(previousActiveTab);
-    return previous != nullptr && IsWindow(previous->m_hWnd) &&
-        (focus == previous->m_hWnd || previous->IsChild(focus));
 }
 
 bool CTabControl::ForwardKeyboardMessageToActiveTab(const MSG& msg)
 {
-    CWnd* p = GetTabWindow(m_activeTab);
-    if (p == nullptr || !IsWindow(p->m_hWnd) || !::IsWindowVisible(p->m_hWnd) || !::IsWindowEnabled(p->m_hWnd)) return false;
-
-    p->SetFocus();
-    HWND target = ::GetFocus();
-    if (target == nullptr || (target != p->m_hWnd && !p->IsChild(target))) target = p->m_hWnd;
-    ::SendMessageW(target, msg.message, msg.wParam, msg.lParam);
+    if (!FocusActiveTabWindow()) return false;
+    ::SendMessageW(::GetFocus(), msg.message, msg.wParam, msg.lParam);
     return true;
 }
 
@@ -898,42 +760,24 @@ bool CTabControl::FocusActiveTabWindow()
     return focus == p->m_hWnd || p->IsChild(focus);
 }
 
-bool CTabControl::RedirectFocusAwayFromTabControl()
+void CTabControl::RedirectFocusAwayFromTabControl()
 {
-    if (m_focusTabStrip) return false;
-    if (FocusActiveTabWindow()) return true;
-
-    if (const HWND parent = ::GetParent(m_hWnd);
-        parent != nullptr && IsWindow(parent) && ::IsWindowVisible(parent) && ::IsWindowEnabled(parent))
-    {
-        ::SetFocus(parent);
-        return ::GetFocus() != m_hWnd;
-    }
-    return false;
+    if (m_style == Style::Strip || FocusActiveTabWindow()) return;
+    const auto parent = GetParent();
+    if (parent && parent.IsWindowVisible() && parent.IsWindowEnabled()) parent.SetFocus();
 }
 
-bool CTabControl::GetNativeItemRect(const int native, CRect& rc) const
+CRect CTabControl::TabStripRect(CRect client) const
 {
-    RECT r{};
-    if (SendNativeMessage(TCM_GETITEMRECT, static_cast<WPARAM>(native), &r) == 0) return false;
-    rc = r;
-    return true;
+    const int height = std::min(client.Height(), ScaleForDpi(22));
+    if (m_style == Style::Bottom) client.top = client.bottom - height;
+    else client.bottom = client.top + height;
+    return client;
 }
 
-CRect CTabControl::TabStripRect() const
+void CTabControl::UpdatePaintedTabRects(const CRect& rcStrip)
 {
-    const CRect rcClient = GetClientRect();
-    const int tabH = TabStripHeight();
-    return (m_location == Location::Bottom) ?
-        CRect(rcClient.left, std::max(rcClient.top, rcClient.bottom - tabH), rcClient.right, rcClient.bottom) :
-        CRect(rcClient.left, rcClient.top, rcClient.right, std::min(rcClient.bottom, rcClient.top + tabH));
-}
-
-void CTabControl::UpdatePaintedTabRects(const CRect& rcStrip, const bool bottomTabs, const bool labelOnlyTabs)
-{
-    for (TabInfo& tab : m_tabs)
-        tab.paintedRect.Clear();
-
+    const bool labelOnlyTabs = m_style == Style::Strip;
     const int dpi = GetWindowDpi(m_hWnd);
     const auto scale = [dpi](const int value) { return MulDiv(value, dpi, 96); };
     const int tabVisualHeight = std::clamp(rcStrip.Height() - scale(4), 0, ::ScaleForDpi(18, m_hWnd));
@@ -943,12 +787,13 @@ void CTabControl::UpdatePaintedTabRects(const CRect& rcStrip, const bool bottomT
 
     for (const auto [native, logical] : std::views::enumerate(m_visibleToLogical))
     {
-        if (logical < 0 || logical >= GetTabCount()) continue;
-
-        CRect rcTab;
-        if (!GetNativeItemRect(static_cast<int>(native), rcTab)) continue;
-
-        if (bottomTabs)
+        CRect& rcTab = m_tabs[logical].paintedRect;
+        if (!SendNativeMessage(TCM_GETITEMRECT, static_cast<WPARAM>(native), &rcTab))
+        {
+            rcTab.Clear();
+            continue;
+        }
+        if (m_style == Style::Bottom)
         {
             rcTab.top = rcStrip.top;
             rcTab.bottom = std::min(rcStrip.bottom, rcTab.top + tabVisualHeight);
@@ -960,56 +805,39 @@ void CTabControl::UpdatePaintedTabRects(const CRect& rcStrip, const bool bottomT
         }
         rcTab.left = std::max(rcStrip.left + leftInset, rcTab.left - (native == 0 ? 0 : overlap));
         rcTab.right += rightExpansion;
-        m_tabs[logical].paintedRect = rcTab;
     }
 }
 
-bool CTabControl::UsesLabelOnlyTabs() const
+void CTabControl::LayoutActivePane()
 {
-    return !std::ranges::any_of(m_tabs, [](const TabInfo& tab)
-        {
-            return tab.visible && tab.window != nullptr;
-        });
-}
-
-void CTabControl::LayoutPanes()
-{
-    if (!IsWindow(m_hWnd)) return;
-    const CRect rc = GetClientRect();
-    const int tabH = TabStripHeight();
-    CRect rcPane = (m_location == Location::Bottom) ?
-        CRect(rc.left, rc.top, rc.right, std::max(rc.top, rc.bottom - tabH)) :
-        CRect(rc.left, rc.top + tabH, rc.right, rc.bottom);
-    for (const auto [i, tab] : std::views::enumerate(m_tabs))
-    {
-        CWnd* p = tab.window;
-        if (p == nullptr || !IsWindow(p->m_hWnd)) continue;
-        if (static_cast<int>(i) == m_activeTab) { p->MoveWindow(rcPane); p->ShowWindow(SW_SHOW); }
-        else p->ShowWindow(SW_HIDE);
-    }
+    CWnd* pane = GetTabWindow(m_activeTab);
+    if (!pane) return;
+    CRect bounds = GetClientRect();
+    const CRect strip = TabStripRect(bounds);
+    if (m_style == Style::Bottom) bounds.bottom = strip.top;
+    else bounds.top = strip.bottom;
+    pane->SetWindowPos(nullptr, bounds.left, bounds.top, bounds.Width(), bounds.Height(),
+        SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 // -----------------------------------------------------------------------------
-//  Cold CWnd and native-dialog helpers
+//  Toolbar images
 // -----------------------------------------------------------------------------
 int CToolBar::AddImage(const CBitmap& bmp)
 {
-    if (m_imageList == nullptr || m_disabledImageList == nullptr) RecreateImageLists();
-    if (m_imageList == nullptr || m_disabledImageList == nullptr || bmp.Handle() == nullptr) return -1;
+    if (!m_imageList || !m_disabledImageList || m_imageSize <= 0) return -1;
     if (ImageList_GetImageCount(m_imageList) != ImageList_GetImageCount(m_disabledImageList)) return -1;
 
     // Images are rendered at the toolbar's current size before insertion.
-    const auto hbmToAdd = static_cast<HBITMAP>(bmp.m_hObject);
-    BITMAP bitmap{};
-    if (GetObjectW(hbmToAdd, sizeof(bitmap), &bitmap) == 0 || m_imageSize <= 0) return -1;
-    const int64_t heightValue = bitmap.bmHeight < 0 ? -static_cast<int64_t>(bitmap.bmHeight) : bitmap.bmHeight;
-    if (bitmap.bmWidth != m_imageSize || heightValue != m_imageSize) return -1;
-    const int width = bitmap.bmWidth;
-    const int height = static_cast<int>(heightValue);
+    const auto bitmap = bmp.Info();
+    if (!bitmap || bitmap->bmWidth != m_imageSize ||
+        (bitmap->bmHeight != m_imageSize && bitmap->bmHeight != -m_imageSize)) return -1;
+    const int width = m_imageSize;
+    const int height = m_imageSize;
     const uint64_t pixelCount = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
     if (pixelCount > SIZE_MAX / 4) return -1;
 
-    const int index = ImageList_Add(m_imageList, hbmToAdd, nullptr);
+    const int index = ImageList_Add(m_imageList, bmp, nullptr);
     if (index < 0) return -1;
 
     const CBitmap disabled([&]() -> HBITMAP
@@ -1029,7 +857,7 @@ int CToolBar::AddImage(const CBitmap& bmp)
 
             const CClientDC dc(nullptr);
             if (dc.Handle() == nullptr ||
-                GetDIBits(dc, hbmToAdd, 0, static_cast<UINT>(height), newBits,
+                GetDIBits(dc, bmp, 0, static_cast<UINT>(height), newBits,
                     &bitmapInfo, DIB_RGB_COLORS) != height)
                 return nullptr;
 
@@ -1039,7 +867,7 @@ int CToolBar::AddImage(const CBitmap& bmp)
             const BYTE disabledB = GetBValue(disabledText);
             auto* pixels = static_cast<RGBQUAD*>(newBits);
             const std::span pixelSpan(pixels, static_cast<size_t>(pixelCount));
-            const bool sourceHasAlpha = bitmap.bmPlanes == 1 && bitmap.bmBitsPixel == 32 &&
+            const bool sourceHasAlpha = bitmap->bmPlanes == 1 && bitmap->bmBitsPixel == 32 &&
                 std::ranges::any_of(pixelSpan,
                     [](const RGBQUAD& pixel) { return pixel.rgbReserved != 0; });
 
@@ -1058,9 +886,7 @@ int CToolBar::AddImage(const CBitmap& bmp)
 
             return static_cast<HBITMAP>(result.Detach());
         }());
-    const HBITMAP hbmDisabled = disabled.Handle() != nullptr ?
-        static_cast<HBITMAP>(disabled.m_hObject) : hbmToAdd;
-    const int disabledIndex = ImageList_Add(m_disabledImageList, hbmDisabled, nullptr);
+    const int disabledIndex = ImageList_Add(m_disabledImageList, disabled ? disabled : bmp, nullptr);
     if (disabledIndex != index)
     {
         ImageList_Remove(m_imageList, index);

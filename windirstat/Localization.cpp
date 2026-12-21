@@ -152,12 +152,10 @@ void Localization::UpdateMenu(MenuRef menu)
     }
 }
 
-void Localization::UpdateTabControl(CTabControl& tab)
+std::wstring Localization::TabLabel(const std::wstring_view name)
 {
-    for (const int i : std::views::iota(0, tab.GetTabCount()))
-    {
-        if (const auto* label = FindLabel(tab.GetTabLabel(i))) tab.SetTabLabel(i, L" " + *label + L" ");
-    }
+    if (const auto* label = FindLabel(name)) return L" " + *label + L" ";
+    return std::wstring(name);
 }
 
 void Localization::UpdateWindowText(WindowRef wnd)

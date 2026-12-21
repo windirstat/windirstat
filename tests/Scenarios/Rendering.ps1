@@ -166,9 +166,13 @@ function Test-SplitterCapture {
                     'Dragging a splitter beside the graph keeps the graph rendered' 'splitter-drag'
             }
             if ($offset -eq 3) {
+                # Release can arrive before Windows delivers the final mouse move.
+                $point[$axis] += 9
+                $packed = ($point[1] -shl 16) -bor ($point[0] -band 0xFFFF)
                 [void] [TestDesktop]::Message($splitter, 0x0202, 0, $packed)
-                Assert-Sequence ([TestDesktop]::Rectangle($first)) $during `
-                    'Mouse-up accepts the currently painted pane geometry'
+                $after = [TestDesktop]::Rectangle($first)
+                Assert-Equal ($after[$axis + 2] - $during[$axis + 2]) 9 `
+                    'The final drag position comes from mouse-up even without another move'
             } else {
                 if ($offset -eq 0) { [void] [TestDesktop]::Message($splitter, 0x001F) }
                 else {
@@ -329,6 +333,13 @@ function Test-ToolbarScaling {
         }
     }
     Assert-FrameEqual $baseline $frame 'Restoring toolbar scale restores the original icons' 'toolbar'
+
+    # Query string lengths without passing buffers across the process boundary.
+    $buttonCount = [TestDesktop]::Message($toolbar, 0x0418).ToInt32() # TB_BUTTONCOUNT
+    Assert-True ([TestDesktop]::Message($toolbar, 0x044B, (Get-ResourceId 'ID_FILE_SELECT')).ToInt32() -gt 0) `
+        'The toolbar retains its localized button text'
+    Assert-True ([TestDesktop]::Message($toolbar, 0x045B, ($buttonCount -shl 16)).ToInt32() -le 0) `
+        'Changing scale does not accumulate obsolete toolbar strings'
 }
 
 function Test-ScaledLocalization {

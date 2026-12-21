@@ -45,7 +45,6 @@ bool CSettingsSheet::OnInitDialog()
     if (!CPropertySheet::OnInitDialog()) return false;
 
     Localization::UpdateDialogs(*this);
-    Localization::UpdateTabControl(GetTabControl());
     DarkMode::AdjustControls(Handle());
 
     const int page = (m_initialPage >= 0) ? m_initialPage : static_cast<int>(COptions::ConfigPage);
@@ -102,96 +101,57 @@ void CSettingsSheet::OnApplied(const UINT command)
 
 /////////////////////////////////////////////////////////////////////////////
 
-CWdsSplitterWnd::CWdsSplitterWnd(double* splitterPos) :
-    m_userSplitterPos(splitterPos)
-{
-    m_wasTrackedByUser = (*splitterPos > 0 && *splitterPos < 1);
-}
-
-bool CWdsSplitterWnd::PreCreateWindow(CREATESTRUCT& cs)
-{
-    cs.style |= WS_CLIPCHILDREN | WS_CLIPSIBLINGS;
-    return CSplitterWnd::PreCreateWindow(cs);
-}
-
-void CWdsSplitterWnd::OnTrackingChanged(const bool tracking)
+void CSplitterWnd::OnTrackingChanged(const bool tracking)
 {
     // Keep the cached graph visible until a drag that resizes it finishes.
     if (auto* pane = CMainFrame::Get()->GetVisualizationPane(); IsChild(pane->Handle()))
         pane->SuspendRecalculationDrawing(tracking);
 }
 
-void CWdsSplitterWnd::StopTracking(const bool bAccept)
+void CSplitterWnd::CommitPosition()
 {
-    CSplitterWnd::StopTracking(bAccept);
-    if (!bAccept) return;
+    const CRect client = GetClientRect();
+    const int total = IsVertical() ? client.Width() : client.Height();
+    if (total <= 0) return;
 
-    const int currentPos = GetPaneSize(0);
-
-    const CRect rcClient  = GetClientRect();
-    const int   totalSize = IsVertical() ? rcClient.Width() : rcClient.Height();
-    if (totalSize <= 0) return;
-
-    const std::array paneSize = { currentPos, GetPaneSize(1) };
-    for (const auto& [size, tracking] : std::views::zip(paneSize, m_paneTracking))
-    {
-        const auto& [onToggle, onMinimize] = tracking;
-        if (!onToggle) continue;
-
-        const bool isVisible = size > ScaleForDpi(COptions::MinimizeViewThreshold);
-        onToggle(isVisible);
-
-        if (!isVisible)
-        {
-            if (onMinimize) onMinimize();
-            return;
-        }
-    }
-
-    m_splitterPos       = static_cast<double>(currentPos) / totalSize;
-    m_wasTrackedByUser  = true;
-    *m_userSplitterPos  = m_splitterPos;
-}
-
-void CWdsSplitterWnd::ClearPaneTracking()
-{
-    m_paneTracking[0] = {};
-    m_paneTracking[1] = {};
-}
-
-void CWdsSplitterWnd::TrackPane(const int pane, std::function<void(bool)> onToggle, std::function<void()> onMinimize)
-{
-    assert(pane == 0 || pane == 1);
-    if (pane == 0 || pane == 1)
-        m_paneTracking[pane] = { std::move(onToggle), std::move(onMinimize) };
-}
-
-void CWdsSplitterWnd::SetSplitterPos(const double pos)
-{
-    m_splitterPos = pos;
-    const CRect rc = GetClientRect();
-    if (const int size = static_cast<int>(pos * (IsVertical() ? rc.Width() : rc.Height())); size >= 0)
-    {
-        SetFirstPaneSize(size);
-        UpdateLayout();
-    }
-}
-
-void CWdsSplitterWnd::RestoreSplitterPos(const double posIfVirgin)
-{
-    SetSplitterPos(m_wasTrackedByUser ? *m_userSplitterPos : posIfVirgin);
-    const CRect rc = GetClientRect();
+    // Only the two optional views can be hidden by dragging their divider to the edge.
+    auto* frame = CMainFrame::Get();
     const int minimum = ScaleForDpi(COptions::MinimizeViewThreshold);
-    const int size = static_cast<int>(m_splitterPos * (IsVertical() ? rc.Width() : rc.Height()));
-    const bool collapsed = std::min(size, GetPaneSize(1)) <= minimum;
-    if (m_wasTrackedByUser && collapsed) SetSplitterPos(posIfVirgin);
+    for (const int index : { 0, 1 })
+    {
+        const CWnd* pane = GetPane(index);
+        const bool visible = m_paneSizes[index] > minimum;
+        if (pane == frame->GetVisualizationPane()) frame->ShowVisualization(visible);
+        else if (pane == frame->GetExtensionView())
+        {
+            frame->GetExtensionView()->ShowTypes(visible);
+            COptions::ShowFileTypes = visible;
+        }
+        else continue;
+
+        if (!visible) return frame->ApplyPaneVisibility();
+    }
+
+    m_savedRatio = m_ratio = static_cast<double>(m_paneSizes[0]) / total;
 }
 
-void CWdsSplitterWnd::OnSize(const UINT nType, const int cx, const int cy)
+void CSplitterWnd::SetSplitterPos(const double ratio)
 {
-    if (const int size = static_cast<int>((IsVertical() ? cx : cy) * m_splitterPos); size > 0)
-        SetFirstPaneSize(size);
-    CSplitterWnd::OnSize(nType, cx, cy);
+    m_ratio = ratio;
+    const CRect client = GetClientRect();
+    m_paneSizes[0] = static_cast<int>(ratio * (IsVertical() ? client.Width() : client.Height()));
+    UpdateLayout();
+}
+
+void CSplitterWnd::RestoreSplitterPos(const double defaultRatio)
+{
+    // A ratio saved on a larger desktop may collapse a pane at the current size.
+    if (m_savedRatio > 0 && m_savedRatio < 1)
+    {
+        SetSplitterPos(m_savedRatio);
+        if (std::ranges::min(m_paneSizes) > ScaleForDpi(COptions::MinimizeViewThreshold)) return;
+    }
+    SetSplitterPos(defaultRatio);
 }
 
 /////////////////////////////////////////////////////////////////////////////
@@ -624,8 +584,7 @@ void CMainFrame::PostNcDestroy()
 bool CMainFrame::OnCreateClient()
 {
     // The splitters and views persist; RebuildLayout arranges the views for the selected layout.
-    if (!m_splitter.CreateStatic(this, CSplitterWnd::Orientation::Horizontal) ||
-        !m_subSplitter.CreateStatic(&m_splitter, CSplitterWnd::Orientation::Vertical)) return false;
+    if (!m_splitter.Create(this) || !m_subSplitter.Create(&m_splitter)) return false;
 
     // Publish the views only once all of them exist.
     auto visualizationPane = std::make_unique<CVisualizationPane>();
@@ -722,7 +681,7 @@ void CMainFrame::ExpandFileTabbedView()
     for (CWnd* parent = pane->GetParent<CWnd>(); parent != nullptr && parent->IsSplitterWindow();
         pane = parent, parent = pane->GetParent<CWnd>())
     {
-        static_cast<CWdsSplitterWnd*>(parent)->SetSplitterPos(
+        static_cast<CSplitterWnd*>(parent)->SetSplitterPos(
             pane->GetDlgCtrlID() == CSplitterWnd::PaneId(0) ? 1.0 : 0.0);
     }
 }
@@ -753,7 +712,7 @@ void CMainFrame::ApplyPaneVisibility(const bool restoreDuringScan)
     // Collapse hidden panes in their owning splitter.
     const auto collapse = [](const CWinDirStatPane* pane)
     {
-        pane->GetParent<CWdsSplitterWnd>()->SetSplitterPos(
+        pane->GetParent<CSplitterWnd>()->SetSplitterPos(
             pane->GetDlgCtrlID() == CSplitterWnd::PaneId(0) ? 0.0 : 1.0);
     };
     if (!showFileTypes) collapse(GetExtensionView());

@@ -7,6 +7,7 @@
 #pragma once
 
 #include "UiApplication.h"
+#include "SmartPointer.h"
 
 inline constexpr UINT WDS_PANE_ID_BASE = 0xE900;
 inline constexpr UINT WDS_TOOLBAR_ID = 0xE81B;
@@ -17,7 +18,7 @@ inline constexpr UINT ID_APPLY_NOW = 0x3021;
 //  CSplitterWnd (two-pane splitter)
 // -----------------------------------------------------------------------------
 
-class CSplitterWnd : public MessageTarget<CSplitterWnd, CWnd>
+class CSplitterWnd final : public MessageTarget<CSplitterWnd, CWnd>
 {
 public:
     enum class Orientation : char { Horizontal, Vertical };
@@ -25,31 +26,23 @@ public:
     static constexpr int PaneBorderSize = 2;
     static constexpr int SplitterSize = 7;
 
+    explicit CSplitterWnd(double& savedRatio) : m_savedRatio(savedRatio) {}
     ~CSplitterWnd() override { DestroyWindow(); }
     bool IsSplitterWindow() const noexcept override { return true; }
 
-    bool CreateStatic(CWnd* pParentWnd, const Orientation orientation, const UINT nID = WDS_PANE_ID_BASE)
+    bool Create(CWnd* parent)
     {
-        SetOrientation(orientation);
-        const CRect rc(0, 0, 0, 0);
-        const LPCWSTR cls = RegisterWindowClass(CS_DBLCLKS, LoadCursorW(nullptr, IDC_ARROW));
-        return CreateEx(0, cls, nullptr, WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN, rc, pParentWnd, nID);
+        return CreateEx(0, nullptr, nullptr, WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            CRect(), parent, WDS_PANE_ID_BASE);
     }
     void SetOrientation(const Orientation orientation)
     {
-        // A new arrangement starts evenly split until a stored position is applied.
         m_orientation = orientation;
         m_paneSizes = { -1, -1 };
     }
-    CWnd* GetPane(const int pane) const
-    {
-        return pane >= 0 && pane < 2 ? FindAttached(::GetDlgItem(m_hWnd, PaneId(pane))) : nullptr;
-    }
+    void SetSplitterPos(double ratio);
+    void RestoreSplitterPos(double defaultRatio);
     static constexpr int PaneId(const int pane) noexcept { return WDS_PANE_ID_BASE + pane; }
-    bool IsVertical() const noexcept { return m_orientation == Orientation::Vertical; }
-    int GetPaneSize(const int pane) const { return m_paneSizes[pane]; }
-    void SetFirstPaneSize(const int size) { m_paneSizes[0] = size; }
-
     void UpdateLayout();
 
     static std::span<const RouteEntry> Routes()
@@ -70,12 +63,17 @@ public:
         return entries;
     }
 
-protected:
-    virtual void StopTracking(bool bAccept);
-    virtual void OnTrackingChanged(bool) {}
+private:
+    CWnd* GetPane(const int pane) const { return FindAttached(::GetDlgItem(m_hWnd, PaneId(pane))); }
+    bool IsVertical() const noexcept { return m_orientation == Orientation::Vertical; }
+    void OnTrackingChanged(bool tracking);
+    void CommitPosition();
 
-    // message handlers
-    void OnSize(UINT, int, int) { UpdateLayout(); }
+    void OnSize(UINT, const int width, const int height)
+    {
+        m_paneSizes[0] = static_cast<int>((IsVertical() ? width : height) * m_ratio);
+        UpdateLayout();
+    }
     bool OnEraseBkgnd(CDC*) { return true; }
     void OnPaint();
     void OnLButtonDown(UINT nFlags, CPoint pt);
@@ -86,11 +84,13 @@ protected:
     LRESULT OnNcHitTest(CPoint point);
     bool OnSetCursor(WindowRef pWnd, UINT nHitTest, UINT message);
 
-private:
     CRect WorkRect() const;
     CRect SplitterRect() const;
     void DrawBackground(CDC& dc, const CRect& rect) const;
-    void FinishTracking(bool bAccept, bool releaseCapture);
+    void FinishTracking(bool accept);
+
+    double& m_savedRatio;
+    double m_ratio = 0.5;
 
     Orientation m_orientation = Orientation::Horizontal;
     std::array<int, 2> m_paneSizes{ -1, -1 };
@@ -114,12 +114,12 @@ inline void CSplitterWnd::UpdateLayout()
     if (IsVertical())
     {
         rects[0].right = rcWork.left + m_paneSizes[0];
-        rects[1].left = rects[0].right + SplitterSize;
+        rects[1].left = rcWork.right - m_paneSizes[1];
     }
     else
     {
         rects[0].bottom = rcWork.top + m_paneSizes[0];
-        rects[1].top = rects[0].bottom + SplitterSize;
+        rects[1].top = rcWork.bottom - m_paneSizes[1];
     }
 
     // Nested splitters share the surrounding pane border.
@@ -137,6 +137,8 @@ inline CRect CSplitterWnd::WorkRect() const
 {
     CRect rc = GetClientRect();
     rc.Deflate(PaneBorderSize, PaneBorderSize);
+    rc.right = std::max(rc.left, rc.right);
+    rc.bottom = std::max(rc.top, rc.bottom);
     return rc;
 }
 
@@ -152,36 +154,32 @@ inline CRect CSplitterWnd::SplitterRect() const
     return CRect(rcWork.left, top, rcWork.right, top + SplitterSize);
 }
 
-inline void CSplitterWnd::FinishTracking(const bool bAccept, const bool releaseCapture)
+inline void CSplitterWnd::FinishTracking(const bool accept)
 {
-    if (!m_bTracking)
-        return;
+    if (!std::exchange(m_bTracking, false)) return;
+    if (HasCapture()) ReleaseCapture();
+    if (!std::exchange(m_bTrackMoved, false)) return;
 
-    m_bTracking = false;
-
-    if (releaseCapture && HasCapture())
-        ReleaseCapture();
-
-    if (!bAccept) m_paneSizes[0] = m_nTrackStart;
-
-    UpdateLayout();
-    if (std::exchange(m_bTrackMoved, false)) OnTrackingChanged(false);
+    // Keep the saved ratio and pane visibility unchanged on cancellation.
+    if (!accept)
+    {
+        m_paneSizes[0] = m_nTrackStart;
+        UpdateLayout();
+    }
+    OnTrackingChanged(false);
+    if (accept) CommitPosition();
 }
 
-inline void CSplitterWnd::StopTracking(const bool bAccept) { FinishTracking(bAccept, true); }
 inline void CSplitterWnd::OnLButtonDown(UINT, const CPoint pt)
 {
-    if (m_bTracking)
-        StopTracking(false);
-
+    FinishTracking(false);
     const CRect rect = SplitterRect();
-    if (!::PtInRect(&rect, pt))
-        return;
+    if (!rect.Contains(pt)) return;
 
-    m_bTracking = true;
     m_nTrackStart = m_paneSizes[0];
     m_nTrackOffset = IsVertical() ? pt.x - rect.left : pt.y - rect.top;
     SetCapture();
+    m_bTracking = HasCapture();
 }
 inline void CSplitterWnd::OnMouseMove(UINT, const CPoint pt)
 {
@@ -199,13 +197,14 @@ inline void CSplitterWnd::OnMouseMove(UINT, const CPoint pt)
     m_paneSizes[0] = trackPos;
     UpdateLayout();
 }
-inline void CSplitterWnd::OnLButtonUp(UINT, CPoint) { if (m_bTracking) StopTracking(true); }
-inline void CSplitterWnd::OnCaptureChanged(WindowRef pWnd)
+inline void CSplitterWnd::OnLButtonUp(const UINT flags, const CPoint pt)
 {
-    if (m_bTracking && (pWnd == nullptr || pWnd.Handle() != m_hWnd))
-        FinishTracking(false, false);
+    // Windows can coalesce the final move before delivering the button release.
+    OnMouseMove(flags, pt);
+    FinishTracking(true);
 }
-inline void CSplitterWnd::OnCancelMode() { StopTracking(false); }
+inline void CSplitterWnd::OnCaptureChanged(WindowRef) { FinishTracking(false); }
+inline void CSplitterWnd::OnCancelMode() { FinishTracking(false); }
 inline LRESULT CSplitterWnd::OnNcHitTest(const CPoint point)
 {
     const CWnd* parent = FindAttached(::GetParent(m_hWnd));
@@ -236,7 +235,6 @@ inline bool CSplitterWnd::OnSetCursor(const WindowRef pWnd, const UINT nHitTest,
 // -----------------------------------------------------------------------------
 //  Theme helpers
 // -----------------------------------------------------------------------------
-inline constexpr UINT WM_WDS_TAB_CHANGING = WM_APP + 0x100;
 inline constexpr UINT WM_WDS_TAB_CHANGED = WM_APP + 0x101;
 
 inline COLORREF BlendColor(const COLORREF from, const COLORREF to, double amount)
@@ -251,45 +249,23 @@ inline COLORREF BlendColor(const COLORREF from, const COLORREF to, double amount
 // -----------------------------------------------------------------------------
 //  CToolBar
 // -----------------------------------------------------------------------------
-class CToolBarButton
-{
-public:
-    CToolBarButton(const UINT id, int image, std::wstring text = {})
-        : m_id(id), m_image(image), m_text(std::move(text)) {}
-    CToolBarButton(const UINT id, std::wstring text) : m_id(id), m_text(std::move(text)) {}
-
-    UINT m_id;
-    std::optional<int> m_image;
-    std::wstring m_text;
-};
-
 class CToolBar final : public MessageTarget<CToolBar, CWnd>
 {
 public:
-    ~CToolBar() override
+    void ResetButtons(const SIZE& buttonSize, const int imageSize)
     {
-        if (m_imageList != nullptr) ImageList_Destroy(m_imageList);
-        if (m_disabledImageList != nullptr) ImageList_Destroy(m_disabledImageList);
-    }
+        for (int i = GetButtonCount(); i-- > 0;) SendNativeMessage(TB_DELETEBUTTON, static_cast<WPARAM>(i));
+        m_buttonSize = buttonSize;
+        m_imageSize = imageSize;
 
-    void SetMetrics(const SIZE& buttonSize, const int imageSize)
-    {
-        SetButtonSize(buttonSize);
-        if (m_imageList != nullptr && !::ImageList_RemoveAll(m_imageList))
+        // Detach both lists before resizing or replacing the images.
+        SendNativeMessage(TB_SETIMAGELIST);
+        SendNativeMessage(TB_SETDISABLEDIMAGELIST);
+        for (auto* images : { std::addressof(m_imageList), std::addressof(m_disabledImageList) })
         {
-            ImageList_Destroy(m_imageList);
-            m_imageList = nullptr;
-        }
-        if (m_disabledImageList != nullptr && !::ImageList_RemoveAll(m_disabledImageList))
-        {
-            ImageList_Destroy(m_disabledImageList);
-            m_disabledImageList = nullptr;
-        }
-
-        if (imageSize != m_imageSize)
-        {
-            m_imageSize = imageSize;
-            RecreateImageLists();
+            if (*images && ImageList_SetIconSize(*images, imageSize, imageSize)) continue;
+            *images = ImageList_Create(imageSize, imageSize, ILC_COLOR32, 0, 16);
+            if (*images) ImageList_SetBkColor(*images, CLR_NONE);
         }
     }
     int AddImage(const CBitmap& bmp);
@@ -306,11 +282,6 @@ public:
     }
 
     int GetButtonCount() const { return static_cast<int>(SendNativeMessage(TB_BUTTONCOUNT)); }
-    void ClearButtons()
-    {
-        for (int i = GetButtonCount(); i-- > 0;) SendNativeMessage(TB_DELETEBUTTON, static_cast<WPARAM>(i));
-        m_tips.clear();
-    }
     void AddSeparator()
     {
         TBBUTTON b{};
@@ -318,30 +289,22 @@ public:
         b.iBitmap = MulDiv(m_imageSize, 8, 20);
         SendNativeMessage(TB_INSERTBUTTONW, GetButtonCount(), &b);
     }
-    void AddButton(const CToolBarButton& btn)
+    void AddButton(const UINT id, const int image, const std::wstring& text)
     {
-        TBBUTTON b{};
-        b.iBitmap = btn.m_image.value_or(I_IMAGENONE);
-        b.idCommand = static_cast<int>(btn.m_id);
-        b.fsState = 0;
-        b.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE;
-        b.iString = -1;
-        if (!btn.m_image) b.fsStyle |= BTNS_SHOWTEXT;
-        if (!btn.m_text.empty())
-        {
-            std::wstring wstr = btn.m_text;
-            wstr.push_back(L'\0');
-            const LRESULT idx = SendNativeMessage(TB_ADDSTRINGW, 0, wstr.c_str());
-            b.iString = (idx != -1) ? idx : -1;
-            m_tips[btn.m_id] = btn.m_text;
-        }
-        SendNativeMessage(TB_INSERTBUTTONW, GetButtonCount(), &b);
+        // Associate the text with the button so deleting it also releases the label.
+        TBBUTTON button{};
+        button.iBitmap = image;
+        button.idCommand = static_cast<int>(id);
+        button.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE;
+        if (image == I_IMAGENONE) button.fsStyle |= BTNS_SHOWTEXT;
+        button.iString = text.empty() ? -1 : reinterpret_cast<INT_PTR>(text.c_str());
+        SendNativeMessage(TB_INSERTBUTTONW, GetButtonCount(), &button);
     }
     void SetButtonSize(const SIZE& buttonSize) noexcept { m_buttonSize = buttonSize; }
     void UpdateLayout()
     {
-        SendNativeMessage(TB_SETIMAGELIST, 0, m_imageList);
-        SendNativeMessage(TB_SETDISABLEDIMAGELIST, 0, m_disabledImageList);
+        SendNativeMessage(TB_SETIMAGELIST, 0, m_imageList.Get());
+        SendNativeMessage(TB_SETDISABLEDIMAGELIST, 0, m_disabledImageList.Get());
         SendNativeMessage(TB_SETBITMAPSIZE, 0, MAKELPARAM(m_imageSize, m_imageSize));
         SendNativeMessage(TB_SETBUTTONSIZE, 0, MAKELPARAM(m_buttonSize.cx, m_buttonSize.cy));
         SendNativeMessage(TB_AUTOSIZE);
@@ -407,34 +370,22 @@ public:
 private:
     HBRUSH OnCtlColor(CDC* dc, WindowRef control, UINT type);
     void OnCustomDraw(NMHDR* pNMHDR, LRESULT* pResult) const;
-    void OnGetInfoTip(NMHDR* pNMHDR, LRESULT* pResult)
+    void OnGetInfoTip(NMHDR* pNMHDR, LRESULT* pResult) const
     {
         const auto* tip = reinterpret_cast<LPNMTBGETINFOTIPW>(pNMHDR);
-        tip->pszText[0] = L'\0';
-        if (const auto it = m_tips.find(static_cast<UINT>(tip->iItem)); it != m_tips.end())
-            wcsncpy_s(tip->pszText, tip->cchTextMax, it->second.c_str(), _TRUNCATE);
         *pResult = 0;
+        if (!tip->pszText || tip->cchTextMax <= 0) return;
+        tip->pszText[0] = L'\0';
+        TBBUTTONINFOW info{ .cbSize = sizeof(info), .dwMask = TBIF_TEXT,
+            .pszText = tip->pszText, .cchText = tip->cchTextMax };
+        SendNativeMessage(TB_GETBUTTONINFOW, tip->iItem, &info);
     }
 
-    void RecreateImageLists()
-    {
-        if (m_imageList) ImageList_Destroy(m_imageList);
-        if (m_disabledImageList) ImageList_Destroy(m_disabledImageList);
-        m_imageList = nullptr;
-        m_disabledImageList = nullptr;
-
-        m_imageList = ImageList_Create(m_imageSize, m_imageSize, ILC_COLOR32, 0, 16);
-        if (m_imageList) ImageList_SetBkColor(m_imageList, CLR_NONE);
-
-        m_disabledImageList = ImageList_Create(m_imageSize, m_imageSize, ILC_COLOR32, 0, 16);
-        if (m_disabledImageList) ImageList_SetBkColor(m_disabledImageList, CLR_NONE);
-    }
-
-    HIMAGELIST m_imageList = nullptr;
-    HIMAGELIST m_disabledImageList = nullptr;
+    using ImageList = SmartPointer<HIMAGELIST, decltype(&ImageList_Destroy)>;
+    ImageList m_imageList{ ImageList_Destroy };
+    ImageList m_disabledImageList{ ImageList_Destroy };
     int m_imageSize = 16;
     CSize m_buttonSize{ 23, 22 };
-    std::map<UINT, std::wstring> m_tips;
 };
 
 // -----------------------------------------------------------------------------
@@ -519,21 +470,21 @@ private:
 class CTabControl : public MessageTarget<CTabControl, CWnd>
 {
 public:
-    enum class Location : char { Bottom, Top };
+    enum class Style : char { Bottom, Top, Strip };
 
-    bool Create(const RECT& rect, CWnd* pParentWnd, UINT nID, bool focusTabStrip = false);
-    int AddTab(CWnd* window, std::wstring_view label);
-    bool SelectTab(const int i) { return ActivateTab(i, true); }
-    void SetTabVisible(int i, bool show);
+    bool Create(const RECT& rect, CWnd* parent, UINT id, Style style = Style::Bottom);
+    int AddTab(CWnd* window, std::wstring_view label, bool visible = true);
+    void SelectTab(int index, bool notify = true);
+    void SetTabVisible(int index, bool show);
 
-    void SetLocation(Location loc);
     void OnAppearanceChanged() override { if (IsWindow(m_hWnd)) Invalidate(false); }
     int GetTabCount() const { return static_cast<int>(m_tabs.size()); }
     int GetActiveTab() const { return m_activeTab; }
-    CWnd* GetTabWindow(const int index) const { return index >= 0 && index < GetTabCount() ? m_tabs[index].window : nullptr; }
-    bool IsTabVisible(const int index) const { return index >= 0 && index < GetTabCount() && m_tabs[index].visible; }
-    std::wstring_view GetTabLabel(int index) const;
-    void SetTabLabel(int i, std::wstring_view label);
+    CWnd* GetTabWindow(const int index) const
+    {
+        return index >= 0 && index < GetTabCount() ? m_tabs[index].window : nullptr;
+    }
+    bool IsTabVisible(const int index) const { return std::ranges::contains(m_visibleToLogical, index); }
 
     bool PreprocessMessage(MSG* pMsg) override;
     static std::span<const RouteEntry> Routes();
@@ -552,33 +503,26 @@ protected:
     void OnPaint();
 
 private:
-    struct TabInfo { CWnd* window = nullptr; std::wstring label; bool visible = true; CRect paintedRect; };
+    struct TabInfo { CWnd* window; std::wstring label; CRect paintedRect; };
 
     static bool IsPlainTabTraversal(const MSG& msg);
     static bool IsDarkColor(COLORREF color);
-    int NativeIndexFromLogical(int logical) const;
-    void RebuildNativeTabs();
+    void InsertNativeTab(int native, int logical);
     void UpdateNativePadding();
     void SyncNativeSelection();
-    bool ActivateTab(int i, bool syncNative);
-    void NotifyParentOfTabChange(int activeTab) const;
-    bool ShouldMoveFocusOnTabActivation(int previousActiveTab) const;
+    void ActivateTab(int index, bool notify);
     bool ForwardKeyboardMessageToActiveTab(const MSG& msg);
     bool FocusActiveTabWindow();
-    bool RedirectFocusAwayFromTabControl();
-    bool GetNativeItemRect(int native, CRect& rc) const;
-    CRect TabStripRect() const;
-    void UpdatePaintedTabRects(const CRect& rcStrip, bool bottomTabs, bool labelOnlyTabs);
-    bool UsesLabelOnlyTabs() const;
-    int TabStripHeight() const { return ::ScaleForDpi(22, m_hWnd); }
-    void LayoutPanes();
+    void RedirectFocusAwayFromTabControl();
+    CRect TabStripRect(CRect client) const;
+    void UpdatePaintedTabRects(const CRect& strip);
+    void LayoutActivePane();
 
     std::vector<TabInfo> m_tabs;
     std::vector<int> m_visibleToLogical;
     int m_activeTab = -1;
-    Location m_location = Location::Bottom;
+    Style m_style = Style::Bottom;
     bool m_handledPaintedTabMouseDown = false;
-    bool m_focusTabStrip = false;
 };
 
 // -----------------------------------------------------------------------------
@@ -647,7 +591,6 @@ protected:
 private:
     bool EnsurePageCreated(int i);
     bool ActivatePage(int active);
-    void SyncTabSelection(int active);
     bool ApplyPages(UINT command);
 
     std::vector<std::unique_ptr<CPropertyPage>> m_pages;
@@ -656,6 +599,5 @@ private:
     CRect m_pageRect;
     std::wstring m_caption;
     int m_currentPage = -1;
-    bool m_syncingTabSelection = false;
     bool m_applying = false;
 };

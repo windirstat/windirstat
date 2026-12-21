@@ -676,11 +676,8 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
         return;
     }
 
-    // Remove all existing buttons
-    m_wndToolBar.ClearButtons();
-
-    // Resize buttons and images to match the selected toolbar size
-    m_wndToolBar.SetMetrics(buttonSize, imageSize);
+    // Resize buttons and images to match the selected toolbar size.
+    m_wndToolBar.ResetButtons(buttonSize, imageSize);
 
     using Painter = std::function<void(Gdiplus::Graphics&)>;
     static const auto toolbarButtons = std::to_array<std::tuple<UINT, std::wstring_view, Painter>>({
@@ -730,7 +727,7 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
 
         if (id == ID_WATCHER_LABEL)
         {
-            m_wndToolBar.AddButton(CToolBarButton(id, Localization::Lookup(text) + L":"));
+            m_wndToolBar.AddButton(id, I_IMAGENONE, Localization::Lookup(text) + L":");
             continue;
         }
 
@@ -751,8 +748,7 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
             index = m_wndToolBar.AddImage(bitmap);
         }
 
-        m_wndToolBar.AddButton(CToolBarButton(id, index,
-            text.empty() ? std::wstring{} : Localization::Lookup(text)));
+        m_wndToolBar.AddButton(id, index, Localization::Lookup(text));
     }
 
     // The watcher buttons are contextual and only shown while its tab is active
@@ -1077,10 +1073,8 @@ void CMainFrame::BuildSplitterLayout()
     m_splitter.SetOrientation(layout.orientation);
     m_subSplitter.SetOrientation(layout.subOrientation);
     SetWindowLongPtrW(m_subSplitter.Handle(), GWLP_ID, m_splitter.PaneId(layout.subPane));
-    m_splitter.ClearPaneTracking();
-    m_subSplitter.ClearPaneTracking();
 
-    // Attach each stable view and its visibility action to the owning splitter.
+    // Attach each stable view to its owning splitter.
     const std::array<CWinDirStatPane*, 3> views{ GetFileTabbedView(), GetExtensionView(), GetVisualizationPane() };
     for (const auto [slot, viewType] : std::views::enumerate(layout.views))
     {
@@ -1089,17 +1083,6 @@ void CMainFrame::BuildSplitterLayout()
         const HWND window = views[viewType]->Handle();
         SetParent(window, splitter.Handle());
         SetWindowLongPtrW(window, GWLP_ID, splitter.PaneId(pane));
-        if (viewType == VT_ALLFILES) continue;
-
-        splitter.TrackPane(pane, [this, viewType](const bool visible)
-        {
-            if (viewType == VT_VISUALIZATION) ShowVisualization(visible);
-            else
-            {
-                GetExtensionView()->ShowTypes(visible);
-                COptions::ShowFileTypes = visible;
-            }
-        }, [this] { ApplyPaneVisibility(); });
     }
 }
 
@@ -1112,8 +1095,6 @@ void CMainFrame::RebuildLayout(const bool resetPositions)
     }
 
     BuildSplitterLayout();
-    m_splitter.SetStorage(COptions::MainSplitterPos.Ptr());
-    m_subSplitter.SetStorage(COptions::SubSplitterPos.Ptr());
 
     // The reused splitters may keep their size, so lay out their reassigned panes explicitly.
     UpdateLayout();

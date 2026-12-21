@@ -111,7 +111,7 @@ bool CPropertySheet::SelectPage(const int i)
 {
     if (i < 0 || i >= GetPageCount()) return false;
     if (!ActivatePage(i)) return false;
-    SyncTabSelection(i);
+    m_tab.SelectTab(i, false);
     return true;
 }
 
@@ -161,10 +161,9 @@ bool CPropertySheet::PreprocessMessage(MSG* pMsg)
 
 LRESULT CPropertySheet::OnRequestedPageChanged(const WPARAM wParam, const LPARAM)
 {
-    if (m_syncingTabSelection) return 0;
     const int requestedPage = static_cast<int>(wParam);
     if (const int previous = m_currentPage; !ActivatePage(requestedPage) && previous >= 0)
-        SyncTabSelection(previous);
+        m_tab.SelectTab(previous, false);
     return 0;
 }
 
@@ -238,13 +237,6 @@ bool CPropertySheet::ActivatePage(const int active)
     return true;
 }
 
-void CPropertySheet::SyncTabSelection(const int active)
-{
-    if (m_tab.GetActiveTab() == active) return;
-    const ScopedValue syncing(m_syncingTabSelection, true);
-    m_tab.SelectTab(active);
-}
-
 bool CPropertySheet::ApplyPages(const UINT command)
 {
     if (m_applying) return false;
@@ -310,8 +302,7 @@ bool CPropertySheet::OnInitDialog()
     SetWindowPos(nullptr, 0, 0, rcWin.right - rcWin.left, rcWin.bottom - rcWin.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
     // Tab strip (label-only)
-    m_tab.SetLocation(CTabControl::Location::Top);
-    m_tab.Create(CRect(margin, margin, margin + maxW, margin + tabH), this, 0xCAFE, true);
+    m_tab.Create(CRect(margin, margin, margin + maxW, margin + tabH), this, 0xCAFE, CTabControl::Style::Strip);
     for (const auto& page : m_pages) m_tab.AddTab(nullptr, page->m_title);
 
     // Position pages

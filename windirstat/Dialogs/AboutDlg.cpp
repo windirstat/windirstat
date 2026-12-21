@@ -11,12 +11,10 @@
 
 void CAboutDlg::WdsTabControl::Initialize()
 {
-    SetLocation(Location::Top);
-
     // All tabs share the read-only link and keyboard behavior. The license is left-aligned.
     const auto createText = [this](CRichEditCtrl& ctrl, const DWORD align = ES_CENTER)
     {
-        ctrl.Create(WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE | ES_READONLY | WS_VSCROLL | align,
+        ctrl.Create(WS_CHILD | WS_BORDER | ES_MULTILINE | ES_READONLY | WS_VSCROLL | align,
             CRect(), this, ID_WDS_CONTROL);
         ctrl.SetEventMask(ENM_LINK | ENM_KEYEVENTS);
         ctrl.SetOptions(ECOOP_OR, ECO_READONLY);
@@ -29,7 +27,6 @@ void CAboutDlg::WdsTabControl::Initialize()
     m_tabAbout = AddTab(createText(m_textAbout), IDS_ABOUT_ABOUT);
     m_tabThanks = AddTab(createText(m_textThanks), IDS_ABOUT_THANKS);
     AddTab(createText(m_textLicense, ES_LEFT), IDS_ABOUT_LICENSE);
-    Localization::UpdateTabControl(*this);
 
     // Use monospace font for license page
     m_monoFont.Create(ScaleForDpi(12), FW_DONTCARE, wds::strFontLucidaConsole, OUT_OUTLINE_PRECIS,
@@ -141,7 +138,7 @@ bool CAboutDlg::OnInitDialog()
     auto placeholderTabCtrl = GetDlgItem(IDC_TAB);
     const CRect placeholderRect = GetChildWindowRect(placeholderTabCtrl.Handle());
     placeholderTabCtrl.DestroyWindow();
-    m_tab.Create(placeholderRect, this, IDC_TAB);
+    m_tab.Create(placeholderRect, this, IDC_TAB, CTabControl::Style::Top);
     Localization::UpdateDialogs(*this);
 
     m_layout.AddControl(IDC_CAPTION, 0.5, 0, 0, 0);

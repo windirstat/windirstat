@@ -615,10 +615,11 @@ public:
     GdiObjectSelection(const GdiObjectSelection&) = delete;
     GdiObjectSelection& operator=(const GdiObjectSelection&) = delete;
 
+    explicit operator bool() const noexcept { return m_oldObject && m_oldObject != HGDI_ERROR; }
+
     ~GdiObjectSelection() noexcept
     {
-        if (m_dc != nullptr && m_oldObject != nullptr && m_oldObject != HGDI_ERROR)
-            SelectObject(m_dc, m_oldObject);
+        if (*this) SelectObject(m_dc, m_oldObject);
     }
 
 private:

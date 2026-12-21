@@ -212,7 +212,8 @@ function Save-FailureEvidence {
             continue
         }
         try {
-            Save-Frame ([TestDesktop]::Capture($window)) (Join-Path $Context.Root "window-$($window.ToInt64()).png")
+            $frame = [TestDesktop]::Capture($window, $true)
+            Save-Frame $frame (Join-Path $Context.Root "window-$($window.ToInt64()).png")
         } catch { $Context.Notes.Add("Screenshot unavailable for ${window}: $($_.Exception.Message)") }
     }
 }

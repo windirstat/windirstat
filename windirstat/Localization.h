@@ -52,7 +52,7 @@ public:
 
     static bool IsRightToLeft() noexcept { return m_rightToLeft; }
     static void UpdateMenu(MenuRef menu);
-    static void UpdateTabControl(CTabControl& tab);
+    static std::wstring TabLabel(std::wstring_view name);
     static void UpdateDialogs(const WindowRef& wnd);
     static bool LoadFile(const std::wstring& file);
     static bool LoadResource(LANGID language);

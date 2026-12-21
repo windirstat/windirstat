@@ -495,8 +495,7 @@ function Get-StableFrame {
     param([IntPtr] $Window, [string] $Name = 'render', [switch] $AllowOcclusion)
     $state = @{ Previous = $null }
     Wait-Until {
-        if (-not $AllowOcclusion) { [TestDesktop]::Expose($Window) }
-        $frame = [TestDesktop]::Capture($Window)
+        $frame = [TestDesktop]::Capture($Window, $AllowOcclusion.IsPresent)
         $stable = $state.Previous -and [TestDesktop]::Difference($state.Previous, $frame) -eq 0
         $state.Previous = $frame
         return $stable
