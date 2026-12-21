@@ -304,8 +304,13 @@ static bool WriteReport(const UINT commandId, const std::wstring& path, const bo
             return duplicates && SaveDuplicates(path, duplicates);
         }
         case ID_SAVE_PERMISSIONS:
-            if (quiet) return SavePermissions(path, CFilePermsControl::ScanTree(root));
-            return SavePermissions(path, CFilePermsControl::Get()->GetPermItems());
+        {
+            if (!quiet) return SavePermissions(path, CFilePermsControl::Get()->GetPermItems());
+            const auto rows = CFilePermsControl::ScanTree(root);
+            const auto items = rows | std::views::transform(&std::unique_ptr<CItemPerm>::get)
+                | std::ranges::to<std::vector>();
+            return SavePermissions(path, items);
+        }
         default:
             return false;
     }
@@ -316,11 +321,11 @@ void CWinDirStatModel::OnSaveReport(const UINT commandId) const
     const auto path = ChooseReportPath(CLSID_FileSaveDialog);
     if (!path) return;
     bool saved = false;
-    CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
+    const auto result = CProgressDlg(0, CProgressDlg::Flags::NoCancel, GetMainWindow(), [&](CProgressDlg*)
     {
         saved = WriteReport(commandId, *path, false);
     }).ShowModal();
-    if (!saved) DisplayError(*path + L"\n\n" + TranslateError(ERROR_WRITE_FAULT));
+    if (result == IDOK && !saved) DisplayError(*path + L"\n\n" + TranslateError(ERROR_WRITE_FAULT));
 }
 
 void CWinDirStatModel::OnLoadResults()
@@ -755,16 +760,7 @@ void CWinDirStatModel::OnExecuteDism()
 
 void CWinDirStatModel::OnUpdateUserDefinedCleanup(CCmdUI* pCmdUI)
 {
-    const UINT i = pCmdUI->m_nID - ID_USERDEFINEDCLEANUP0;
-    if (!IsScanSettled() || i >= COptions::UserDefinedCleanups.size()) return pCmdUI->Enable(false);
-
-    const auto& items = GetSelectedItemsView();
-    auto& udc = COptions::UserDefinedCleanups[i];
-    const bool allowControl = (FileTreeHasFocus() || DupeListHasFocus() || TopListHasFocus()) &&
-        udc.Enabled && !items.empty() && std::ranges::all_of(items,
-            [&](const auto& item) { return UserDefinedCleanupWorksForItem(&udc, item); });
-
-    pCmdUI->Enable(allowControl);
+    pCmdUI->Enable(CanRunUserDefinedCleanup(pCmdUI->m_nID - ID_USERDEFINEDCLEANUP0));
 }
 
 void CWinDirStatModel::OnUserDefinedCleanup(const UINT id)
@@ -774,20 +770,14 @@ void CWinDirStatModel::OnUserDefinedCleanup(const UINT id)
 
 void CWinDirStatModel::RunUserDefinedCleanup(const size_t index)
 {
-    if (!IsScanSettled() || index >= COptions::UserDefinedCleanups.size() ||
-        !COptions::UserDefinedCleanups[index].Enabled) return;
+    if (!CanRunUserDefinedCleanup(index)) return;
 
-    USERDEFINEDCLEANUP* udc = &COptions::UserDefinedCleanups[index];
-    const auto & items = GetAllSelected();
-    const bool worksForAll = std::ranges::all_of(items,
-        [&](const auto& item) { return UserDefinedCleanupWorksForItem(udc, item); });
-    assert(worksForAll);
-
+    auto* udc = &COptions::UserDefinedCleanups[index];
+    const auto items = GetAllSelected();
     std::wstring detail = udc->Title.Obj();
     if (udc->RecurseIntoSubdirectories)
         detail = std::format(L"{}; {}", detail, GetLocalizedMenuText(IDS_PAGE_CLEANUPS_RECURSE));
-    if (items.empty() || !worksForAll ||
-        !ConfirmOperation(IDS_USER_DEFINED_CLEANUP, udc->AskForConfirmation, items, detail)) return;
+    if (!ConfirmOperation(IDS_USER_DEFINED_CLEANUP, udc->AskForConfirmation, items, detail)) return;
 
     std::vector<CItem*> refreshQueue;
     for (const auto & item : items)
@@ -1559,7 +1549,9 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         // Export partial results too, but return failure for an incomplete scan.
         if (const auto& report = CDirStatApp::Get()->GetReportCommand(); report.IsExport())
         {
-            const bool saved = WriteReport(report.id, report.path, true);
+            bool saved = false;
+            try { saved = WriteReport(report.id, report.path, true); }
+            catch (...) { ExitProcess(1); }
             ExitProcess(saved && !GetRootItem()->IsTypeOrFlag(ITF_SCANERROR) ? 0 : 1);
         }
 

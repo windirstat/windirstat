@@ -62,11 +62,25 @@ bool CProgressDlg::OnInitDialog()
 
 void CProgressDlg::StartWorkerThread()
 {
-    m_workerThread = std::jthread([this]
+    try
     {
-        m_task(this);
+        m_workerThread = std::jthread([this]
+        {
+            try { m_task(this); }
+            catch (const std::bad_alloc&) { m_error = ERROR_NOT_ENOUGH_MEMORY; }
+            catch (...) { m_error = ERROR_GEN_FAILURE; }
+
+            // The timer also observes completion if the message queue is full.
+            m_workerComplete = true;
+            PostMessage(WM_WORKER_COMPLETE);
+        });
+    }
+    catch (...)
+    {
+        m_error = ERROR_NO_SYSTEM_RESOURCES;
+        m_workerComplete = true;
         PostMessage(WM_WORKER_COMPLETE);
-    });
+    }
 }
 
 void CProgressDlg::Queue(const ULONGLONG estimate)
@@ -131,24 +145,26 @@ void CProgressDlg::UpdateDisplay()
 
 void CProgressDlg::OnTimer(const UINT_PTR nIDEvent)
 {
-    if (nIDEvent == TIMER_ID) UpdateDisplay();
+    if (nIDEvent == TIMER_ID)
+    {
+        if (m_workerComplete) return OnWorkerComplete();
+        UpdateDisplay();
+    }
     CallDefaultHandler();
 }
 
 void CProgressDlg::OnCancel()
 {
-    if (HasFlag(Flags::NoCancel)) return;
+    if (HasFlag(Flags::NoCancel) || m_cancelRequested.exchange(true)) return;
 
     // Disable further requests before pumping messages while the worker exits.
     CWaitCursor wait;
-    m_cancelRequested = true;
     m_cancelButton.EnableWindow(false);
 
     if (m_workerThread.joinable())
     {
         WaitForHandleWithUiUpdates(m_workerThread.native_handle());
         m_workerThread.join();
-        m_workerThread = {};
     }
 
     if (!m_closed) return CDialog::OnCancel();
@@ -158,12 +174,13 @@ void CProgressDlg::OnCancel()
 void CProgressDlg::OnWorkerComplete()
 {
     // Cancellation pumps messages while waiting for the worker and closes the dialog itself.
-    if (m_cancelRequested) return;
-    UpdateDisplay();
+    if (m_cancelRequested || !m_workerComplete.exchange(false)) return;
+    if (m_workerThread.joinable()) m_workerThread.join();
+    if (!m_error) UpdateDisplay();
 
     // A modeless dialog can take on work that arrived after its task ended
-    if (!m_closed) return CDialog::OnOK();
-    if (m_again && m_again()) return StartWorkerThread();
+    if (!m_closed) return CloseModal(m_error ? -1 : IDOK);
+    if (!m_error && m_again && m_again()) return StartWorkerThread();
     CloseModeless();
 }
 
@@ -171,10 +188,10 @@ void CProgressDlg::CloseModeless()
 {
     if (m_hWnd == nullptr) return;
     DestroyWindow();
-    m_closed();
+    m_closed(m_error);
 }
 
-bool CProgressDlg::ShowModeless(std::function<bool()> again, std::function<void()> closed)
+bool CProgressDlg::ShowModeless(std::function<bool()> again, std::function<void(DWORD)> closed)
 {
     m_again = std::move(again);
     m_closed = std::move(closed);
@@ -185,13 +202,13 @@ INT_PTR CProgressDlg::ShowModal()
 {
     const INT_PTR result = CDialog::ShowModal();
 
-    // Clean up worker thread if still running
-    if (m_workerThread.joinable())
+    // Read the worker result only after joining, including cancellation and dialog creation failure.
+    if (m_workerThread.joinable()) m_workerThread.join();
+    if (m_error || result == -1)
     {
-        m_workerThread.join();
-        m_workerThread = {};
+        DisplayError(TranslateError(m_error ? m_error : ERROR_GEN_FAILURE));
+        return -1;
     }
-
     return result;
 }
 

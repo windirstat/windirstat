@@ -78,10 +78,37 @@ function Test-QueuedDeletion {
     $removed = Join-Path $root 'bulk'
     $queued = Join-Path $root 'queued'
     New-EmptyTestFiles $removed 30000
-    New-TestFile (Join-Path $queued 'later.bin') 64 | Out-Null
-    $app = Start-TestApp @($root) -Settings @{ Options = @{ ShowMicrosoftProgress = 0 } }
+    $file = New-TestFile (Join-Path $queued 'later.bin') 64
+    $app = Start-TestApp @($root) -Settings @{
+        Options = @{ ShowMicrosoftProgress = 0 }
+        Cleanups = @{ Count = 1 }
+        'Cleanups\UserDefinedCleanup00' = @{ Enable = 1; WorksForDirectories = 1; WorksForFiles = 1; Title = 'Action' }
+    }
     $list = Get-AppList $app -AllFiles
+
+    # Dynamic cleanups are dispatched by menu position, without a command ID.
+    $menu = Find-MenuCommand ([TestDesktop]::GetMenu($app.Window)) (Get-ResourceId 'ID_CLEANUP_EMPTY_BIN')
+    $cleanupEnabled = {
+        [void][TestDesktop]::Message($app.Window, 0x0117, $menu.ToInt64(), 0)
+        for ($i = 0; $i -lt [TestDesktop]::GetMenuItemCount($menu); ++$i) {
+            $sub = [TestDesktop]::GetSubMenu($menu, $i)
+            if ($sub -ne [IntPtr]::Zero -and [TestDesktop]::GetMenuItemID($sub, 0) -eq 0) {
+                $enabled = ([TestDesktop]::GetMenuState($sub, 0, 0x0400) -band 3) -eq 0
+                $parent = ([TestDesktop]::GetMenuState($menu, $i, 0x0400) -band 3) -eq 0
+                Assert-Equal $parent $enabled 'The cleanup submenu matches its only action'
+                return $enabled
+            }
+        }
+        throw 'The configured cleanup is missing'
+    }
+    Invoke-AppCommand $app 'ID_VIEW_LARGEST_FILES'
+    Select-AppRows $app (Get-AppList $app) $file
+    Assert-True (& $cleanupEnabled) 'Largest Files allows the configured file cleanup'
+
+    Invoke-AppCommand $app 'ID_VIEW_ALL_FILES'
     Select-AppRows $app $list 'bulk'
+    $queuedRow = Find-AppRow $list 'queued'
+    Assert-True (& $cleanupEnabled) 'The folder accepts the configured cleanup'
 
     # The scanned item count is the total from the first reading; nothing is discovered beforehand. The progress
     # leaves keyboard focus with the main window, where further deletions can be selected.
@@ -92,6 +119,8 @@ function Test-QueuedDeletion {
         Assert-True ([TestDesktop]::GetForegroundWindow() -eq $app.Window) `
             'The deletion progress leaves the main window active'
     }
+    Assert-True (-not (Get-AppCommandState $app 'ID_REFRESH_ALL').Enabled) 'Other operations wait for the deletion'
+    Assert-True (-not (Get-AppCommandState $app 'ID_VIEW_SHOWFILETYPES').Enabled) 'Pane toggles wait for the deletion'
     $bar = [TestDesktop]::GetDlgItem($dialog, (Get-ResourceId 'IDC_PROGRESS_BAR'))
     $message = [TestDesktop]::GetDlgItem($dialog, (Get-ResourceId 'IDC_PROGRESS_MESSAGE'))
     $reading = Wait-Until {
@@ -101,19 +130,18 @@ function Test-QueuedDeletion {
         if ($text -match '% \([\d,]+ / (?<total>[\d,]+)\)$' -and [long]($Matches.total -replace ',') -gt 30000 -and
             [TestDesktop]::Message($bar, 0x0408).ToInt32() -in 1..99) { $text }
     } 'Deletion counts down the scanned items and advances the progress bar'
-    Write-TestNote "Observed deletion progress: $reading"
 
     # Only further deletions are allowed meanwhile; one joins the running deletion and grows its total
     $total = [long]($reading -replace '.*/ ([\d,]+)\)$', '$1' -replace ',')
-    Assert-True (-not (Get-AppCommandState $app 'ID_REFRESH_ALL').Enabled) 'Other operations wait for the deletion'
-    Assert-True (-not (Get-AppCommandState $app 'ID_VIEW_SHOWFILETYPES').Enabled) 'Pane toggles wait for the deletion'
-    Select-AppRows $app $list @('queued')
+    Assert-True ([NativeListViewHelper]::SelectItems($list, [int[]]$queuedRow)) 'Select the next folder during deletion'
+    Assert-True (-not (& $cleanupEnabled)) 'User-defined cleanups wait for the deletion'
     Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
     $joined = Wait-Until {
         if (-not [TestDesktop]::IsWindow($dialog)) { throw 'Deletion finished before the queued folder joined it.' }
         $text = [TestDesktop]::ControlText($message)
         if ($text -match '/ (?<total>[\d,]+)\)$' -and [long]($Matches.total -replace ',') -gt $total) { $text }
     } 'A deletion queued meanwhile joins the running one'
+    Write-TestNote "Observed deletion progress: $reading"
     Write-TestNote "Observed queued deletion progress: $joined"
     Wait-AppIdle $app
     Assert-True (-not [IO.Directory]::Exists($removed) -and -not [IO.Directory]::Exists($queued)) `
@@ -264,11 +292,12 @@ function Test-DeletionPromptRace {
 
     # Confirm deleting the large folder, then ask to delete its subfolder while that deletion runs
     Select-AppRows $app $list @('slow')
+    $childRow = Find-AppRow $list 'child'
     Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
     Close-AppDialog (Wait-Until { Get-AppDialog $app 'IDC_MESSAGE_LISTVIEW' } 'The deletion asks for confirmation') `
         -ButtonName 'Yes'
     $progress = Wait-Until { Get-AppDialog $app 'IDC_PROGRESS_BAR' } 'The deletion runs'
-    Select-AppRows $app $list @('child')
+    Assert-True ([NativeListViewHelper]::SelectItems($list, [int[]]$childRow)) 'Select the child during deletion'
     Invoke-AppCommand $app 'ID_CLEANUP_DELETE'
     $prompt = Wait-Until { Get-AppDialog $app 'IDC_MESSAGE_LISTVIEW' } 'The second deletion asks for confirmation'
     Assert-True ([TestDesktop]::IsWindow($progress)) 'The first deletion still runs while the second is confirmed'

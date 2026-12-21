@@ -35,8 +35,8 @@ public:
 
     INT_PTR ShowModal() override;
     // The task can show the initially hidden dialog. On completion the UI thread calls again
-    // to check for more work, then calls closed after the window has been destroyed.
-    bool ShowModeless(std::function<bool()> again, std::function<void()> closed);
+    // to check for more work on success, then reports the result after destroying the window.
+    bool ShowModeless(std::function<bool()> again, std::function<void(DWORD)> closed);
 
     // Methods for task lambda to interact with the dialog
     bool IsCancelled() const noexcept { return m_cancelRequested.load(); }
@@ -83,7 +83,9 @@ private:
     ULONGLONG m_queued = 0;
     const Flags m_flags = Flags::None;
     std::function<bool()> m_again;
-    std::function<void()> m_closed;
+    std::function<void(DWORD)> m_closed;
+    std::atomic<bool> m_workerComplete = false;
+    DWORD m_error = ERROR_SUCCESS;
 
     // Destroy the worker before the state accessed by its task.
     std::jthread m_workerThread;
@@ -98,7 +100,6 @@ inline std::span<const RouteEntry> CProgressDlg::Routes()
     {
         Route::Window<&OnTimer>(WM_TIMER),
         Route::Window<&OnWorkerComplete>(WM_WORKER_COMPLETE),
-        Route::Control<&OnCancel>(BN_CLICKED, IDCANCEL),
     };
     return entries;
 }

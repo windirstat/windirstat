@@ -147,6 +147,7 @@ void CFileSearchControl::ProcessSearch(CItem* item, SearchCriteria criteria)
         totals = CItemSearch::CalculateTotals(matchedItems, [pdlg] { return pdlg->IsCancelled(); });
 
     }).ShowModal();
+    if (result == -1) return;
     m_criteria = std::move(criteria);
     m_rootItem->SetLimitExceeded(limitExceeded || result == IDCANCEL);
 

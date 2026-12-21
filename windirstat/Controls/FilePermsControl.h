@@ -21,8 +21,10 @@ public:
     bool StartScan();
     std::vector<const CItemPerm*> GetPermItems() const;
 
+    using Rows = std::vector<std::unique_ptr<CItemPerm>>;
+
     // Headless parallel scan of the whole tree; used by the silent command-line export
-    static std::vector<CItemPerm*> ScanTree(const CItem* docRoot);
+    static Rows ScanTree(const CItem* docRoot);
 
 protected:
     inline static CFilePermsControl* m_singleton = nullptr;
@@ -30,10 +32,10 @@ protected:
     // Collect filesystem items for the permissions scan
     static std::vector<const CItem*> BuildScanList(const CItem* docRoot);
     // Scan items in parallel, reporting completion via onItemDone and honoring cancelled
-    static std::vector<CItemPerm*> ScanItems(const std::vector<const CItem*>& items,
+    static Rows ScanItems(const std::vector<const CItem*>& items,
         const std::function<bool()>& cancelled, const std::function<void()>& onItemDone);
     // Read one item's DACL and build a row per qualifying ACE; safe to call from worker threads
-    static std::vector<CItemPerm*> ScanItem(const CItem* item, const std::optional<std::wregex>& excludeRegex);
+    static Rows ScanItem(const CItem* item, const std::optional<std::wregex>& excludeRegex);
 
 public:
     static std::span<const RouteEntry> Routes();

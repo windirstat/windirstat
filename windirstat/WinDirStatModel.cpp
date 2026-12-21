@@ -287,16 +287,23 @@ void CWinDirStatModel::UnlinkRoot()
     });
 }
 
-// Determines whether a UDC works for a given item.
-//
-bool CWinDirStatModel::UserDefinedCleanupWorksForItem(const USERDEFINEDCLEANUP* udc, const CItem* item) const
+bool CWinDirStatModel::CanRunUserDefinedCleanup(const size_t index)
 {
-    // Restrict command-based cleanups to items addressable by filesystem APIs
-    return item != nullptr && item->SupportsFilesystemApis() && (
-        (item->IsTypeOrFlag(IT_DRIVE) && udc->WorksForDrives.Obj()) ||
-        (item->IsTypeOrFlag(IT_DIRECTORY) && udc->WorksForDirectories.Obj()) ||
-        (item->IsTypeOrFlag(IT_FILE) && udc->WorksForFiles.Obj()) ||
-        (item->HasUncPath() && udc->WorksForUncPaths.Obj()));
+    // Positional menu commands bypass the frame's accelerator and deletion checks.
+    if (IsDeleting() || !IsScanSettled() || index >= COptions::UserDefinedCleanups.size() ||
+        !(FileTreeHasFocus() || DupeListHasFocus() || TopListHasFocus())) return false;
+
+    const auto& cleanup = COptions::UserDefinedCleanups[index];
+    const auto items = GetSelectedItemsView();
+    return cleanup.Enabled.Obj() && !items.empty() && std::ranges::all_of(items, [&](const CItem* item)
+    {
+        // Restrict command-based cleanups to items addressable by filesystem APIs.
+        return item && item->SupportsFilesystemApis() && (
+            (item->IsTypeOrFlag(IT_DRIVE) && cleanup.WorksForDrives.Obj()) ||
+            (item->IsTypeOrFlag(IT_DIRECTORY) && cleanup.WorksForDirectories.Obj()) ||
+            (item->IsTypeOrFlag(IT_FILE) && cleanup.WorksForFiles.Obj()) ||
+            (item->HasUncPath() && cleanup.WorksForUncPaths.Obj()));
+    });
 }
 
 bool CWinDirStatModel::TryOpenFileInExplorer(const CItem* item, const std::wstring& verb)
@@ -446,6 +453,24 @@ static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool s
         return finder->GetResult().outcome == ScanOutcome::Complete;
     };
 
+    // Exceptions escaping a parallel algorithm terminate the process. Stop the walk and propagate the first
+    // failure to the progress dialog once all parallel visits have returned.
+    std::atomic<bool> failed = false;
+    std::exception_ptr failure;
+    const auto stopped = [&] { return progress.IsCancelled() || failed; };
+    const auto visitParallel = [&](const auto& entries, const auto& action)
+    {
+        std::for_each(std::execution::par, entries.begin(), entries.end(), [&](const auto& entry)
+        {
+            if (stopped()) return;
+            try { action(entry); }
+            catch (...)
+            {
+                if (!failed.exchange(true)) failure = std::current_exception();
+            }
+        });
+    };
+
     // Walk model children only. Permanent deletion removes entries by handle, as the kernel removes a directory only
     // after its last entry. The shell takes files, links and whole folders instead, and also takes what this process
     // was denied, which it can elevate. The walk reports whether the shell covers an entry left on disk.
@@ -453,7 +478,7 @@ static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool s
     const auto visit = [&](this const auto& self, CItem* item, const std::wstring& path, const bool keep,
         const bool selected) -> bool
     {
-        if (progress.IsCancelled()) return false;
+        if (stopped()) return false;
         const bool directory = item->IsTypeOrFlag(IT_DIRECTORY);
         const bool mtp = item->IsTypeOrFlag(ITF_MTP);
         const bool descend = directory && !item->IsTypeOrFlag(ITRP_SYMLINK, ITRP_MOUNT, ITRP_JUNCTION);
@@ -520,9 +545,9 @@ static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool s
             };
             const auto& children = item->GetChildren();
             if (shell) std::ranges::for_each(children, child);
-            else std::for_each(std::execution::par, children.begin(), children.end(), child);
+            else visitParallel(children, child);
         }
-        if (progress.IsCancelled()) return false;
+        if (stopped()) return false;
 
         // The shell takes files and recycled links as they are, and a folder only when whole
         if (shell)
@@ -544,7 +569,7 @@ static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool s
     const auto together = [&](const CItem* a, const CItem* b) { return parallel(a) && parallel(b); };
     for (const auto run : roots | std::views::chunk_by(together))
     {
-        if (progress.IsCancelled()) break;
+        if (stopped()) break;
         if (!parallel(run.front()))
         {
             CItem* item = run.front();
@@ -553,12 +578,13 @@ static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool s
         }
         constexpr size_t maxWorkers = 4;
         const auto chunks = run | std::views::chunk((run.size() + maxWorkers - 1) / maxWorkers);
-        std::for_each(std::execution::par, chunks.begin(), chunks.end(), [&](const auto chunk)
+        visitParallel(chunks, [&](const auto chunk)
         {
             for (auto* file : chunk) visit(file, file->GetPathLong(), false, true);
         });
     }
 
+    if (failure) std::rethrow_exception(failure);
     if (progress.IsCancelled()) return HRESULT_FROM_WIN32(ERROR_CANCELLED);
 
     // The shell needs only the outermost covered entries, once each, and reaches the rest inside them
@@ -673,7 +699,7 @@ void CWinDirStatModel::OnCleanupDelete(const UINT id)
         // Run batches queued after the worker found its queue empty
         const std::scoped_lock lock(m_deletionMutex);
         return !m_deletions.empty() && !m_deletionAborted;
-    }, [this] { FinishDeletions(); })) FinishDeletions();
+    }, [this](const DWORD error) { FinishDeletions(error); })) FinishDeletions(ERROR_GEN_FAILURE);
 }
 
 void CWinDirStatModel::RunDeletions(CProgressDlg& progress)
@@ -732,7 +758,7 @@ void CWinDirStatModel::RunDeletions(CProgressDlg& progress)
     }
 }
 
-void CWinDirStatModel::FinishDeletions()
+void CWinDirStatModel::FinishDeletions(const DWORD workerError)
 {
     // Drop what a cancellation left queued, then refresh what the deletions changed now that none read the tree.
     // While a deletion prompt is open, the results wait for the deletion it may start.
@@ -741,6 +767,14 @@ void CWinDirStatModel::FinishDeletions()
     {
         const std::scoped_lock lock(m_deletionMutex);
         m_deletions.clear();
+
+        // A failed worker can leave a partially processed batch with no record of the affected branches.
+        if (workerError && !m_deletionAbandoned)
+        {
+            if (HasRootItem()) m_deletionRefresh = { GetRootItem() };
+            if (!m_deletionErrors.empty()) m_deletionErrors += L'\n';
+            m_deletionErrors += TranslateError(workerError);
+        }
         if (!m_deletionConfirming)
         {
             refresh = std::exchange(m_deletionRefresh, {});

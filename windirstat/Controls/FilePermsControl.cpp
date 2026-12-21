@@ -27,13 +27,13 @@ void CFilePermsControl::OnDestroy()
     CWdsListControl::OnDestroy();
 }
 
-std::vector<CItemPerm*> CFilePermsControl::ScanItem(const CItem* item, const std::optional<std::wregex>& excludeRegex)
+CFilePermsControl::Rows CFilePermsControl::ScanItem(const CItem* item, const std::optional<std::wregex>& excludeRegex)
 {
     static GENERIC_MAPPING fileMapping =
         { FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_GENERIC_EXECUTE, FILE_ALL_ACCESS };
 
     // Fetch the discretionary access control list for this item
-    std::vector<CItemPerm*> rows;
+    Rows rows;
     SmartPointer sd(LocalFree, static_cast<PSECURITY_DESCRIPTOR>(nullptr));
     PACL dacl = nullptr;
     if (GetNamedSecurityInfo(item->GetPathLong().c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
@@ -69,7 +69,7 @@ std::vector<CItemPerm*> CFilePermsControl::ScanItem(const CItem* item, const std
             if (const auto pos = path.find_last_not_of(L'\\'); pos != std::wstring::npos) path.erase(pos + 1);
             snapshot = std::make_shared<const CItemPerm::Snapshot>(std::move(path), item->GetAttributes());
         }
-        rows.push_back(new CItemPerm(snapshot, std::move(account), mask,
+        rows.push_back(std::make_unique<CItemPerm>(snapshot, std::move(account), mask,
             header->AceType == ACCESS_DENIED_ACE_TYPE, header->AceFlags, inheritanceDisabled));
     }
     return rows;
@@ -91,7 +91,7 @@ std::vector<const CItem*> CFilePermsControl::BuildScanList(const CItem* docRoot)
     return items;
 }
 
-std::vector<CItemPerm*> CFilePermsControl::ScanItems(const std::vector<const CItem*>& items,
+CFilePermsControl::Rows CFilePermsControl::ScanItems(const std::vector<const CItem*>& items,
     const std::function<bool()>& cancelled, const std::function<void()>& onItemDone)
 {
     if (items.empty()) return {};
@@ -105,7 +105,8 @@ std::vector<CItemPerm*> CFilePermsControl::ScanItems(const std::vector<const CIt
     }
 
     // Workers append batches under the results mutex and join before the result vector is returned.
-    std::vector<CItemPerm*> results;
+    Rows results;
+    std::exception_ptr failure;
     {
         std::atomic<size_t> cursor = 0;
         std::mutex resultsMutex;
@@ -117,24 +118,35 @@ std::vector<CItemPerm*> CFilePermsControl::ScanItems(const std::vector<const CIt
         {
             workers.emplace_back([&]
             {
-                for (;;)
+                try
                 {
-                    const size_t i = cursor.fetch_add(1);
-                    if (i >= items.size() || cancelled()) break;
-                    if (auto rows = ScanItem(items[i], excludeRegex); !rows.empty())
+                    for (;;)
                     {
-                        std::scoped_lock lock(resultsMutex);
-                        results.append_range(rows);
+                        const size_t i = cursor.fetch_add(1);
+                        if (i >= items.size() || cancelled()) break;
+                        if (auto rows = ScanItem(items[i], excludeRegex); !rows.empty())
+                        {
+                            std::scoped_lock lock(resultsMutex);
+                            results.append_range(std::views::as_rvalue(rows));
+                        }
+                        onItemDone();
                     }
-                    onItemDone();
+                }
+                catch (...)
+                {
+                    // Stop assigning work and propagate the failure once all permission readers have exited.
+                    cursor = items.size();
+                    std::scoped_lock lock(resultsMutex);
+                    if (!failure) failure = std::current_exception();
                 }
             });
         }
     }
+    if (failure) std::rethrow_exception(failure);
     return results;
 }
 
-std::vector<CItemPerm*> CFilePermsControl::ScanTree(const CItem* docRoot)
+CFilePermsControl::Rows CFilePermsControl::ScanTree(const CItem* docRoot)
 {
     return ScanItems(BuildScanList(docRoot), [] { return false; }, [] {});
 }
@@ -149,26 +161,27 @@ bool CFilePermsControl::StartScan()
     const auto items = BuildScanList(model->GetRootItem());
 
     // Scan in parallel under a modal progress dialog so large trees show progress
-    std::vector<CItemPerm*> rows;
+    Rows rows;
     CProgressDlg progress(items.size(), CProgressDlg::Flags::None, CMainFrame::Get(), [&](CProgressDlg* pdlg)
     {
         rows = ScanItems(items, [pdlg] { return pdlg->IsCancelled(); }, [pdlg] { pdlg->Increment(); });
     });
-    progress.ShowModal();
 
-    // A cancelled scan leaves the permissions tab hidden.
-    if (progress.IsCancelled())
-    {
-        for (const auto* r : rows) delete r;
-        return false;
-    }
+    // A cancelled or failed scan leaves the permissions tab hidden.
+    if (progress.ShowModal() != IDOK) return false;
 
-    // Empty results still count as a completed scan.
+    // Transfer completed rows to the list only after a successful scan.
     if (rows.empty()) return true;
-    for (auto* row : rows) row->SetVisible(this, true);
-    const std::vector<CWdsListItem*> listItems(std::from_range, rows);
+    std::vector<CWdsListItem*> listItems;
+    listItems.reserve(rows.size());
+    for (auto& row : rows)
+    {
+        row->SetVisible(this, true);
+        listItems.push_back(row.get());
+    }
     const ScopedRedrawPause lock(this);
     InsertListItem(GetItemCount(), listItems);
+    for (auto& row : rows) (void)row.release();
     SortItems();
     return true;
 }

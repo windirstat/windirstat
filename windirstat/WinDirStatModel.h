@@ -108,7 +108,7 @@ public:
     const std::unordered_set<std::wstring>& GetHighlightExtensions() const { return m_highlightExtensions; }
 
     void UnlinkRoot();
-    bool UserDefinedCleanupWorksForItem(const USERDEFINEDCLEANUP* udc, const CItem* item) const;
+    bool CanRunUserDefinedCleanup(size_t index);
     void RunUserDefinedCleanup(size_t index);
     void StartScanningEngine(std::vector<CItem*> items);
     enum StopReason : uint8_t { Default, Stop, Failed, Abort };
@@ -165,7 +165,7 @@ private:
         std::vector<CItem*> items;
     };
     void RunDeletions(CProgressDlg& progress);
-    void FinishDeletions();
+    void FinishDeletions(DWORD workerError = ERROR_SUCCESS);
     std::mutex m_deletionMutex;
     std::deque<DeletionBatch> m_deletions;
     std::vector<CItem*> m_deletionRefresh;

@@ -43,7 +43,7 @@ void CMainFrame::OnInitMenuPopup(MenuRef pPopupMenu, UINT, const bool bSysMenu)
                 Localization::Lookup(IDS_PROGRESS).c_str());
         }
 
-        pPopupMenu.SetItemEnabled(explorerMenuPos, true);
+        pPopupMenu.SetItemEnabled(explorerMenuPos, !CWinDirStatModel::Get()->IsDeleting());
     }
 
     // If the menu being opened is a placeholder, populate it
@@ -139,10 +139,6 @@ std::pair<MenuRef,int> CMainFrame::LocateNamedMenu(MenuRef menu, const std::wstr
 
 void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader)
 {
-    CWinDirStatModel* model = CWinDirStatModel::Get();
-    const auto& items = model->GetAllSelected();
-    const bool scanReady = model->IsScanSettled();
-
     // locate compress menu
     auto [compressMenu, compressMenuPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_COMPRESS_MENU), false);
     if (compressMenu && compressMenuPos >= 0)
@@ -173,26 +169,25 @@ void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader)
         .dwMenuData = reinterpret_cast<ULONG_PTR>(&UdcMenuTag) };
     ::SetMenuInfo(customMenu.Handle(), &customMenuInfo);
 
-    for (auto&& [iCurrent, udc] : std::views::enumerate(COptions::UserDefinedCleanups))
+    auto* model = CWinDirStatModel::Get();
+    bool anyCleanup = false;
+    for (const auto& [iCurrent, udc] : std::views::enumerate(COptions::UserDefinedCleanups))
     {
         if (!udc.Enabled) continue;
 
         const std::wstring string = iCurrent < USERDEFINEDCLEANUPACCELERATORCOUNT ?
             Localization::Format(IDS_UDCsCTRLd, udc.Title.Obj(), iCurrent) : udc.Title.Obj();
 
-        const bool udcValid = scanReady && GetLogicalFocus() == LF_FILETREE && !items.empty() &&
-            std::ranges::all_of(items,
-                [&](const auto& item) { return model->UserDefinedCleanupWorksForItem(&udc, item); });
-
+        const bool enabled = model->CanRunUserDefinedCleanup(iCurrent);
+        anyCleanup |= enabled;
         const int position = customMenu.GetItemCount();
         customMenu.Append(MF_STRING, 0, string);
         MENUITEMINFOW itemInfo{ .cbSize = sizeof(itemInfo), .fMask = MIIM_DATA, .dwItemData = static_cast<ULONG_PTR>(iCurrent) };
         customMenu.SetItemInfo(position, &itemInfo);
-        customMenu.SetItemEnabled(position, udcValid);
+        customMenu.SetItemEnabled(position, enabled);
     }
 
-    // conditionally disable menu if empty
-    menu.SetItemEnabled(customMenuPos, customMenu.GetItemCount() > 0 && scanReady);
+    menu.SetItemEnabled(customMenuPos, anyCleanup);
 }
 
 LRESULT CMainFrame::OnMenuCommand(const WPARAM position, const LPARAM menuHandle)
@@ -221,9 +216,7 @@ void CMainFrame::OnAdvancedShadowCopy(const UINT nID)
     {
         success = CreateShadowCopy(drive);
     });
-    dlg.ShowModal();
-
-    if (!success)
+    if (dlg.ShowModal() == IDOK && !success)
     {
         const std::wstring msg = Localization::Format(IDS_SHADOW_COPY_FAILED, GetDrive(drive));
         ShowMessageBox(*this, msg, wds::strWinDirStat, MB_ICONERROR | MB_OK);

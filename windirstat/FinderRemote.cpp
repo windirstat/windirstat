@@ -852,7 +852,7 @@ bool FinderRemote::PrepareRefresh(std::vector<CItem*>& items, std::unordered_set
             }
         }
     }).ShowModal();
-    if (result == IDCANCEL) return false;
+    if (result != IDOK) return false;
 
     // Prune the highest vanished prefix and clear its old contribution before workers publish new timestamps.
     for (auto*& item : items) if (remote(item))
