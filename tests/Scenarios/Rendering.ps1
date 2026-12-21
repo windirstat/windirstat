@@ -79,6 +79,16 @@ function Test-RepaintContract {
     [TestDesktop]::Position($app.Window, $rect[0], $rect[1], $rect[2] - $rect[0], $rect[3] - $rect[1])
     Assert-FrameEqual $baseline (Get-StableFrame $graph) `
         'A resize round trip rebuilds an equivalent graph instead of retaining stale geometry' 'resize'
+
+    if ($Case.Command -like 'ID_VIEW_TREEMAP_*') {
+        Select-AppRows $app $app.ExtensionList @('.bin')
+        $highlighted = Get-StableFrame $graph
+        Assert-True ([TestDesktop]::Difference($baseline, $highlighted) -gt 0.0001) `
+            'Selecting an extension highlights multiple files'
+        [TestDesktop]::Repaint($graph, $true)
+        Assert-FrameEqual $highlighted (Get-StableFrame $graph) `
+            'Partial repaints preserve extension highlights across tile boundaries' 'extension-partial'
+    }
 }
 
 function Test-PaneRecovery {

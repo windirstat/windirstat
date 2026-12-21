@@ -170,33 +170,30 @@ void CFlameGraphView::DrawHighlightExtension(CDC* pdc)
 
     const CRect rcClip = pdc->GetClipBox().value_or(client);
 
+    const Highlight highlight(pdc);
     m_flameGraph.VisitItemsIntersecting(rcClip, CPoint(0, -m_scrollPos),
         [&](const CItem* item, const CRect& itemRectangle)
     {
-        if (IsExtensionHighlighted(item))
-        {
-            CRect rc = itemRectangle;
-            RenderHighlightRectangle(pdc, rc);
-        }
+        if (IsExtensionHighlighted(item)) highlight.Draw(itemRectangle);
     });
 }
 
 void CFlameGraphView::DrawHover(CDC* pdc)
 {
-    HighlightSelectedItem(pdc, GetDisplayItem(m_hoverItem), false, true);
+    HighlightSelectedItem(Highlight(pdc, true), GetDisplayItem(m_hoverItem), false);
 }
 
 void CFlameGraphView::DrawSelection(CDC* pdc)
 {
+    const Highlight highlight(pdc);
     const auto items = CWinDirStatModel::Get()->GetSelectedItemsView();
     for (const CItem* item : items)
     {
-        HighlightSelectedItem(pdc, GetDisplayItem(item), items.size() == 1);
+        HighlightSelectedItem(highlight, GetDisplayItem(item), items.size() == 1);
     }
 }
 
-void CFlameGraphView::HighlightSelectedItem(CDC* pdc, const CItem* item, const bool single,
-    const bool hover) const
+void CFlameGraphView::HighlightSelectedItem(const Highlight& highlight, const CItem* item, const bool single) const
 {
     const auto* entry = m_flameGraph.FindLayoutEntry(item);
     if (!entry) return;
@@ -219,9 +216,9 @@ void CFlameGraphView::HighlightSelectedItem(CDC* pdc, const CItem* item, const b
     CRect visible;
     if (rc.IsEmpty() || !visible.Intersect(rc, clip)) return;
 
-    const ScopedDcState dcState(pdc);
-    pdc->IntersectClipRect(visible);
-    RenderHighlightRectangle(pdc, rc, hover);
+    const ScopedDcState dcState(highlight.dc);
+    highlight.dc->IntersectClipRect(visible);
+    highlight.Draw(rc);
 }
 
 CItem* CFlameGraphView::FindItemAtPoint(CPoint point)

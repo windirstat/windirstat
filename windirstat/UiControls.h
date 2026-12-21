@@ -377,18 +377,25 @@ class CBufferedDC final : public CDC
 {
 public:
     CBufferedDC(CDC& target, WindowRef window)
-        : CDC(target.Handle(), false), m_target(target), m_rect(window.GetClientRect()), m_buffer(&target),
+        : CBufferedDC(target, window.GetClientRect()) {}
+
+    CBufferedDC(CDC& target, const CRect& rect)
+        : CDC(target.Handle(), false), m_target(target), m_rect(rect), m_buffer(&target),
         m_bitmap(&target, m_rect.Width(), m_rect.Height()), m_selection(&m_buffer, &m_bitmap),
         m_restore(m_selection ? nullptr : &target)
     {
         // Paint directly into the caller's DC if a back buffer is unavailable.
-        if (m_selection) m_hDC = m_buffer.Handle();
+        if (m_selection)
+        {
+            m_hDC = m_buffer.Handle();
+            SetViewportOrg(-m_rect.left, -m_rect.top);
+        }
     }
     ~CBufferedDC()
     {
         if (!m_selection) return;
         SetViewportOrg(0, 0);
-        m_target.BitBlt(0, 0, m_rect.Width(), m_rect.Height(), this, 0, 0, SRCCOPY);
+        m_target.BitBlt(m_rect.left, m_rect.top, m_rect.Width(), m_rect.Height(), this, 0, 0, SRCCOPY);
     }
 
 private:

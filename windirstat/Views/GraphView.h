@@ -49,6 +49,7 @@ protected:
     virtual void OnInputStateReset() {}
     virtual void OnRenderCacheTrimmed() {}
     virtual bool UpdateHoverDetails(const CItem* item, bool itemChanged);
+    virtual void InvalidateHover(const CItem* /*previous*/) { Invalidate(false); }
     virtual bool CanReuseVisualizationLayout(MODEL_CHANGE /*change*/) const
     {
         return false;
@@ -80,7 +81,22 @@ protected:
     void ClearHover();
     static bool IsExtensionHighlighted(const CItem* item);
     static const CItem* GetDisplayItem(const CItem* item);
-    static void RenderHighlightRectangle(CDC* pDC, CRect rect, bool hover = false);
+
+    // Share DPI and contrast calculations across the rectangles in one overlay.
+    class Highlight
+    {
+    public:
+        explicit Highlight(CDC* target, bool hover = false);
+        void Draw(CRect rect) const;
+
+        CDC* const dc;
+
+    private:
+        int m_scale;
+        bool m_hover;
+        COLORREF m_color;
+        COLORREF m_outer;
+    };
 
 private:
     void PaintEmptyView(CDC* pDC);

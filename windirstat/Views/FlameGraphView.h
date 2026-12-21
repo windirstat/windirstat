@@ -32,7 +32,7 @@ protected:
     void DrawHighlightExtension(CDC* pdc) override;
     void DrawSelection(CDC* pdc) override;
     void DrawHover(CDC* pdc) override;
-    void HighlightSelectedItem(CDC* pdc, const CItem* item, bool single, bool hover = false) const;
+    void HighlightSelectedItem(const Highlight& highlight, const CItem* item, bool single) const;
 
     CItem* FindItemAtPoint(CPoint point) override;
     bool HasValidLayout() const override;

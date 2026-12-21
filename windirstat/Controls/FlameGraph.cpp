@@ -151,8 +151,9 @@ void CFlameGraph::ComputeChildSpans(const CItem* item, const ULONGLONG totalSize
     // Child collections are size-sorted, so the first zero-sized child ends
     // the drawable range. The last child absorbs harmless aggregate mismatch.
     const auto& children = item->GetChildren();
-    const auto firstEmpty = std::ranges::partition_point(children,
-        [](const CItem* child) { return child->TmiGetSize() != 0; });
+    if (children.empty()) return;
+    const auto firstEmpty = children.back()->TmiGetSize() ? children.end() :
+        std::ranges::partition_point(children, [](const CItem* child) { return child->TmiGetSize() != 0; });
     const auto childCount = static_cast<std::size_t>(firstEmpty - children.begin());
     if (childCount == 0) return;
 
@@ -161,7 +162,7 @@ void CFlameGraph::ComputeChildSpans(const CItem* item, const ULONGLONG totalSize
 
     LONG x = left;
     ULONGLONG cumulativeSize = 0;
-    for (std::size_t i = 0; i < childCount && x < right; ++i)
+    for (std::size_t i = 0; i < childCount && x < right; ++i) [[msvc::flatten]]
     {
         CItem* child = children[i];
         const ULONGLONG childSize = child->TmiGetSize();
@@ -174,7 +175,7 @@ void CFlameGraph::ComputeChildSpans(const CItem* item, const ULONGLONG totalSize
         {
             const long double scaledWidth = static_cast<long double>(cumulativeSize) * width
                 / static_cast<long double>(totalSize);
-            nextX = left + static_cast<LONG>(std::llround(scaledWidth));
+            nextX = left + std::lround(scaledWidth);
         }
         nextX = std::clamp<LONG>(nextX, x, right);
 
@@ -197,7 +198,7 @@ void CFlameGraph::LayoutItem(const CItem* item, const CRect& rc)
     pending.push_back({ item, rc });
 
     std::vector<ChildSpan> childSpans;
-    while (!pending.empty())
+    while (!pending.empty()) [[msvc::forceinline_calls]]
     {
         const PendingItem current = pending.back();
         pending.pop_back();

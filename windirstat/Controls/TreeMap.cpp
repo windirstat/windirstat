@@ -29,7 +29,6 @@ struct DrawStateInfo
     CItem* item = nullptr;
     double ridgeHeight = 0.0;
     bool asRoot = false;
-    int depth = 0;
     TreeMapLayout::State layoutState;
 };
 
@@ -455,7 +454,6 @@ void CTreeMap::ClearLayout()
     m_layoutRoot = nullptr;
     m_layoutArea.Clear();
     m_hitTestColumns = 0;
-    m_hitTestRows = 0;
     m_visibleItems.clear();
     m_itemToVisibleIndex.clear();
     m_hitTestCellOffsets.clear();
@@ -473,163 +471,79 @@ void CTreeMap::TrimMemory()
     decltype(m_bitmapBits){}.swap(m_bitmapBits);
 }
 
-void CTreeMap::AddVisibleItem(CItem* const item, const CRect& rectangle, const int depth)
+std::size_t CTreeMap::VisibleSlot(const CItem* item) const
 {
-    if (item == nullptr || rectangle.Width() <= 0 || rectangle.Height() <= 0) return;
+    // Probe the fixed table until we reach this item or the first empty slot.
+    const auto mask = m_itemToVisibleIndex.size() - 1;
+    auto slot = std::hash<const CItem*>{}(item) & mask;
+    while (m_itemToVisibleIndex[slot] != SIZE_MAX && m_visibleItems[m_itemToVisibleIndex[slot]].item != item)
+        slot = (slot + 1) & mask;
+    return slot;
+}
 
-    const std::size_t index = m_visibleItems.size();
-    const auto [iterator, inserted] = m_itemToVisibleIndex.try_emplace(item, index);
-    assert(inserted);
-    if (!inserted)
-    {
-        m_visibleItems[iterator->second] = { item, rectangle, depth };
-        return;
-    }
-
-    m_visibleItems.push_back({ item, rectangle, depth });
+std::size_t CTreeMap::VisibleIndex(const CItem* item) const
+{
+    return m_itemToVisibleIndex.empty() ? SIZE_MAX : m_itemToVisibleIndex[VisibleSlot(item)];
 }
 
 void CTreeMap::BuildHitTestIndex()
 {
-    m_hitTestCellOffsets.clear();
-    m_hitTestEntries.clear();
-    m_hitTestColumns = 0;
-    m_hitTestRows = 0;
-    if (m_layoutArea.IsEmpty() || m_visibleItems.empty()) return;
+    // Layout coordinates are relative to the top-left of the bitmap.
+    m_hitTestColumns = (m_layoutArea.Width() - 1) / HitTestCellSize + 1;
+    const int rows = (m_layoutArea.Height() - 1) / HitTestCellSize + 1;
+    m_hitTestCellOffsets.assign(static_cast<std::size_t>(m_hitTestColumns) * rows + 1, 0);
+    m_itemToVisibleIndex.assign(std::bit_ceil(2 * m_visibleItems.size()), SIZE_MAX);
 
-    m_hitTestColumns = (m_layoutArea.Width() + HitTestCellSize - 1) / HitTestCellSize;
-    m_hitTestRows = (m_layoutArea.Height() + HitTestCellSize - 1) / HitTestCellSize;
-    const std::size_t cellCount = static_cast<std::size_t>(m_hitTestColumns)
-        * static_cast<std::size_t>(m_hitTestRows);
-    m_hitTestCellOffsets.assign(cellCount + 1, 0);
-
-    const auto visitCells = [this](const CRect& rectangle, auto&& visitor)
+    // Visit only the cells where this item can be the deepest match.
+    const auto visitExposedCells = [this](const VisibleItem& visible, auto&& visit)
     {
-        CRect clipped;
-        if (!clipped.Intersect(rectangle, m_layoutArea)) return;
+        const auto& rc = visible.rectangle;
+        if (!visible.childTopInset) return VisitCells(rc, visit);
+        if (*visible.childTopInset == 0) return;
 
-        const int firstColumn = (clipped.left - m_layoutArea.left) / HitTestCellSize;
-        const int lastColumn = (clipped.right - 1 - m_layoutArea.left) / HitTestCellSize;
-        const int firstRow = (clipped.top - m_layoutArea.top) / HitTestCellSize;
-        const int lastRow = (clipped.bottom - 1 - m_layoutArea.top) / HitTestCellSize;
-
-        for (const int row : std::views::iota(firstRow, lastRow + 1))
-        {
-            for (const int column : std::views::iota(firstColumn, lastColumn + 1))
-            {
-                std::invoke(visitor,
-                    static_cast<std::size_t>(row) * m_hitTestColumns + column);
-            }
-        }
+        const LONG top = rc.top + *visible.childTopInset;
+        const LONG bottom = rc.bottom - FrameWidth;
+        VisitCells(CRect(rc.left, rc.top, rc.right, top), visit);
+        VisitCells(CRect(rc.left, bottom, rc.right, rc.bottom), visit);
+        VisitCells(CRect(rc.left, top, rc.left + FrameWidth, bottom), visit);
+        VisitCells(CRect(rc.right - FrameWidth, top, rc.right, bottom), visit);
     };
 
-    struct IndexedRegion
+    // Count candidates while indexing visible items. Keep at least half the lookup slots empty.
+    for (const auto [i, visible] : std::views::enumerate(m_visibleItems)) [[msvc::forceinline_calls]]
     {
-        std::size_t visibleIndex;
-        CRect rectangle;
-    };
-
-    // Index only the area owned exclusively by a nonterminal item. In normal
-    // layouts direct children tile one rectangular inset, so indexing every
-    // ancestor's full rectangle would multiply storage by hierarchy depth.
-    std::vector<CRect> childBounds(m_visibleItems.size());
-    std::vector<ULONGLONG> childAreas(m_visibleItems.size(), 0);
-    std::vector hasVisibleChildren(m_visibleItems.size(), false);
-    for (const VisibleItem& child : m_visibleItems)
-    {
-        const CItem* const parent = child.item->GetParent();
-        const auto parentFound = m_itemToVisibleIndex.find(parent);
-        if (parentFound == m_itemToVisibleIndex.end()) continue;
-
-        const std::size_t parentIndex = parentFound->second;
-        if (hasVisibleChildren[parentIndex])
-        {
-            CRect combined;
-            combined.Union(childBounds[parentIndex], child.rectangle);
-            childBounds[parentIndex] = combined;
-        }
-        else
-        {
-            childBounds[parentIndex] = child.rectangle;
-            hasVisibleChildren[parentIndex] = true;
-        }
-        childAreas[parentIndex] += static_cast<ULONGLONG>(child.rectangle.Width())
-            * static_cast<ULONGLONG>(child.rectangle.Height());
+        auto& index = m_itemToVisibleIndex[VisibleSlot(visible.item)];
+        assert(index == SIZE_MAX);
+        index = i;
+        visitExposedCells(visible, [this](const std::size_t cell) { ++m_hitTestCellOffsets[cell]; });
     }
 
-    std::vector<IndexedRegion> indexedRegions;
-    indexedRegions.reserve(m_visibleItems.size() * 2);
-    const auto addRegion = [&indexedRegions](const std::size_t index, const CRect rectangle)
-    {
-        if (rectangle.Width() > 0 && rectangle.Height() > 0)
-            indexedRegions.push_back({ index, rectangle });
-    };
-
-    for (const auto [index, visibleItem] : std::views::enumerate(m_visibleItems))
-    {
-        const CRect outer = visibleItem.rectangle;
-        if (!hasVisibleChildren[index])
-        {
-            addRegion(index, outer);
-            continue;
-        }
-
-        const CRect inner = childBounds[index];
-        const bool contained = outer.left <= inner.left && inner.right <= outer.right
-            && outer.top <= inner.top && inner.bottom <= outer.bottom;
-        const ULONGLONG boundingArea = static_cast<ULONGLONG>(inner.Width())
-            * static_cast<ULONGLONG>(inner.Height());
-        if (!contained || childAreas[index] != boundingArea)
-        {
-            // Preserve hit correctness if release data violates the normal
-            // rectangular child partition invariant.
-            addRegion(index, outer);
-            continue;
-        }
-
-        addRegion(index, CRect(outer.left, outer.top, outer.right, inner.top));
-        addRegion(index, CRect(outer.left, inner.bottom, outer.right, outer.bottom));
-        addRegion(index, CRect(outer.left, inner.top, inner.left, inner.bottom));
-        addRegion(index, CRect(inner.right, inner.top, outer.right, inner.bottom));
-    }
-
-    for (const auto& [_, rectangle] : indexedRegions)
-    {
-        visitCells(rectangle, [this](const std::size_t cell)
-        {
-            ++m_hitTestCellOffsets[cell + 1];
-        });
-    }
-
+    // Accumulate cell counts into end offsets, including a sentinel at the end of the last list.
     for (std::size_t cell = 1; cell < m_hitTestCellOffsets.size(); ++cell)
-    {
         m_hitTestCellOffsets[cell] += m_hitTestCellOffsets[cell - 1];
-    }
 
-    std::vector<std::size_t> nextEntry = m_hitTestCellOffsets;
+    // Filling backwards leaves each offset at the start of its list, with descendants before parents.
     m_hitTestEntries.resize(m_hitTestCellOffsets.back());
-    for (const auto& [visibleIndex, rectangle] : indexedRegions)
+    for (const auto [index, visible] : std::views::enumerate(m_visibleItems))
     {
-        visitCells(rectangle,
-            [&nextEntry, this, index = visibleIndex](const std::size_t cell)
+        visitExposedCells(visible, [this, index](const std::size_t cell)
         {
-            m_hitTestEntries[nextEntry[cell]++] = index;
+            m_hitTestEntries[--m_hitTestCellOffsets[cell]] = index;
         });
     }
 }
 
 bool CTreeMap::HasValidLayout(const CItem* const root) const
 {
-    return root != nullptr && root == m_layoutRoot
-        && m_itemToVisibleIndex.contains(root) && !m_hitTestCellOffsets.empty();
+    return root != nullptr && root == m_layoutRoot && !m_hitTestCellOffsets.empty();
 }
 
 bool CTreeMap::TryGetItemRectangle(const CItem* const item, CRect& rectangle) const
 {
-    const auto found = m_itemToVisibleIndex.find(item);
-    if (found == m_itemToVisibleIndex.end()) return false;
+    const auto index = VisibleIndex(item);
+    if (index == SIZE_MAX) return false;
 
-    rectangle = m_visibleItems[found->second].rectangle;
+    rectangle = m_visibleItems[index].rectangle;
     return true;
 }
 
@@ -689,7 +603,6 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
     TEXTMETRIC tm{};
     GetTextMetricsW(dc, &tm);
     const int headerHeight = tm.tmHeight + 2;
-    constexpr int frameWidth = 1;
 
     const int renderWidth = rc.Width();
     const int renderHeight = rc.Height();
@@ -698,7 +611,7 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
 
     if (root->TmiGetSize() == 0)
     {
-        AddVisibleItem(root, m_layoutArea, 0);
+        m_visibleItems.push_back({ root, m_layoutArea });
         BuildHitTestIndex();
         return;
     }
@@ -735,7 +648,7 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
     LayoutScratch layoutScratch;
     std::vector<DrawStateInfo> stack;
     stack.reserve(128);
-    stack.push_back({ {}, CRect(0, 0, renderWidth, renderHeight), root, m_options.height, true, 0 });
+    stack.push_back({ {}, CRect(0, 0, renderWidth, renderHeight), root, m_options.height, true });
 
     struct FolderDrawInfo
     {
@@ -751,8 +664,7 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
         const TreeMapLayout::State layoutState)
     {
         stack.push_back({ parentState.surface, childRect, child,
-            parentState.ridgeHeight * m_options.scaleFactor, false,
-            parentState.depth + 1, layoutState });
+            parentState.ridgeHeight * m_options.scaleFactor, false, layoutState });
     };
 
     auto pushChildren = [this, &layoutScratch, &pushChildState](
@@ -771,21 +683,29 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
             .state = state.layoutState,
         }, layoutScratch.childRegions);
 
+        // Nonempty child rectangles partition the content area. Retain the parent for gaps in incomplete data.
+        ULONGLONG covered = 0;
+        [[msvc::flatten]]
         for (const auto [child, childRegion] : std::views::zip(children, layoutScratch.childRegions))
         {
-            if (childRegion.bounds.IsEmpty()) continue;
-            pushChildState(child, childRegion.bounds, state, childRegion.state);
+            const auto& bounds = childRegion.bounds;
+            if (bounds.IsEmpty()) continue;
+            covered += static_cast<ULONGLONG>(bounds.right - bounds.left) * (bounds.bottom - bounds.top);
+            pushChildState(child, bounds, state, childRegion.state);
         }
+        if (covered == static_cast<ULONGLONG>(state.rc.Width()) * state.rc.Height())
+            m_visibleItems.back().childTopInset = state.rc.top - m_visibleItems.back().rectangle.top;
     };
 
     // Main layout loop
-    while (!stack.empty())
+    while (!stack.empty()) [[msvc::forceinline_calls]]
     {
         DrawStateInfo state = stack.back();
         stack.pop_back();
 
         CItem* item = state.item;
-        AddVisibleItem(item, state.rc, state.depth);
+        if (state.rc.IsEmpty()) continue;
+        m_visibleItems.push_back({ item, state.rc });
 
         if (state.rc.Width() <= gridWidth || state.rc.Height() <= gridWidth)
         {
@@ -808,13 +728,13 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
             std::min(state.rc.Width(), state.rc.Height()) >= m_options.folderFramesDrawThreshold)
         {
             const std::wstring_view name = item->GetNameView(true);
-            const int textWidth = state.rc.Width() - 2 * frameWidth - 6;
+            const int textWidth = state.rc.Width() - 2 * FrameWidth - 6;
             CSize nameSize;
             GetTextExtentPoint32W(dc, name.data(), static_cast<int>(name.size()), &nameSize);
-            const bool showHeader = state.rc.Height() > headerHeight + 2 * frameWidth && nameSize.cx <= textWidth;
+            const bool showHeader = state.rc.Height() > headerHeight + 2 * FrameWidth && nameSize.cx <= textWidth;
 
             foldersToDraw.push_back({ item, state.rc, showHeader });
-            state.rc.Deflate(frameWidth, frameWidth);
+            state.rc.Deflate(FrameWidth, FrameWidth);
             if (showHeader) state.rc.top += headerHeight;
 
             if (state.rc.Width() <= gridWidth || state.rc.Height() <= gridWidth)
@@ -845,7 +765,7 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
                 const COLORREF branchColor = m_folderColors.GetColor(folder.item);
                 SetDCBrushColor(dc, CColorSpace::DimColor(branchColor));
                 FrameRect(dc, &rcFolder, borderBrush);
-                rcFolder.Deflate(frameWidth, frameWidth);
+                rcFolder.Deflate(FrameWidth, FrameWidth);
 
                 if (folder.showHeader)
                 {
@@ -882,35 +802,24 @@ void CTreeMap::DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options
 
 CItem* CTreeMap::FindItemByPoint(CItem* item, const CPoint point) const
 {
-    if (item == nullptr || !m_layoutArea.Contains(point)
-        || m_hitTestColumns <= 0 || m_hitTestRows <= 0) return nullptr;
-
-    const auto start = m_itemToVisibleIndex.find(item);
-    if (start == m_itemToVisibleIndex.end()
-        || !m_visibleItems[start->second].rectangle.Contains(point)) return nullptr;
-
-    const int column = (point.x - m_layoutArea.left) / HitTestCellSize;
-    const int row = (point.y - m_layoutArea.top) / HitTestCellSize;
-    if (column < 0 || column >= m_hitTestColumns || row < 0 || row >= m_hitTestRows)
-        return nullptr;
-
-    CItem* bestItem = item;
-    int bestDepth = m_visibleItems[start->second].depth;
-    const std::size_t cell = static_cast<std::size_t>(row) * m_hitTestColumns + column;
-    const std::size_t begin = m_hitTestCellOffsets[cell];
-    const std::size_t end = m_hitTestCellOffsets[cell + 1];
-    const std::span entries = std::span(m_hitTestEntries).subspan(begin, end - begin);
-    for (const std::size_t candidateIndex : entries)
+    if (item == nullptr || !m_layoutArea.Contains(point) || m_hitTestColumns <= 0) return nullptr;
+    if (item != m_layoutRoot)
     {
-        const VisibleItem& candidate = m_visibleItems[candidateIndex];
-        if (candidate.depth > bestDepth && candidate.rectangle.Contains(point))
-        {
-            bestItem = candidate.item;
-            bestDepth = candidate.depth;
-        }
+        const auto start = VisibleIndex(item);
+        if (start == SIZE_MAX || !m_visibleItems[start].rectangle.Contains(point)) return nullptr;
     }
 
-    return bestItem;
+    // The first containing tile in reverse layout order owns the point.
+    const auto cell = CellAt(point.x, point.y);
+    const auto end = m_hitTestCellOffsets[cell + 1];
+    for (auto i = m_hitTestCellOffsets[cell]; i < end; ++i)
+    {
+        const auto& candidate = m_visibleItems[m_hitTestEntries[i]];
+        const auto& rc = candidate.rectangle;
+        if (rc.left <= point.x && point.x < rc.right && rc.top <= point.y && point.y < rc.bottom)
+            return candidate.item;
+    }
+    return item;
 }
 
 void CTreeMap::DrawColorPreview(HDC dc, const CRect& rc, const COLORREF color, const Options* options)
@@ -1035,7 +944,7 @@ void CTreeMap::DrawCushion(const BitmapView bitmap, const CRect& rc, const std::
         COLORREF* const row = bitmap.bits + static_cast<size_t>(iy) * stride;
         float nx = static_cast<float>(-(2 * surface[0] * (rc.left + 0.5) + surface[2]));
 
-        for (int ix = rc.left; ix < rc.right; ++ix)
+        for (int ix = rc.left; ix < rc.right; ++ix) [[msvc::flatten]]
         {
             float cosa = (nx * lx + ny_ly_lz) / std::sqrt(nx * nx + ny2_1);
             cosa = std::min(cosa, 1.0f);
@@ -1073,7 +982,7 @@ void CTreeMap::DrawCushion(const BitmapView bitmap, const CRect& rc, const std::
     }
     else
     {
-        std::ranges::for_each(rows, drawRow);
+        [[msvc::flatten]] std::ranges::for_each(rows, drawRow);
     }
 }
 

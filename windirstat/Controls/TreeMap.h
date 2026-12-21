@@ -176,7 +176,9 @@ public:
     {
         CItem* item = nullptr;
         CRect rectangle;
-        int depth = 0;
+
+        // An absent inset exposes the entire tile. Zero means children cover it completely.
+        std::optional<int> childTopInset;
     };
 
     // One of these flags can be added to the COLORREF returned
@@ -267,6 +269,37 @@ public:
     bool HasValidLayout(const CItem* root) const;
     bool TryGetItemRectangle(const CItem* item, CRect& rectangle) const;
     std::span<const VisibleItem> GetVisibleItems() const { return m_visibleItems; }
+
+    // A partial repaint needs only terminal tiles in the affected cells.
+    template<typename Visitor>
+    void VisitTiles(const CRect& clip, Visitor&& visit) const
+    {
+        CRect area;
+        if (!area.Intersect(clip, m_layoutArea)) return;
+        if (area == m_layoutArea)
+        {
+            for (const auto& tile : GetVisibleItems())
+                if (!tile.childTopInset) visit(tile);
+            return;
+        }
+
+        VisitCells(area, [&](const std::size_t cell)
+        {
+            for (auto i = m_hitTestCellOffsets[cell]; i < m_hitTestCellOffsets[cell + 1]; ++i)
+            {
+                const auto& tile = m_visibleItems[m_hitTestEntries[i]];
+                if (tile.childTopInset) continue;
+
+                // A tile spanning several cells belongs to the first cell of its clipped rectangle.
+                const auto& rc = tile.rectangle;
+                const LONG left = std::max(rc.left, area.left);
+                const LONG top = std::max(rc.top, area.top);
+                if (left < std::min(rc.right, area.right) && top < std::min(rc.bottom, area.bottom)
+                    && CellAt(left, top) == cell) visit(tile);
+            }
+        });
+    }
+
     void ClearLayout();
     void TrimMemory();
 
@@ -303,8 +336,27 @@ protected:
     // Draws file extension/filename labels on leaf items
     void DrawTreeMapLabels(HDC dc, const CPoint& offset, BitmapView bitmap) const;
 
-    void AddVisibleItem(CItem* item, const CRect& rectangle, int depth);
+    std::size_t VisibleSlot(const CItem* item) const;
+    std::size_t VisibleIndex(const CItem* item) const;
     void BuildHitTestIndex();
+
+    std::size_t CellAt(const LONG x, const LONG y) const
+    {
+        return static_cast<std::size_t>(y / HitTestCellSize) * m_hitTestColumns + x / HitTestCellSize;
+    }
+
+    template<typename Visitor>
+    void VisitCells(const CRect& rc, Visitor&& visit) const
+    {
+        const int left = std::max<LONG>(rc.left, 0) / HitTestCellSize;
+        const int right = (std::min(rc.right, m_layoutArea.right) - 1) / HitTestCellSize;
+        const int bottom = (std::min(rc.bottom, m_layoutArea.bottom) - 1) / HitTestCellSize;
+        for (int row = std::max<LONG>(rc.top, 0) / HitTestCellSize; row <= bottom; ++row)
+        {
+            const auto offset = static_cast<std::size_t>(row) * m_hitTestColumns;
+            for (int column = left; column <= right; ++column) visit(offset + column);
+        }
+    }
 
     // Classic tree map options
     static constexpr Options DefaultOptions = {
@@ -346,14 +398,14 @@ protected:
         RGB(255, 255, 255),  // White
     };
 
+    static constexpr int FrameWidth = 1;
     static constexpr int HitTestCellSize = 16;
     CFolderColors m_folderColors;
     const CItem* m_layoutRoot = nullptr;
     CRect m_layoutArea;
     int m_hitTestColumns = 0;
-    int m_hitTestRows = 0;
     std::vector<VisibleItem> m_visibleItems;
-    std::unordered_map<const CItem*, std::size_t> m_itemToVisibleIndex;
+    std::vector<std::size_t> m_itemToVisibleIndex;
     // Compressed per-cell candidate lists avoid one heap allocation for every
     // spatial bucket while keeping mouse hit-testing bounded to a 16px cell.
     std::vector<std::size_t> m_hitTestCellOffsets;

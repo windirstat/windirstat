@@ -72,74 +72,33 @@ namespace
                 ? Direction::Counterclockwise : Direction::Clockwise;
         }
 
-        std::pair<Region, Region> SplitHorizontal(double fraction) const;
-        std::pair<Region, Region> SplitVertical(double fraction) const;
+        void SplitHorizontal(Region& first, Region& second, const double fraction) const
+        {
+            Split(first, second, fraction, orientation.rotation);
+        }
+
+        void SplitVertical(Region& first, Region& second, const double fraction) const
+        {
+            // A vertical split follows the next axis in the rotation.
+            const auto axis = static_cast<Rotation>((static_cast<unsigned int>(orientation.rotation) + 1) % 4);
+            Split(first, second, fraction, axis);
+        }
 
     private:
-        std::pair<Region, Region> SplitX(const double fraction) const
+        void Split(Region& first, Region& second, const double fraction, const Rotation axis) const
         {
-            const double split = std::lerp(left, right, std::clamp(fraction, 0.0, 1.0));
-            return {
-                { left, bottom, split, top, orientation },
-                { split, bottom, right, top, orientation },
-            };
-        }
-
-        std::pair<Region, Region> SplitY(const double fraction) const
-        {
-            const double split = std::lerp(bottom, top, std::clamp(fraction, 0.0, 1.0));
-            return {
-                { left, bottom, right, split, orientation },
-                { left, split, right, top, orientation },
-            };
+            // Preserve a single shared edge even when the traversal runs in reverse.
+            const bool reverse = axis == Rotation::Half || axis == Rotation::Counterclockwise90;
+            const double position = std::clamp(reverse ? 1.0 - fraction : fraction, 0.0, 1.0);
+            auto& low = reverse ? second : first;
+            auto& high = reverse ? first : second;
+            low = high = *this;
+            if (axis == Rotation::None || axis == Rotation::Half)
+                low.right = high.left = std::lerp(left, right, position);
+            else
+                low.top = high.bottom = std::lerp(bottom, top, position);
         }
     };
-
-    std::pair<Region, Region> Region::SplitHorizontal(const double fraction) const
-    {
-        switch (orientation.rotation)
-        {
-        case Rotation::None:
-            return SplitX(fraction);
-        case Rotation::Clockwise90:
-            return SplitY(fraction);
-        case Rotation::Half:
-        {
-            auto [first, second] = SplitX(1.0 - fraction);
-            return { second, first };
-        }
-        case Rotation::Counterclockwise90:
-        {
-            auto [first, second] = SplitY(1.0 - fraction);
-            return { second, first };
-        }
-        default:
-            std::unreachable();
-        }
-    }
-
-    std::pair<Region, Region> Region::SplitVertical(const double fraction) const
-    {
-        switch (orientation.rotation)
-        {
-        case Rotation::None:
-            return SplitY(fraction);
-        case Rotation::Clockwise90:
-        {
-            auto [first, second] = SplitX(1.0 - fraction);
-            return { second, first };
-        }
-        case Rotation::Half:
-        {
-            auto [first, second] = SplitY(1.0 - fraction);
-            return { second, first };
-        }
-        case Rotation::Counterclockwise90:
-            return SplitX(fraction);
-        default:
-            std::unreachable();
-        }
-    }
 
     enum class Pattern : std::uint8_t
     {
@@ -159,36 +118,27 @@ namespace
         Vertical4,
     };
 
-    struct Layout
-    {
-        std::array<Region, 4> regions;
-        std::size_t count = 0;
-    };
-
     double Fraction(const double numerator, const double denominator)
     {
         return denominator > 0.0 ? numerator / denominator : 0.0;
     }
 
-    Layout Dissect(const Pattern pattern, const std::span<const double> weights,
-        const Region& rectangle)
+    void Dissect(const Pattern pattern, const std::span<const double> weights,
+        const Region& rectangle, const std::span<Region> result)
     {
-        Layout layout{ .count = weights.size() };
-        auto& result = layout.regions;
-
-        switch (pattern)
+        switch (pattern) [[msvc::forceinline_calls]]
         {
         case Pattern::Identity:
             result[0] = rectangle;
             break;
 
         case Pattern::Hilbert2:
-            std::tie(result[0], result[1]) = rectangle.SplitHorizontal(
+            rectangle.SplitHorizontal(result[0], result[1],
                 Fraction(weights[0], weights[0] + weights[1]));
             break;
 
         case Pattern::Moore2:
-            std::tie(result[0], result[1]) = rectangle.SplitHorizontal(
+            rectangle.SplitHorizontal(result[0], result[1],
                 Fraction(weights[0], weights[0] + weights[1]));
             result[0].Rotate(Rotation::Clockwise90);
             result[1].Rotate(Rotation::Counterclockwise90);
@@ -197,9 +147,9 @@ namespace
         case Pattern::Snake3:
         {
             Region remaining;
-            std::tie(result[0], remaining) = rectangle.SplitHorizontal(
+            rectangle.SplitHorizontal(result[0], remaining,
                 Fraction(weights[0], weights[0] + weights[1] + weights[2]));
-            std::tie(result[1], result[2]) = remaining.SplitHorizontal(
+            remaining.SplitHorizontal(result[1], result[2],
                 Fraction(weights[1], weights[1] + weights[2]));
             break;
         }
@@ -207,9 +157,9 @@ namespace
         case Pattern::First3:
         {
             Region remaining;
-            std::tie(result[0], remaining) = rectangle.SplitHorizontal(
+            rectangle.SplitHorizontal(result[0], remaining,
                 Fraction(weights[0], weights[0] + weights[1] + weights[2]));
-            std::tie(result[2], result[1]) = remaining.SplitVertical(
+            remaining.SplitVertical(result[2], result[1],
                 Fraction(weights[2], weights[1] + weights[2]));
             result[0].Rotate(Rotation::Clockwise90);
             result[1].Rotate(Rotation::Counterclockwise90);
@@ -220,9 +170,9 @@ namespace
         case Pattern::Middle3:
         {
             Region remaining;
-            std::tie(remaining, result[1]) = rectangle.SplitVertical(
+            rectangle.SplitVertical(remaining, result[1],
                 Fraction(weights[0] + weights[2], weights[0] + weights[1] + weights[2]));
-            std::tie(result[0], result[2]) = remaining.SplitHorizontal(
+            remaining.SplitHorizontal(result[0], result[2],
                 Fraction(weights[0], weights[0] + weights[2]));
             result[0].Rotate(Rotation::Counterclockwise90);
             result[0].ReverseDirection();
@@ -234,9 +184,9 @@ namespace
         case Pattern::Last3:
         {
             Region remaining;
-            std::tie(remaining, result[2]) = rectangle.SplitHorizontal(
+            rectangle.SplitHorizontal(remaining, result[2],
                 Fraction(weights[0] + weights[1], weights[0] + weights[1] + weights[2]));
-            std::tie(result[0], result[1]) = remaining.SplitVertical(
+            remaining.SplitVertical(result[0], result[1],
                 Fraction(weights[0], weights[0] + weights[1]));
             result[0].Rotate(Rotation::Clockwise90);
             result[1].Rotate(Rotation::Clockwise90);
@@ -250,11 +200,11 @@ namespace
             Region secondHalf;
             const double firstWeight = weights[0] + weights[1];
             const double secondWeight = weights[2] + weights[3];
-            std::tie(firstHalf, secondHalf) = rectangle.SplitHorizontal(
+            rectangle.SplitHorizontal(firstHalf, secondHalf,
                 Fraction(firstWeight, firstWeight + secondWeight));
-            std::tie(result[0], result[1]) = firstHalf.SplitHorizontal(
+            firstHalf.SplitHorizontal(result[0], result[1],
                 Fraction(weights[0], firstWeight));
-            std::tie(result[2], result[3]) = secondHalf.SplitHorizontal(
+            secondHalf.SplitHorizontal(result[2], result[3],
                 Fraction(weights[2], secondWeight));
             break;
         }
@@ -264,10 +214,10 @@ namespace
             Region remaining;
             Region opposite;
             const double total = std::ranges::fold_left(weights, 0.0, std::plus<>{});
-            std::tie(result[0], remaining) = rectangle.SplitHorizontal(Fraction(weights[0], total));
-            std::tie(opposite, result[1]) = remaining.SplitVertical(
+            rectangle.SplitHorizontal(result[0], remaining, Fraction(weights[0], total));
+            remaining.SplitVertical(opposite, result[1],
                 Fraction(weights[2] + weights[3], weights[1] + weights[2] + weights[3]));
-            std::tie(result[3], result[2]) = opposite.SplitVertical(
+            opposite.SplitVertical(result[3], result[2],
                 Fraction(weights[3], weights[2] + weights[3]));
             result[0].Rotate(Rotation::Clockwise90);
             result[1].Rotate(Rotation::Counterclockwise90);
@@ -281,11 +231,11 @@ namespace
             Region remaining;
             Region opposite;
             const double total = std::ranges::fold_left(weights, 0.0, std::plus<>{});
-            std::tie(remaining, result[1]) = rectangle.SplitVertical(
+            rectangle.SplitVertical(remaining, result[1],
                 Fraction(weights[0] + weights[2] + weights[3], total));
-            std::tie(result[0], opposite) = remaining.SplitHorizontal(
+            remaining.SplitHorizontal(result[0], opposite,
                 Fraction(weights[0], weights[0] + weights[2] + weights[3]));
-            std::tie(result[3], result[2]) = opposite.SplitVertical(
+            opposite.SplitVertical(result[3], result[2],
                 Fraction(weights[3], weights[2] + weights[3]));
             result[0].Rotate(Rotation::Counterclockwise90);
             result[0].ReverseDirection();
@@ -301,11 +251,11 @@ namespace
             Region remaining;
             Region opposite;
             const double total = std::ranges::fold_left(weights, 0.0, std::plus<>{});
-            std::tie(remaining, result[2]) = rectangle.SplitVertical(
+            rectangle.SplitVertical(remaining, result[2],
                 Fraction(weights[0] + weights[1] + weights[3], total));
-            std::tie(opposite, result[3]) = remaining.SplitHorizontal(
+            remaining.SplitHorizontal(opposite, result[3],
                 Fraction(weights[0] + weights[1], weights[0] + weights[1] + weights[3]));
-            std::tie(result[0], result[1]) = opposite.SplitVertical(
+            opposite.SplitVertical(result[0], result[1],
                 Fraction(weights[0], weights[0] + weights[1]));
             result[0].Rotate(Rotation::Counterclockwise90);
             result[0].ReverseDirection();
@@ -321,11 +271,11 @@ namespace
             Region remaining;
             Region opposite;
             const double total = std::ranges::fold_left(weights, 0.0, std::plus<>{});
-            std::tie(remaining, result[3]) = rectangle.SplitHorizontal(
+            rectangle.SplitHorizontal(remaining, result[3],
                 Fraction(weights[0] + weights[1] + weights[2], total));
-            std::tie(opposite, result[2]) = remaining.SplitVertical(
+            remaining.SplitVertical(opposite, result[2],
                 Fraction(weights[0] + weights[1], weights[0] + weights[1] + weights[2]));
-            std::tie(result[0], result[1]) = opposite.SplitVertical(
+            opposite.SplitVertical(result[0], result[1],
                 Fraction(weights[0], weights[0] + weights[1]));
             result[0].Rotate(Rotation::Clockwise90);
             result[1].Rotate(Rotation::Clockwise90);
@@ -340,11 +290,11 @@ namespace
             Region secondHalf;
             const double middleWeight = weights[1] + weights[2];
             const double outsideWeight = weights[0] + weights[3];
-            std::tie(firstHalf, secondHalf) = rectangle.SplitVertical(
+            rectangle.SplitVertical(firstHalf, secondHalf,
                 Fraction(outsideWeight, outsideWeight + middleWeight));
-            std::tie(result[0], result[3]) = firstHalf.SplitHorizontal(
+            firstHalf.SplitHorizontal(result[0], result[3],
                 Fraction(weights[0], outsideWeight));
-            std::tie(result[1], result[2]) = secondHalf.SplitHorizontal(
+            secondHalf.SplitHorizontal(result[1], result[2],
                 Fraction(weights[1], middleWeight));
             result[0].Rotate(Rotation::Counterclockwise90);
             result[0].ReverseDirection();
@@ -359,11 +309,11 @@ namespace
             Region secondHalf;
             const double firstWeight = weights[0] + weights[1];
             const double secondWeight = weights[2] + weights[3];
-            std::tie(firstHalf, secondHalf) = rectangle.SplitHorizontal(
+            rectangle.SplitHorizontal(firstHalf, secondHalf,
                 Fraction(firstWeight, firstWeight + secondWeight));
-            std::tie(result[0], result[1]) = firstHalf.SplitVertical(
+            firstHalf.SplitVertical(result[0], result[1],
                 Fraction(weights[0], firstWeight));
-            std::tie(result[3], result[2]) = secondHalf.SplitVertical(
+            secondHalf.SplitVertical(result[3], result[2],
                 Fraction(weights[3], secondWeight));
             result[0].Rotate(Rotation::Clockwise90);
             result[1].Rotate(Rotation::Clockwise90);
@@ -372,19 +322,17 @@ namespace
             break;
         }
         }
-        return layout;
     }
 
-    double AverageAspectRatio(const Layout& layout)
+    double AverageAspectRatio(const std::span<const Region> regions)
     {
-        const auto regions = std::span(layout.regions).first(layout.count);
-        return std::ranges::fold_left(regions, 0.0,
+        [[msvc::flatten]] return std::ranges::fold_left(regions, 0.0,
             [](const double sum, const Region& region) { return sum + region.AspectRatio(); })
-            / layout.count;
+            / regions.size();
     }
 
-    Layout SelectLayout(const std::span<const double> weights,
-        const Region& rectangle, const Curve curve)
+    void SelectLayout(const std::span<const double> weights, const Region& rectangle,
+        const Curve curve, const std::span<Region> best)
     {
         static constexpr std::array identity{ Pattern::Identity };
         static constexpr std::array hilbert2{ Pattern::Hilbert2 };
@@ -416,18 +364,22 @@ namespace
             std::unreachable();
         }
 
-        Layout best = Dissect(patterns.front(), weights, rectangle);
+        // Compare alternatives in a single scratch buffer, retaining the first layout on ties.
+        Dissect(patterns.front(), weights, rectangle, best);
+        if (patterns.size() == 1) return;
         double bestDifference = std::abs(AverageAspectRatio(best) - 1.0);
+        std::array<Region, 4> scratch;
+        const auto candidate = std::span(scratch).first(weights.size());
         for (const Pattern pattern : patterns.subspan(1))
         {
-            Layout candidate = Dissect(pattern, weights, rectangle);
-            if (const double difference = std::abs(AverageAspectRatio(candidate) - 1.0); difference < bestDifference)
+            Dissect(pattern, weights, rectangle, candidate);
+            const double difference = std::abs(AverageAspectRatio(candidate) - 1.0);
+            if (difference < bestDifference)
             {
-                best = candidate;
+                std::ranges::copy(candidate, best.begin());
                 bestDifference = difference;
             }
         }
-        return best;
     }
 
     struct Range
@@ -456,7 +408,7 @@ namespace
         double bestVariance = std::numeric_limits<double>::infinity();
         std::array<Range, 4> best{};
 
-        for (std::size_t middle = range.begin + 2; middle < range.end - 1; ++middle)
+        for (std::size_t middle = range.begin + 2; middle < range.end - 1; ++middle) [[msvc::flatten]]
         {
             left = std::min(left, middle - 1);
             right = std::max(right, middle + 1);
@@ -517,16 +469,15 @@ namespace
         if (rectangle.orientation.direction == Direction::Counterclockwise)
             std::ranges::reverse(partWeights.begin(), partWeights.begin() + static_cast<std::ptrdiff_t>(partCount));
 
-        Layout layout = SelectLayout(std::span(partWeights).first(partCount), rectangle, curve);
-        if (rectangle.orientation.direction == Direction::Counterclockwise)
-            std::ranges::reverse(layout.regions.begin(),
-                layout.regions.begin() + static_cast<std::ptrdiff_t>(partCount));
+        // Terminal splits can write directly into the output range.
+        std::array<Region, 4> scratch;
+        const auto layout = count <= parts.size() ? output.subspan(range.begin, count) : std::span<Region>(scratch);
+        SelectLayout(std::span(partWeights).first(partCount), rectangle, curve, layout);
+        if (rectangle.orientation.direction == Direction::Counterclockwise) std::ranges::reverse(layout);
+        if (count <= parts.size()) return;
 
         for (std::size_t i = 0; i < partCount; ++i)
-        {
-            if (count <= parts.size()) output[parts[i].begin] = layout.regions[i];
-            else LayoutRange(layout.regions[i], prefix, parts[i], Curve::Hilbert, output);
-        }
+            LayoutRange(layout[i], prefix, parts[i], Curve::Hilbert, output);
     }
 
     CRect ToPixelRectangle(const Region& region, const CRect& parent)
@@ -552,36 +503,28 @@ void HilbertMooreTreeMap::ArrangeChildren(const std::span<const ULONGLONG> weigh
     assert(regions.size() == weights.size());
     if (weights.empty() || rectangle.IsEmpty()) return;
 
-    std::vector<double> positiveWeights;
-    std::vector<std::size_t> positiveIndices;
-    positiveWeights.reserve(weights.size());
-    positiveIndices.reserve(weights.size());
-    for (const auto [i, weight] : std::views::enumerate(weights))
+    // Accumulate positive weights directly, using equal shares when all children are empty.
+    const bool allEmpty = std::ranges::none_of(weights, std::identity{});
+    std::vector<double> prefix;
+    prefix.reserve(weights.size() + 1);
+    prefix.push_back(0.0);
+    for (const auto weight : weights)
     {
-        if (weight == 0) continue;
-        positiveWeights.push_back(static_cast<double>(weight));
-        positiveIndices.push_back(i);
+        if (allEmpty || weight != 0) prefix.push_back(prefix.back() + (allEmpty ? 1.0 : static_cast<double>(weight)));
     }
 
-    if (positiveWeights.empty())
-    {
-        positiveWeights.assign(weights.size(), 1.0);
-        positiveIndices.resize(weights.size());
-        std::iota(positiveIndices.begin(), positiveIndices.end(), 0uz);
-    }
-
-    std::vector prefix(positiveWeights.size() + 1, 0.0);
-    std::partial_sum(positiveWeights.begin(), positiveWeights.end(), prefix.begin() + 1);
-
-    std::vector<Region> layout(positiveWeights.size());
+    std::vector<Region> layout(prefix.size() - 1);
     const Region root{
         0.0, 0.0, static_cast<double>(rectangle.Width()),
         static_cast<double>(rectangle.Height()), state
     };
-    LayoutRange(root, prefix, { 0, positiveWeights.size() }, curve, layout);
+    LayoutRange(root, prefix, { 0, layout.size() }, curve, layout);
 
-    for (const auto [index, item] : std::views::zip(positiveIndices, layout))
+    auto item = layout.begin();
+    for (const auto [i, weight] : std::views::enumerate(weights))
     {
-        regions[index] = { ToPixelRectangle(item, rectangle), item.orientation };
+        if (!allEmpty && weight == 0) continue;
+        regions[i] = { ToPixelRectangle(*item, rectangle), item->orientation };
+        ++item;
     }
 }
