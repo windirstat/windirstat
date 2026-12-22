@@ -11,13 +11,14 @@ class CWdsProgressCtrl final : public MessageTarget<CWdsProgressCtrl, CProgressC
 {
 public:
     CWdsProgressCtrl() = default;
-
-protected:
-    void OnPaint();
-    bool OnEraseBkgnd(CDC*) { return true; }
-public:
+    void AdvanceMarquee();
+    void SetPercentage(int percent);
     static std::span<const RouteEntry> Routes();
 
+private:
+    float m_marqueePhase = 0;
+    void OnPaint();
+    bool OnEraseBkgnd(CDC*) { return true; }
 };
 
 // Run a task with progress feedback in a modal dialog or an owner-accessible modeless window.

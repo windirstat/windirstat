@@ -102,7 +102,6 @@ public:
     std::pair<int, int> GetRange() const { PBRANGE range{}; SendNativeMessage(PBM_GETRANGE, true, &range); return { range.iLow, range.iHigh }; }
     void SetRange(const int nMin, const int nMax) { SendNativeMessage(PBM_SETRANGE32, static_cast<WPARAM>(nMin), static_cast<LPARAM>(nMax)); }
     COLORREF SetBkColor(const COLORREF c) { return static_cast<COLORREF>(SendNativeMessage(PBM_SETBKCOLOR, 0, static_cast<LPARAM>(c))); }
-    void SetMarquee(const bool on, const int ms) { SendNativeMessage(PBM_SETMARQUEE, static_cast<WPARAM>(on), static_cast<LPARAM>(ms)); }
 };
 
 class CSliderCtrl final : public MessageTarget<CSliderCtrl, CWnd>

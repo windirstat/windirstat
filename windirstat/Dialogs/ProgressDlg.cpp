@@ -116,20 +116,13 @@ void CProgressDlg::UpdateDisplay()
     std::wstring details;
     if (total == 0)
     {
-        if (m_progressCtrl.ModifyStyle(0, PBS_MARQUEE)) m_progressCtrl.SetMarquee(true, 30);
-        m_progressCtrl.Invalidate(false);
+        m_progressCtrl.AdvanceMarquee();
     }
     else
     {
         // Switch to a determinate bar as soon as the total is known.
-        if (m_progressCtrl.GetStyle() & PBS_MARQUEE)
-        {
-            m_progressCtrl.SetMarquee(false, 0);
-            m_progressCtrl.ModifyStyle(PBS_MARQUEE, 0);
-            m_progressCtrl.Invalidate(false);
-        }
         const double percent = (static_cast<double>(current) * 100) / total;
-        m_progressCtrl.SetPos(static_cast<int>(std::clamp(percent, 0.0, 100.0)));
+        m_progressCtrl.SetPercentage(static_cast<int>(std::clamp(percent, 0.0, 100.0)));
         const auto formatted = FormatDouble(percent);
         details = HasFlag(Flags::PercentageOnly) ? std::format(L"{}: {}%", m_message, formatted) :
             std::format(L"{}: {}% ({} / {})", m_message, formatted, FormatCount(current), FormatCount(total));
@@ -212,6 +205,22 @@ INT_PTR CProgressDlg::ShowModal()
     return result;
 }
 
+void CWdsProgressCtrl::AdvanceMarquee()
+{
+    // Only the owner's timer advances the animation so repaints preserve a suspended scan's position.
+    constexpr ULONGLONG cycleMs = 1500;
+    m_marqueePhase = static_cast<float>(GetTickCount64() % cycleMs) / static_cast<float>(cycleMs);
+    ModifyStyle(0, PBS_MARQUEE);
+    Invalidate(false);
+}
+
+void CWdsProgressCtrl::SetPercentage(const int percent)
+{
+    // Repaint even when leaving the marquee at the control's current position.
+    if (ModifyStyle(PBS_MARQUEE, 0)) Invalidate(false);
+    SetPos(percent);
+}
+
 void CWdsProgressCtrl::OnPaint()
 {
     CPaintDC dc(this);
@@ -229,40 +238,29 @@ void CWdsProgressCtrl::OnPaint()
         dc.RoundRect(rect, CPoint(4, 4));
     }
 
-    // Draw progress fill (square)
-    const COLORREF progColor = DarkMode::SystemColor(COLOR_HIGHLIGHT);
+    // Measure the fill inside the clip region so even the first percent is visible on narrow bars.
     CRect progRect = rect;
-    progRect.Deflate(1, 1);
+    progRect.Deflate(2, 2, 1, 1);
+    if (progRect.IsEmpty()) return;
 
-    CRgn clipRgn(rect.left + 2, rect.top + 2, rect.right - 1, rect.bottom - 1, 2, 2);
-    dc.SelectClipRgn(&clipRgn);
-
+    CRgn clipRgn(progRect, 2, 2);
+    const int width = progRect.Width();
     if (GetStyle() & PBS_MARQUEE)
     {
-        constexpr ULONGLONG cycleMs = 1500;
-        const float phase = static_cast<float>(GetTickCount64() % cycleMs) / static_cast<float>(cycleMs);
-        const int width = progRect.Width();
         const int blockWidth = std::max(10, width / 5);
-        const int xOffset = static_cast<int>(phase * (width + blockWidth)) - blockWidth;
-
-        const int left = progRect.left, right = progRect.right;
-        const int start = left + xOffset;
-        progRect.left = std::clamp(start, left, right);
-        progRect.right = std::clamp(start + blockWidth, left, right);
-        if (progRect.left < progRect.right) dc.FillSolidRect(progRect, progColor);
+        progRect.left += static_cast<int>(m_marqueePhase * (width + blockWidth)) - blockWidth;
+        progRect.right = progRect.left + blockWidth;
     }
     else
     {
         const auto [lower, upper] = GetRange();
-        const float fraction = upper > lower
-            ? std::clamp(static_cast<float>(GetPos() - lower) / (upper - lower), 0.0f, 1.0f) : 0.0f;
-        if (fraction > 0.0f)
-        {
-            const int width = static_cast<int>(progRect.Width() * fraction);
-            progRect.right = progRect.left + std::max(0, width);
-            dc.FillSolidRect(progRect, progColor);
-        }
+        const int pos = GetPos();
+        if (pos <= lower || upper <= lower) return;
+        const int filled = static_cast<int>(static_cast<int64_t>(width) * (pos - lower) / (upper - lower));
+        progRect.right = progRect.left + std::max(1, filled);
     }
 
+    dc.SelectClipRgn(&clipRgn);
+    dc.FillSolidRect(progRect, DarkMode::SystemColor(COLOR_HIGHLIGHT));
     dc.SelectClipRgn(nullptr);
 }

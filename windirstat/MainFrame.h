@@ -108,7 +108,6 @@ public:
     CWinDirStatPane* GetVisualizationPane() const;
     CWinDirStatPane* GetActiveVisualization() const;
 
-    void CreateProgress(ULONGLONG range);
     void UpdateProgressRange(ULONGLONG range);
     void SetProgressComplete();
     void SuspendState(bool suspend);
@@ -132,14 +131,12 @@ public:
     void UpdateCleanupMenu(MenuRef menu, bool triggerAsync = true);
 
     UINT_PTR m_timer = 0;           // Timer for updating the display
-    bool m_progressVisible = false; // True while progress must be shown (either pacman or progress bar)
     bool m_scanSuspend = false;     // True if the scan has been suspended
     bool m_placementRestored = false;
     bool m_fontChangePending = false;
     bool m_toolBarRefreshPending = false;
     bool m_shuttingDown = false;    // Marks the process is shutting down so we can exit timers
     ULONGLONG m_progressRange = 0;  // Progress range. A range of 0 means Pacman should be used.
-    ULONGLONG m_progressPos = 0;    // Progress position (<= progressRange, or an item count when m_progressRange == 0)
     CItem* m_workingItem = nullptr;
 
     CSplitterWnd m_subSplitter{ COptions::SubSplitterPos.Obj() }; // Nested splitter holding two of the panes
@@ -157,8 +154,7 @@ public:
     LOGICAL_FOCUS m_logicalFocus = LF_NONE; // Which view has the logical focus
 
     CComPtr<ITaskbarList3> m_taskbarList;
-    TBPFLAG m_taskbarButtonState = TBPF_INDETERMINATE;
-    TBPFLAG m_taskbarButtonPreviousState = TBPF_INDETERMINATE;
+    TBPFLAG m_taskbarButtonState = TBPF_NOPROGRESS;
 
     // Cached values for cleanup menu queries (updated asynchronously)
     ULONGLONG m_recycleBinItems = 0;

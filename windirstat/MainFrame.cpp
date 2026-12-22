@@ -148,46 +148,24 @@ void CMainFrame::OnKeyDown(const UINT nChar, UINT /*nRepCnt*/, UINT /*nFlags*/)
 
 LRESULT CMainFrame::OnTaskButtonCreated(WPARAM, LPARAM)
 {
-    if (!m_taskbarList)
+    if (!m_taskbarList && FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr,
+        CLSCTX_ALL, IID_PPV_ARGS(&m_taskbarList))))
     {
-        if (FAILED(CoCreateInstance(CLSID_TaskbarList, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&m_taskbarList))))
-        {
-            VTRACE(L"CoCreateInstance(CLSCID_TaskbarList, nullptr, CLSCTX_ALL) failed");
-        }
+        VTRACE(L"CoCreateInstance(CLSCID_TaskbarList, nullptr, CLSCTX_ALL) failed");
+        return 0;
     }
+
+    // Restore both state and position even if a paused scan has no timer updates.
+    m_taskbarButtonState = TBPF_NOPROGRESS;
+    if (m_workingItem) UpdateProgress();
     return 0;
-}
-
-void CMainFrame::CreateProgress(ULONGLONG range)
-{
-    // Directory structure may contain other volumes or internal loops
-    // so set range to indicate there is no range so display pacman
-    if (!COptions::ExcludeVolumeMountPoints ||
-        !COptions::ExcludeJunctions ||
-        !COptions::ExcludeSymbolicLinksDirectory)
-    {
-        range = 0;
-    }
-
-    m_progressRange = range;
-    m_progressPos = 0;
-    m_progressVisible = true;
-    if (range > 0)
-    {
-        CreateStatusProgress();
-    }
-    else
-    {
-        CreatePacmanProgress();
-    }
 }
 
 void CMainFrame::UpdateProgressRange(const ULONGLONG range)
 {
     // Resync the range after hardlink adjustment so that the scan-based position
     // and the range share the same calculation basis, converging exactly at 100%.
-    if (m_progressVisible && m_progressRange > 0)
-        m_progressRange = range;
+    if (m_progressRange) m_progressRange = range;
 }
 
 void CMainFrame::SetProgressComplete()
@@ -216,78 +194,59 @@ void CMainFrame::SetProgressComplete()
 void CMainFrame::SuspendState(const bool suspend)
 {
     m_scanSuspend = suspend;
-    if (m_taskbarList)
-    {
-        if (suspend && m_taskbarButtonState != TBPF_PAUSED)
-        {
-            m_taskbarButtonPreviousState = m_taskbarButtonState;
-            m_taskbarList->SetProgressState(*this, m_taskbarButtonState = TBPF_PAUSED);
-        }
-        else if (!suspend && (m_taskbarButtonState & TBPF_PAUSED) != 0)
-        {
-            m_taskbarList->SetProgressState(*this, m_taskbarButtonState = m_taskbarButtonPreviousState);
-        }
-    }
     CPacman::SetGlobalSuspendState(suspend);
     UpdateProgress();
 }
 
 void CMainFrame::UpdateProgress()
 {
-    // Update working item tracker if changed
-    const auto currentRoot = CWinDirStatModel::Get()->GetRootItem();
-    if (currentRoot != m_workingItem &&
-        currentRoot != nullptr && !currentRoot->IsDone())
+    auto* model = CWinDirStatModel::Get();
+    const auto root = model->GetRootItem();
+    if (!root) return;
+
+    // Disk usage is meaningful only when the scan excludes other volumes and directory loops.
+    if (root != m_workingItem)
     {
-        m_workingItem = currentRoot;
-        CreateProgress(m_workingItem->GetProgressRange());
+        if (root->IsDone()) return;
+        m_workingItem = root;
+        m_progressRange = COptions::ExcludeVolumeMountPoints && COptions::ExcludeJunctions &&
+            COptions::ExcludeSymbolicLinksDirectory ? root->GetProgressRange() : 0;
+        if (m_progressRange) CreateStatusProgress();
+        else CreatePacmanProgress();
     }
 
-    // Exit early if we are not ready for visual updates
-    if (!m_progressVisible || m_workingItem == nullptr || currentRoot == nullptr) return;
+    // Hard links can count more than once until the scan finishes.
+    const auto pos = m_progressRange ? root->GetProgressPos() : 0;
+    const int percent = m_progressRange ? static_cast<int>(
+        std::min(100.0, static_cast<double>(pos) * 100 / m_progressRange)) : 0;
 
-    // Update pacman graphic (does nothing if hidden)
-    m_progressPos = m_workingItem->GetProgressPos();
-    m_pacman.Drive();
+    // Keep the bar moving while drive metadata loads before the first percent.
+    if (m_progress == nullptr) m_pacman.Drive();
+    else if (percent > 0) m_progress.SetPercentage(percent);
+    else if (!m_scanSuspend) m_progress.AdvanceMarquee();
 
-    std::wstring titlePrefix;
-    std::wstring suspended;
+    // Derive the taskbar state from the same reading on every transition, including resume.
+    if (m_taskbarList)
+    {
+        const bool measured = percent > 0 && percent < 100;
+        auto state = TBPF_NOPROGRESS;
+        if (m_scanSuspend) state = TBPF_PAUSED;
+        else if (measured) state = TBPF_NORMAL;
+        else if (m_progress != nullptr) state = TBPF_INDETERMINATE;
+        if (state != m_taskbarButtonState && SUCCEEDED(m_taskbarList->SetProgressState(*this, state)))
+            m_taskbarButtonState = state;
+        if (measured) m_taskbarList->SetProgressValue(*this, pos, m_progressRange);
+    }
 
-    // Display the suspend text in the bar if suspended
-    if (IsScanSuspended())
+    // Show the scan target with either its percentage or the localized scanning label.
+    static const std::wstring scanningString = Localization::Lookup(IDS_SCANNING);
+    std::wstring titlePrefix = percent > 0 ? std::to_wstring(percent) + L"%" : scanningString;
+    if (m_scanSuspend)
     {
         static const std::wstring suspendString = Localization::Lookup(IDS_SUSPENDED);
-        suspended = suspendString;
+        titlePrefix += L" " + suspendString;
     }
-
-    if (m_progressRange > 0 && m_progress.m_hWnd != nullptr)
-    {
-        // Limit progress at 100% as hard-linked files will count twice
-        const int pos = std::min(static_cast<int>((m_progressPos * 100ull) / m_progressRange), 100);
-        m_progress.SetPos(pos);
-
-        titlePrefix = std::to_wstring(pos) + L"% " + suspended;
-        if (m_taskbarList && m_taskbarButtonState != TBPF_PAUSED)
-        {
-            if (pos == 100)
-            {
-                m_taskbarList->SetProgressState(*this, m_taskbarButtonState = TBPF_INDETERMINATE);
-            }
-            else
-            {
-                m_taskbarList->SetProgressState(*this, m_taskbarButtonState = TBPF_NORMAL);
-                m_taskbarList->SetProgressValue(*this, m_progressPos, m_progressRange);
-            }
-        }
-    }
-    else
-    {
-        static const std::wstring scanningString = Localization::Lookup(IDS_SCANNING);
-        titlePrefix = scanningString + L" " + suspended;
-    }
-
-    TrimString(titlePrefix);
-    CWinDirStatModel::Get()->SetScanTitlePrefix(titlePrefix);
+    model->SetScanTitlePrefix(titlePrefix);
 }
 
 void CMainFrame::CreateStatusProgress()
@@ -304,10 +263,6 @@ void CMainFrame::CreateStatusProgress()
         m_progress.ModifyStyle(WS_BORDER, 0);
 
         OnAppearanceChanged();
-    }
-    if (m_taskbarList)
-    {
-        m_taskbarList->SetProgressState(*this, m_taskbarButtonState = TBPF_INDETERMINATE);
     }
 }
 
@@ -337,7 +292,7 @@ void CMainFrame::DestroyProgress()
     }
 
     m_workingItem = nullptr;
-    m_progressVisible = false;
+    m_progressRange = 0;
     UpdatePaneText();
 }
 
