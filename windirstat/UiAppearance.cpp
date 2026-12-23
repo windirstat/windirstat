@@ -556,8 +556,9 @@ static LRESULT CALLBACK ScaledButtonSubclass(const HWND window, const UINT messa
     const bool mouse = message == WM_MOUSEMOVE || message == WM_MOUSELEAVE;
     const LRESULT state = mouse ? SendMessageW(window, BM_GETSTATE, 0, 0) : 0;
     const LRESULT result = DefSubclassProc(window, message, wParam, lParam);
-    if (message == BM_SETCHECK || message == BM_SETSTATE || message == WM_ENABLE ||
-        message == WM_SETFOCUS || message == WM_KILLFOCUS || message == WM_UPDATEUISTATE ||
+    if (message == BM_SETCHECK || message == BM_SETSTATE || message == BM_SETSTYLE ||
+        message == WM_SETTEXT || message == WM_ENABLE || message == WM_SETFOCUS ||
+        message == WM_KILLFOCUS || message == WM_UPDATEUISTATE ||
         (mouse && state != SendMessageW(window, BM_GETSTATE, 0, 0)))
         InvalidateRect(window, nullptr, false);
     return result;
