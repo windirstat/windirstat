@@ -368,6 +368,13 @@ function Test-ScaledLocalization {
         'Formatted threshold labels use the supplied localized prefix'
     Assert-True (@($labels | Where-Object { $_ -like 'Coût : *mois-test*' }).Count -eq 4) `
         'Cost labels use localized prefixes and time suffixes at the configured font scale'
+    $assertCustomPaint = {
+        param([IntPtr] $Control, [string] $Because, [string] $Name)
+        $before = Get-StableFrame $Control $Name
+        [TestDesktop]::Repaint($Control)
+        Assert-FrameEqual (Get-StableFrame $Control $Name) $before $Because $Name
+    }
+
     $dialog = Open-AppDialog $app 'ID_CONFIGURE'
     Select-SettingsPage $dialog 'General'
     $checkbox = Get-DialogControl $dialog 'IDC_SHOW_TIME_SECONDS'
@@ -376,7 +383,21 @@ function Test-ScaledLocalization {
         'The scaled settings control retains usable geometry'
     Set-DialogCheck $dialog 'IDC_SHOW_TIME_SECONDS' $true
     Assert-Equal ([TestDesktop]::Message($checkbox, 0x00F0).ToInt32()) 1 'A scaled localized checkbox remains operable'
+    [TestDesktop]::ParkCursor($dialog)
+    [TestDesktop]::SetText($checkbox, 'Updated scaled label')
+    & $assertCustomPaint $checkbox 'WM_SETTEXT on a visible scaled checkbox repaints with the custom renderer' 'scaled-checkbox-text'
+    [void][TestDesktop]::Message($checkbox, 0x00F4, 0x0003, 1)
+    & $assertCustomPaint $checkbox 'BM_SETSTYLE on a visible scaled checkbox repaints with the custom renderer' 'scaled-checkbox-style'
     Close-AppDialog $dialog
+
+    $work = [System.Windows.Forms.Screen]::FromHandle($app.Window).WorkingArea
+    [TestDesktop]::MoveCursor($work.Left + 2, $work.Top + 2)
+    $selectDrives = Open-AppDialog $app 'ID_FILE_SELECT' 'IDC_TARGET_DRIVES_LIST'
+    [void][TestDesktop]::Message($selectDrives, 0)
+    $radio = Get-DialogControl $selectDrives 'IDC_RADIO_TARGET_DRIVES_ALL'
+    & $assertCustomPaint $radio 'Updating a visible scaled radio button text repaints with the custom renderer' 'scaled-radio-text'
+    Close-AppDialog $selectDrives
+
     Invoke-AppCommand $app 'ID_VIEW_ALL_FILES'
     Assert-GraphRendered $app | Out-Null
 }
