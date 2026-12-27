@@ -128,6 +128,22 @@ function Test-SettingsTransaction {
     Close-AppDialog $dialog
 }
 
+function Test-LocalTimestamps {
+    param($Context, $Case)
+    # Standard and daylight saving time give the same local time different UTC offsets.
+    foreach ($month in 1, 7) {
+        $path = New-TestFile (Join-Path $Context.Fixture "month-$month.txt") 101
+        [IO.File]::SetLastWriteTime($path, [datetime]::new(2024, $month, 15, 12, 34, 0, [DateTimeKind]::Local))
+    }
+    $app = Start-TestApp @($Context.Fixture)
+    $list = Get-AppList $app -AllFiles
+    $times = [NativeListViewHelper]::GetItemTexts($list, 8)
+    foreach ($month in 1, 7) {
+        $shown = $times[(Find-AppRow $list "month-$month.txt")]
+        Assert-True ($shown -match '\b12:34\b') "A file from month $month keeps its local time (observed '$shown')"
+    }
+}
+
 function Test-SettingsReparseRefresh {
     param($Context, $Case)
     $other = Join-Path $Context.Root 'other'
@@ -221,6 +237,10 @@ Register-Scenario interaction.settings-roundtrip Interaction `
 Register-Scenario interaction.settings-transaction Interaction `
     'Cross-page validation applies display settings atomically and persists them' `
     Test-SettingsTransaction -Tags Persistence -Requires Windows,Desktop
+
+Register-Scenario interaction.local-timestamps Interaction `
+    'File dates use the daylight saving time of their own season' `
+    Test-LocalTimestamps -Requires Windows,Desktop
 
 Register-Scenario interaction.settings-reparse Interaction `
     'Reparse preferences and filters refresh all selected roots' `
