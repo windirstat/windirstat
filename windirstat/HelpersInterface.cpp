@@ -112,9 +112,9 @@ std::wstring FormatDouble(const double d) noexcept
 
 std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
 {
-    SYSTEMTIME st;
-    FILETIME ft;
-    if (FileTimeToLocalFileTime(&t, &ft) == 0 || FileTimeToSystemTime(&ft, &st) == 0)
+    // Convert with the UTC offset of the date itself. FileTimeToLocalFileTime always applies today's offset.
+    SYSTEMTIME utc, st;
+    if (FileTimeToSystemTime(&t, &utc) == 0 || SystemTimeToTzSpecificLocalTime(nullptr, &utc, &st) == 0)
     {
         return {};
     }
