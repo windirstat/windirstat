@@ -131,16 +131,22 @@ function Test-SettingsTransaction {
 function Test-LocalTimestamps {
     param($Context, $Case)
     # Standard and daylight saving time give the same local time different UTC offsets.
-    foreach ($month in 1, 7) {
-        $path = New-TestFile (Join-Path $Context.Fixture "month-$month.txt") 101
-        [IO.File]::SetLastWriteTime($path, [datetime]::new(2024, $month, 15, 12, 34, 0, [DateTimeKind]::Local))
+    $dates = @(1, 7 | ForEach-Object { [datetime]::new(2024, $_, 15, 12, 34, 0, [DateTimeKind]::Local) })
+    if ([TimeZoneInfo]::Local.GetUtcOffset($dates[0]) -eq [TimeZoneInfo]::Local.GetUtcOffset($dates[1])) {
+        Skip-Scenario 'The local time zone does not change UTC offset between January and July.'
     }
-    $app = Start-TestApp @($Context.Fixture)
-    $list = Get-AppList $app -AllFiles
+    foreach ($date in $dates) {
+        $path = New-TestFile (Join-Path $Context.Fixture "month-$($date.Month).txt") 101
+        [IO.File]::SetLastWriteTime($path, $date)
+    }
+    $app = Start-TestApp @($Context.Fixture) -Hidden
+    $list = Get-AppListWithRow $app 'month-1.txt' 'The hidden list exposes the timestamped files'
+    $names = [NativeListViewHelper]::GetItemTexts($list)
     $times = [NativeListViewHelper]::GetItemTexts($list, 8)
-    foreach ($month in 1, 7) {
-        $shown = $times[(Find-AppRow $list "month-$month.txt")]
-        Assert-True ($shown -match '\b12:34\b') "A file from month $month keeps its local time (observed '$shown')"
+    foreach ($date in $dates) {
+        $shown = $times[(Find-AppRow $list "month-$($date.Month).txt" -Texts $names)]
+        Assert-True ($shown -match '\b12\D+34\b') `
+            "A file from month $($date.Month) keeps its local time (observed '$shown')"
     }
 }
 
@@ -240,7 +246,7 @@ Register-Scenario interaction.settings-transaction Interaction `
 
 Register-Scenario interaction.local-timestamps Interaction `
     'File dates use the daylight saving time of their own season' `
-    Test-LocalTimestamps -Requires Windows,Desktop
+    Test-LocalTimestamps -Requires Windows,NativeLists
 
 Register-Scenario interaction.settings-reparse Interaction `
     'Reparse preferences and filters refresh all selected roots' `
