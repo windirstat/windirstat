@@ -176,6 +176,7 @@ void CPageCleanups::OnBnClickedRemove()
 
     m_udc.erase(m_udc.begin() + m_current);
     m_customCleanupList.DeleteString(m_current);
+
     // Removing the last row selects the predecessor, or clears selection when the list is empty.
     if (std::cmp_equal(m_current, m_udc.size())) --m_current;
     m_customCleanupList.SetCurSel(m_current);

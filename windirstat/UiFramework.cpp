@@ -57,7 +57,7 @@ bool WaitForHandleWithUiUpdates(const HANDLE handle) noexcept
 }
 
 // -----------------------------------------------------------------------------
-//  Message dispatch
+// Message dispatch
 // -----------------------------------------------------------------------------
 MessageResult CCmdTarget::RouteControl(const UINT message, const UINT code, const UINT id, const LPARAM data,
     const bool execute)
@@ -154,7 +154,7 @@ MessageResult CWnd::OnNotify(WPARAM, const LPARAM lParam)
 }
 
 // -----------------------------------------------------------------------------
-//  Command state
+// Command state
 // -----------------------------------------------------------------------------
 CCmdUI CCmdTarget::GetCommandState(const UINT id)
 {
@@ -281,6 +281,7 @@ void WindowRef::CenterWindow()
     if (hParent == nullptr) hParent = ::GetDesktopWindow(); // If no parent is available, use the desktop window as the parent for centering
 
     CRect rcParent{}, rcWnd{};
+
     // Get the dimensions of the parent window and the dialog window
     if (!::GetWindowRect(hParent, &rcParent) || !::GetWindowRect(m_hWnd, &rcWnd)) return;
 

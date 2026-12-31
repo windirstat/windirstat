@@ -646,6 +646,7 @@ FinderRemote::Page FinderRemote::ReadAzurePage(const bool recursive, const bool 
             if (!entry.directory) entry.size = RemoteSize(properties->Child(L"Content-Length"));
             entry.modified = RemoteTime(properties->Child(L"Last-Modified"));
         }
+
         // A recursive probe accepts only the selected concrete directory.
         if (recursive && probe && (!entry.directory || entry.key != prefix)) continue;
         if (!recursive && entry.directory)
@@ -1189,6 +1190,7 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
                     catch (const RemoteFailure& failure) { if (!failure.missing) throw; }
                     return std::nullopt;
                 };
+
                 // A server may weaken the tag of a version changed within the last second. Once that second passes,
                 // the strong form of the tag names the same version, which a deletion can then require exactly.
                 const auto settle = [&]
@@ -1229,6 +1231,7 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
                             if (status < 200 || status >= 300) RemoteStatus(status, 204);
                         }
                     }
+
                     // A failed precondition means the entry changed after its listing, so it stays
                     else if (response.status != 200 && response.status != 404 && response.status != 412)
                         RemoteStatus(response, 204);
@@ -1297,7 +1300,7 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
                 continue;
             }
 
-            // Decode only the current batch. Never retry an ambiguous destructive response.
+            // Delete only the current batch. Never retry an ambiguous destructive response.
             const auto limit = group.target.protocol == RemoteProtocol::S3 ? 1000 : 256;
             for (const auto chunk : group.files | std::views::chunk(limit))
             {

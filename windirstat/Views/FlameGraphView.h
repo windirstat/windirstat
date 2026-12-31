@@ -13,10 +13,9 @@
 class CWinDirStatModel;
 class CItem;
 
-//
-// CFlameGraphView. The flame graph (icicle plot) window.
-// A standalone pane that parallels CTreeMapView.
-//
+// -----------------------------------------------------------------------------
+// CFlameGraphView - Flame graph (icicle plot) view pane
+// -----------------------------------------------------------------------------
 class CFlameGraphView final : public MessageTarget<CFlameGraphView, CGraphView>
 {
 public:

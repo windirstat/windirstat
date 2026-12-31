@@ -44,7 +44,7 @@ namespace wds
     inline constexpr auto chrAttributeCompressed   = L'C'; /*FILE_ATTRIBUTE_COMPRESSED*/
     inline constexpr auto chrAttributeOffline      = L'O'; /*FILE_ATTRIBUTE_OFFLINE*/
     inline constexpr auto chrAttributeEncrypted    = L'E'; /*FILE_ATTRIBUTE_ENCRYPTED*/
-    inline constexpr auto chrAttributeSparse       = L'Z'; /*FILE_ATTRIBUTE_SPARSE*/
+    inline constexpr auto chrAttributeSparse       = L'Z'; /*FILE_ATTRIBUTE_SPARSE_FILE*/
 
     inline constexpr auto strWinDirStat = L"WinDirStat";
     inline constexpr auto strShellVerbClsid = L"{2F25718A-11B5-424B-9079-1241A540A4AF}";

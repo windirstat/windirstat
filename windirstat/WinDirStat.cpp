@@ -416,14 +416,14 @@ bool CDirStatApp::InitInstance(const wchar_t* commandLine, const int showCommand
     const bool hideApp = m_report.IsExport();
     const bool autoElevate = IsElevationAvailable() && COptions::AutoElevate && !COptions::ShowElevationPrompt;
 
-    // Elevate non-interactive operations before rejecting protected paths or applying changes.
-    // A relaunch cannot inherit standard output, so a dash save continues without elevating.
+    // Elevate non-interactive operations first; stdout-redirected saves continue without relaunching.
     if (autoElevate && ((hideApp && m_report.path != L"-") || options.legacyUninstall))
         RunElevated(commandLine, hideApp);
 
     if (options.legacyUninstall)
     {
         LegacyUninstall();
+
         // Terminate even if cleanup returned early.
         ExitProcess(0);
     }

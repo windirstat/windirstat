@@ -9,7 +9,9 @@
 #include "pch.h"
 #include "GraphView.h"
 
-// Stable splitter pane that owns the renderer-specific visualization windows.
+// -----------------------------------------------------------------------------
+// CVisualizationPane - Splitter pane owning active graph views
+// -----------------------------------------------------------------------------
 class CVisualizationPane final : public MessageTarget<CVisualizationPane, CWinDirStatPane>
 {
 public:

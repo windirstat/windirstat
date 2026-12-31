@@ -9,9 +9,9 @@
 #include "pch.h"
 #include "PageShared.h"
 
-//
-// CPageGeneral. "Settings" property page "General".
-//
+// -----------------------------------------------------------------------------
+// CPageGeneral - Settings page: General
+// -----------------------------------------------------------------------------
 class CPageGeneral final : public MessageTarget<CPageGeneral, CSettingsPage>
 {
 public:

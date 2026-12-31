@@ -243,6 +243,7 @@ LRESULT CFileWatcherControl::OnWatcherChange(WPARAM, LPARAM)
             EnsureItemVisible(static_cast<CTreeListItem*>(items.back()));
         }
     }
+
     // A producer may have queued a change while the flag suppressed its notification.
     m_changePending = false;
     if (!m_pendingItems.empty()) PostWatcherChange();

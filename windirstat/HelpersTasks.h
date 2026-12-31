@@ -50,8 +50,7 @@ constexpr std::array HashAlgorithms = {
     HashAlgorithmInfo{ HASH_XXHASH, nullptr, L"xxHash" }
 };
 
-// Used at runtime to distinguish between mount points and junction points since they
-// share the same reparse tag on the file system.
+// Distinguish mount points from junction points, which share the same reparse tag.
 constexpr DWORD IO_REPARSE_TAG_JUNCTION_POINT = ~IO_REPARSE_TAG_MOUNT_POINT;
 
 template<typename T>

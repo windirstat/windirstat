@@ -109,7 +109,9 @@ public:
     }
 };
 
-// --- Construction / Destruction ---
+// -----------------------------------------------------------------------------
+// Construction / Destruction
+// -----------------------------------------------------------------------------
 
 void* CItem::operator new(const size_t size, const ITEMTYPE type, const std::wstring_view name)
 {
@@ -158,8 +160,7 @@ CItem::CItem(const ITEMTYPE type, const std::wstring_view name) : m_type(type)
         std::wstring nameTmp(name);
         if (nameTmp.ends_with(L":")) nameTmp.append(L"\\");
 
-        // The name string on the drive is two parts separated by a pipe. For example,
-        // C:\|Local Disk (C:) is the true path followed by the name description
+        // Drive names pair the path and display label separated by a pipe (e.g., C:\|Local Disk (C:)).
         SetName(std::format(L"{:.2}|{}", nameTmp, FormatVolumeNameOfRootPath(nameTmp)));
         m_attributes = LOWORD(GetFileAttributes(GetPathLong().c_str()));
     }
@@ -241,11 +242,14 @@ CItem::~CItem()
         }
         std::destroy_at(GetFolderInfo());
     }
+
     // Release any MTP shell metadata registered to this item
     if (IsTypeOrFlag(ITF_MTP)) FinderMtp::UnregisterPath(m_index);
 }
 
-// --- Hierarchy ---
+// -----------------------------------------------------------------------------
+// Hierarchy
+// -----------------------------------------------------------------------------
 
 const std::vector<CItem*>& CItem::GetChildren() const noexcept
 {
@@ -506,7 +510,9 @@ void CItem::ReconcileScanResult(const bool cancelled)
     SetFlag(ITF_SCANERROR, !incomplete);
 }
 
-// --- Size & Stats ---
+// -----------------------------------------------------------------------------
+// Size & Stats
+// -----------------------------------------------------------------------------
 
 ULONGLONG CItem::GetSizePhysical() const noexcept
 {
@@ -641,7 +647,9 @@ void CItem::ExtensionDataProcessChildren(const bool remove)
     }
 }
 
-// --- Attributes & Properties ---
+// -----------------------------------------------------------------------------
+// Attributes & Properties
+// -----------------------------------------------------------------------------
 
 DWORD CItem::GetAttributes() const noexcept
 {
@@ -717,8 +725,8 @@ void CItem::UpwardUpdateLastChange(const FILETIME& t) noexcept
 
 void CItem::UpwardRecalcLastChange(std::unordered_map<const CItem*, FinderBasicContext>& folderContexts)
 {
-    // recalculate this folder and its ancestors from their own time on disk and their remaining children,
-    // read as a new scan does: a folder from the listing of its parent, a drive from its own handle
+    // Recalculate this folder and its ancestors from their own time on disk and their remaining children,
+    // read as a new scan does: a folder from the listing of its parent, a drive from its own handle.
     for (auto p = this; p != nullptr; p = p->GetParent())
     {
         FILETIME newMax{};
@@ -746,7 +754,9 @@ void CItem::UpwardRecalcLastChange(std::unordered_map<const CItem*, FinderBasicC
     }
 }
 
-// --- Paths & Names ---
+// -----------------------------------------------------------------------------
+// Paths & Names
+// -----------------------------------------------------------------------------
 
 void CItem::SetName(const std::wstring_view name)
 {
@@ -772,6 +782,7 @@ std::wstring_view CItem::GetNameView(const bool stripDrivePrefix) const noexcept
 {
     if (IsTypeOrFlag(IT_HLINKS_FILE)) return GetLinkedItem()->GetNameView(stripDrivePrefix);
     const std::wstring_view name(GetNameBuffer(), m_nameLen);
+
     // Drive names store the two-character drive identifier and a pipe before the display label.
     return stripDrivePrefix && IsTypeOrFlag(IT_DRIVE) ? name.substr(std::wstring_view(L"?:|").size()) : name;
 }
@@ -1130,7 +1141,9 @@ std::wstring CItem::GetPathWithoutSlash() const
     return path;
 }
 
-// --- Scanning & Done State ---
+// -----------------------------------------------------------------------------
+// Scanning & Done State
+// -----------------------------------------------------------------------------
 
 void CItem::SetDone()
 {
@@ -1393,8 +1406,7 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
 
         if (item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY))
         {
-            // WSL folders come from a tree the helper lists inside the distribution; one shown in place of its
-            // virtual disk has no share to fall back on, since the share also lists other filesystems
+            // Virtual-disk WSL trees have no share fallback because the share also lists other filesystems.
             const bool wslHelper = item->IsTypeOrFlag(ITF_WSL) && (COptions::UseFastScanEngine ||
                 !item->GetEnumRoot()->IsScanRoot()) && finderWsl.Resolve(item, queue);
 

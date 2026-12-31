@@ -10,9 +10,9 @@
 
 #include "pch.h"
 
-//
-// CIconHandler. Handles all shell information lookup.
-//
+// -----------------------------------------------------------------------------
+// CIconHandler - Shell icon and file-type info lookup
+// -----------------------------------------------------------------------------
 class CIconHandler final
 {
     static constexpr UINT WDS_SHGFI_DEFAULTS = SHGFI_USEFILEATTRIBUTES | SHGFI_ICON | SHGFI_ADDOVERLAYS |

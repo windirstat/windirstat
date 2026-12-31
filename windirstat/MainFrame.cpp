@@ -163,8 +163,7 @@ LRESULT CMainFrame::OnTaskButtonCreated(WPARAM, LPARAM)
 
 void CMainFrame::UpdateProgressRange(const ULONGLONG range)
 {
-    // Resync the range after hardlink adjustment so that the scan-based position
-    // and the range share the same calculation basis, converging exactly at 100%.
+    // Resync the range to the hardlink-adjusted scan size so progress converges to 100%.
     if (m_progressRange) m_progressRange = range;
 }
 
@@ -270,7 +269,7 @@ void CMainFrame::CreatePacmanProgress()
 {
     if (m_pacman.m_hWnd == nullptr)
     {
-        // Get rectangle and remove top/bottom border dimension
+        // Place the Pacman control across the idle status pane
         const CRect rc = m_wndStatusBar.GetPaneRect(CStatusBar::PaneId::Idle);
         m_pacman.CreateChild(WS_VISIBLE, rc, &m_wndStatusBar, ID_WDS_CONTROL);
         m_pacman.Start();
@@ -396,7 +395,7 @@ void CMainFrame::OnClose()
     // Stop deletions before the tree they read goes away
     CWinDirStatModel::Get()->CancelDeletions(true);
 
-    // Suspend the scan and wait for scan to complete
+    // Abort the scan and wait for workers to exit
     CWinDirStatModel::Get()->StopScanningEngine(CWinDirStatModel::Abort);
 
     if (m_cleanupThread.joinable()) RunTaskWithUiUpdates([this] { m_cleanupThread.join(); });
@@ -579,6 +578,7 @@ void CMainFrame::ApplyPaneVisibility(const bool restoreDuringScan)
         ExpandFileTabbedView();
         return;
     }
+
     // Collapse hidden panes in their owning splitter.
     const auto collapse = [](const CWinDirStatPane* pane)
     {
@@ -658,7 +658,7 @@ void CMainFrame::OnTimer(const UINT_PTR nIDEvent)
     const bool doInfrequentUpdate = updateCounter++ % 15 == 0;
     if (doInfrequentUpdate && !IsIconic())
     {
-        // Update memory usage
+        // Refresh status bar panes (selection/hover text, size, and memory usage)
         UpdatePaneText();
     }
 

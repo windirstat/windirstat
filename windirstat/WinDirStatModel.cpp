@@ -261,8 +261,7 @@ void CWinDirStatModel::SetHighlightExtension(const std::wstring & ext, const boo
     m_highlightExtension = ext;
     m_highlightUnregistered = unregistered;
 
-    // Precompute the unregistered extensions once so the treemap highlight can test each
-    // leaf with a single lock-free lookup instead of a per-leaf registry query
+    // Precompute unregistered extensions for lock-free treemap highlight lookups.
     m_highlightExtensions.clear();
     if (unregistered)
     {
@@ -385,15 +384,13 @@ void CWinDirStatModel::OpenItem(const CItem* item, const std::wstring & verb)
 
 void CWinDirStatModel::RebuildExtensionData()
 {
-    // Snapshot the registered extensions up front so all registration tests below (and on
-    // the UI thread afterwards) are lock-free lookups against an immutable set
+    // Snapshot registered extensions into an immutable set for lock-free lookups.
     RebuildRegisteredExtensions();
 
     // Do initial extension information population if necessary
     if (m_extensionData.empty()) GetRootItem()->ExtensionDataProcessChildren();
 
-    // Each registered extension is colored on its own; when grouping is enabled the
-    // unregistered extensions are gathered so the whole group can share one color
+    // Color registered extensions individually; group unregistered ones when grouping is enabled.
     const bool group = COptions::GroupUnregisteredTypes;
     std::vector<std::pair<ULONGLONG, SExtensionRecord*>> units;
     std::vector<SExtensionRecord*> unregistered;
@@ -453,8 +450,7 @@ static HRESULT DeleteScannedItems(const std::vector<CItem*>& items, const bool s
         return finder->GetResult().outcome == ScanOutcome::Complete;
     };
 
-    // Exceptions escaping a parallel algorithm terminate the process. Stop the walk and propagate the first
-    // failure to the progress dialog once all parallel visits have returned.
+    // Catch exceptions inside the parallel walk and report the first failure after all visits return.
     std::atomic<bool> failed = false;
     std::exception_ptr failure;
     const auto stopped = [&] { return progress.IsCancelled() || failed; };
@@ -650,8 +646,7 @@ void CWinDirStatModel::OnCleanupDelete(const UINT id)
         Get()->InvalidateSelectionCache();
     }
 
-    // Queue what is not queued yet, by kind: remote storage, the shell, or the scanned filesystem. Recycling goes
-    // through the shell, as does every local deletion while Microsoft's dialogs show progress.
+    // Queue unqueued items by kind: remote storage, shell (recycling or Microsoft dialogs), or filesystem.
     const bool microsoft = COptions::ShowMicrosoftProgress;
     const auto queued = [this](const CItem* item)
     {
@@ -791,8 +786,7 @@ void CWinDirStatModel::FinishDeletions(const DWORD workerError)
 
 void CWinDirStatModel::CancelDeletions(const bool abandon)
 {
-    // Stop the worker, including a shell operation it waits on. Abandoning skips the refresh, as when the tree the
-    // worker reads goes away.
+    // Stop the worker and any active shell wait; abandoning skips the refresh when the tree is closing.
     if (!m_deleting) return;
     m_deletionAbandoned = abandon;
     m_deletionProgress->SendMessage(WM_COMMAND, IDCANCEL);
@@ -952,8 +946,7 @@ std::wstring CWinDirStatModel::BuildUserDefinedCleanupCommandLine(const std::wst
 
     std::wstring s = format;
 
-    // Because file names can contain "%", we first replace our placeholders with
-    // strings which contain a forbidden character.
+    // Replace placeholders with strings containing a forbidden filename character because names may contain "%".
     ReplaceString(s, L"%p", L">p");
     ReplaceString(s, L"%n", L">n");
     ReplaceString(s, L"%sp", L">sp");

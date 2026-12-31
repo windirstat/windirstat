@@ -8,7 +8,9 @@
 
 #include "pch.h"
 
-// Per-row animation state follows scan activity. Suspension can also be set for a single draw.
+// -----------------------------------------------------------------------------
+// CPacman - Per-row scan activity animation
+// -----------------------------------------------------------------------------
 class CPacman final
 {
 public:

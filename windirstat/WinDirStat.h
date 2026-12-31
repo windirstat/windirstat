@@ -15,10 +15,9 @@ class CWinDirStatModel;
 // Frequently used "globals"
 CIconHandler* GetIconHandler();
 
-//
-// CDirStatApp. The application object.
-// Knows about RAM Usage, Mount points, Help files and the CIconHandler.
-//
+// -----------------------------------------------------------------------------
+// CDirStatApp - Application singleton and startup helpers
+// -----------------------------------------------------------------------------
 class CDirStatApp final : public MessageTarget<CDirStatApp, CCmdTarget>
 {
 public:

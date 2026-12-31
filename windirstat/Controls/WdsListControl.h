@@ -10,7 +10,9 @@
 class CWdsListControl;
 class CWdsListItem;
 
-// Sort by the primary column, using a different secondary column to break ties.
+// -----------------------------------------------------------------------------
+// SSorting - Primary and secondary column sort specification
+// -----------------------------------------------------------------------------
 struct SSorting
 {
     int column1 = 0;
@@ -24,13 +26,9 @@ struct SSorting
     bool operator()(const CWdsListItem* left, const CWdsListItem* right) const;
 };
 
-//
-// CWdsListItem. An item in a CWdsListControl.
-// Some columns (subitems) may be owner drawn (DrawSubItem() returns true);
-// CWdsListControl draws the texts (GetText()) of all others.
-// DrawLabel() draws a standard label (with icon, text, selection and focus rect)
-//
-
+// -----------------------------------------------------------------------------
+// CWdsListItem - Row item for CWdsListControl
+// -----------------------------------------------------------------------------
 class CWdsListItem
 {
 public:
@@ -39,6 +37,7 @@ public:
 
     // This text is drawn if DrawSubItem returns false
     virtual std::wstring GetText(int subitem) const = 0;
+
     // This color is used for the current item
     virtual COLORREF GetItemTextColor() const
     {
@@ -61,8 +60,9 @@ public:
     void DrawPercentage(CDC* pdc, CRect rc, double fraction, COLORREF color) const;
 };
 
-// Owner-data report view with buffered row drawing and stable sorting.
-// The control draws its own grid, so leave LVS_EX_GRIDLINES off.
+// -----------------------------------------------------------------------------
+// CWdsListControl - Buffered owner-data report list with custom grid lines
+// -----------------------------------------------------------------------------
 class CWdsListControl : public MessageTarget<CWdsListControl, CListCtrl>
 {
 public:
@@ -96,8 +96,7 @@ public:
     void RemoveListItem(int i, int c = 1);
     void RemoveListItems(const std::function<bool(CWdsListItem*)>& shouldRemove);
 
-    // Shadow CListCtrl methods for Owner Data management.
-    // Use these instead of standard CListCtrl methods to ensure proper data management in LVS_OWNERDATA mode.
+    // Shadow CListCtrl methods to keep LVS_OWNERDATA management consistent.
     virtual bool DeleteItem(int i);
     bool DeleteAllItems();
 

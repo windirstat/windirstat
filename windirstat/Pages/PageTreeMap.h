@@ -11,9 +11,9 @@
 #include "ColorButton.h"
 #include "XYSlider.h"
 
-//
-// CPageTreeMap. "Settings" property page "Graphs".
-//
+// -----------------------------------------------------------------------------
+// CPageTreeMap - Settings page: Graphs
+// -----------------------------------------------------------------------------
 class CPageTreeMap final : public MessageTarget<CPageTreeMap, CSettingsPage>
 {
 public:

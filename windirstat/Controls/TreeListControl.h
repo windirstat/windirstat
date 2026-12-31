@@ -18,10 +18,9 @@ class CItem;
 // Forward declaration for LOGICAL_FOCUS enum from MainFrame.h
 enum LOGICAL_FOCUS : uint8_t;
 
-//
-// VIEWSTATE. Data needed to display the item.
-// Stored in CTreeListControl for currently visible items only to save memory.
-//
+// -----------------------------------------------------------------------------
+// VIEWSTATE - Display state for visible tree-list items
+// -----------------------------------------------------------------------------
 struct VIEWSTATE final
 {
     CPacman pacman;
@@ -29,7 +28,7 @@ struct VIEWSTATE final
     CSmallRect rcPlusMinus{}; // Coordinates of the little +/- rectangle, relative to the upper left corner of the item.
     CSmallRect rcTitle{}; // Coordinates of the label, relative to the upper left corner of the item.
     CTreeListControl* control = nullptr;
-    HICON icon = nullptr;  // -1 as long as not needed, >= 0: valid index in IconHandler.
+    HICON icon = nullptr;  // nullptr until loaded; otherwise a cached HICON handle from IconHandler.
     int indent = 0; // 0 for the root item, 1 for its children, and so on.
     bool isExpanded = false; // Whether item is expanded.
 
@@ -37,9 +36,9 @@ struct VIEWSTATE final
         : control(ctrl), indent(iIndent) {}
 };
 
-//
-// CTreeListItem. An item in the CTreeListControl. (CItem is derived from CTreeListItem.)
-//
+// -----------------------------------------------------------------------------
+// CTreeListItem - Item displayed in CTreeListControl (base of CItem)
+// -----------------------------------------------------------------------------
 class CTreeListItem : public CWdsListItem
 {
 public:
@@ -83,9 +82,9 @@ private:
     CTreeListItem* m_parent = nullptr;
 };
 
-//
-// CTreeListControl. A CListCtrl, which additionally behaves and looks like a tree control.
-//
+// -----------------------------------------------------------------------------
+// CTreeListControl - Tree-like owner-data list control
+// -----------------------------------------------------------------------------
 class CTreeListControl : public MessageTarget<CTreeListControl, CWdsListControl>
 {
 public:

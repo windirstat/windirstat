@@ -38,7 +38,9 @@ static constexpr bool IsDriveAdministrativeSharePath(std::wstring_view path) noe
 static void CloseBCryptAlgHandle(const BCRYPT_ALG_HANDLE h) noexcept { BCryptCloseAlgorithmProvider(h, 0); }
 static void FreeXxHashState(XXH3_state_t* state) noexcept { XXH3_freeState(state); }
 
-// --- CTreeListItem Interface ---
+// -----------------------------------------------------------------------------
+// CTreeListItem Interface
+// -----------------------------------------------------------------------------
 
 bool CItem::DrawSubItem(const int subitem, CDC* pdc, CRect rc, const UINT state, int* width, int* focusLeft)
 {
@@ -91,6 +93,7 @@ bool CItem::DrawSubItem(const int subitem, CDC* pdc, CRect rc, const UINT state,
             };
             return RGB(ch(GetRValue(from), GetRValue(to)), ch(GetGValue(from), GetGValue(to)), ch(GetBValue(from), GetBValue(to)));
         };
+
         // Blend toward white in dark mode, toward black in light mode
         const auto blendDark = [&](const COLORREF c, const double d, const double l) {
             return DarkMode::IsDarkModeActive() ? blendColor(c, RGB(255, 255, 255), d) : blendColor(c, RGB(0, 0, 0), l);
@@ -395,6 +398,7 @@ HICON CItem::GetIcon()
         viewState->icon = GetIconHandler()->GetUnknownImage();
         return viewState->icon;
     }
+
     // Hardlink snapshot rows must not enqueue callbacks that can outlive the snapshot.
     if (IsTypeOrFlag(IT_HLINKS, IT_HLINKS_SET, IT_HLINKS_IDX, IT_HLINKS_FILE))    {
         viewState->icon = GetIconHandler()->GetHardlinksImage();
@@ -482,7 +486,9 @@ void CItem::UpdateNodeTotals(const size_t counted) noexcept
     GetFolderInfo()->m_files = static_cast<ULONG>(GetChildren().size());
 }
 
-// --- CTreeMap Interface ---
+// -----------------------------------------------------------------------------
+// CTreeMap Interface
+// -----------------------------------------------------------------------------
 
 int CItem::TmiGetChildCount() const noexcept
 {
@@ -495,7 +501,9 @@ int CItem::TmiGetChildCount() const noexcept
     return COptions::TreeMapUseLogical ? GetSizeLogical() : GetSizePhysical();
 }
 
-// --- Drive / Volume Specific ---
+// -----------------------------------------------------------------------------
+// Drive / Volume Specific
+// -----------------------------------------------------------------------------
 
 bool CItem::SupportsSpaceItems() const noexcept
 {
@@ -611,8 +619,7 @@ CItem* CItem::FindRecyclerItem() const
         return std::ranges::any_of(names, [&](const auto bin) { return same(folder, bin); }) ? root : nullptr;
     }
 
-    // There is no cross-platform way to consistently identify the recycle bin
-    // so attempt to find an item with the most probable values
+    // Match the recycle bin by its known folder names across Windows versions.
     for (const auto possible : names)
     {
         for (const auto& child : root->GetChildren())
@@ -756,7 +763,7 @@ bool CItem::UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_
         if (root->IsScanRoot()) continue;
 
         // The virtual disk keeps blocks the distribution has freed until it is compacted; a disk that cannot be
-        // read here, such as one from a report saved elsewhere, keeps the size already shown
+        // read here, such as one from a report saved elsewhere, keeps the size already shown.
         const auto distro = FinderWsl::FindDistroByName(FinderWsl::GetDistroName(root->GetNameView()));
         const auto separator = distro.has_value() ? distro->vhdPath.find_last_of(L'\\') : std::wstring::npos;
         FinderBasic finder(true);
@@ -764,8 +771,7 @@ bool CItem::UpdateWslDiskItems(const std::vector<CItem*>& items, std::unordered_
             !finder.FindFile(distro->vhdPath.substr(0, separator + 1), distro->vhdPath.substr(separator + 1)))
             continue;
 
-        // Rebaseline the existing item as if the unused space was not shown; the ancestors' sort order and
-        // unknown space are settled again once the scan finishes
+        // Rebaseline without unused space; ancestor ordering and unknown space settle when the scan ends.
         root->UpwardSetUndone();
         CItem* unused = root->FindChildByType(IT_UNKNOWN);
         if (unused == nullptr)
@@ -798,7 +804,9 @@ void CItem::UpwardDrivePacman() const
     }
 }
 
-// --- Hardlinks & Hashing ---
+// -----------------------------------------------------------------------------
+// Hardlinks & Hashing
+// -----------------------------------------------------------------------------
 
 void CItem::CreateHardlinksItem()
 {
@@ -806,9 +814,7 @@ void CItem::CreateHardlinksItem()
 
     const auto hardlinks = CItem::Create(IT_HLINKS, Localization::Lookup(IDS_HARDLINKS_ITEM));
 
-    // Create 20 Index Set subfolders (Index Set 1 through Index 20)
-    // On file systems with many hardlinks, this helps reduce the items
-    // to expand in the interface when viewing hardlink structures
+    // Group hardlinks into 20 Index Set subfolders to reduce tree expansion clutter.
     constexpr char INDEX_SET_COUNT = 20;
     for (const int i : std::views::iota(1, INDEX_SET_COUNT + 1))
     {
@@ -917,6 +923,7 @@ void CItem::DoHardlinkAdjustment()
                     else existing.emplace_back(child);
                 }
             }
+
             // Do not descend into reparse points or WSL trees since indexes may be from other volumes
             else if (!child->IsLeaf() && (child->GetAttributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0 &&
                 !child->IsTypeOrFlag(ITF_WSL))
@@ -961,7 +968,7 @@ void CItem::DoHardlinkAdjustment()
             itemSize = std::max(itemSize, size);
             itemSizeMin = std::min(itemSizeMin, size);
 
-            // Subtract physical size from the file's original parent hierarchy
+            // Accumulate physical size to subtract from each file's parent hierarchy after the loop
             parentSizes[item->GetParent()] += size;
             item->SetFlag(ITF_HARDLINK);
 
@@ -1053,7 +1060,7 @@ std::vector<BYTE> CItem::GetFileHash(const ULONGLONG hashSizeLimit, BlockingQueu
             nullptr, 0, hashFlags) != 0) return {};
     }
 
-    // Open content for reading - avoid filesystem files that are actively being written to
+    // Open content for reading, allowing concurrent readers, writers, and deletes.
     SmartPointer hFile(CloseHandle, HANDLE{});
     CComPtr<IStream> fileStream;
     if (IsTypeOrFlag(ITF_MTP))
@@ -1116,8 +1123,7 @@ std::vector<BYTE> CItem::GetFileHash(const ULONGLONG hashSizeLimit, BlockingQueu
         return { canonical.digest, canonical.digest + sizeof(canonical.digest) };
     }
 
-    // BCryptFinishHash must run even after a read failure
-    // so the reusable hash handle is reset for the next call.
+    // Always finish the hash even after a read failure to reset the reusable handle.
     if (const NTSTATUS iFinishResult = BCryptFinishHash(hashHandle,
         hashBuffer.data(), static_cast<ULONG>(hashBuffer.size()), 0);
         iFinishResult != 0 || FAILED(iReadResult) || iHashResult != 0)
@@ -1125,14 +1131,14 @@ std::vector<BYTE> CItem::GetFileHash(const ULONGLONG hashSizeLimit, BlockingQueu
         return {};
     }
 
-    // We reduce the size of the stored hash since the level of uniqueness required
-    // is unnecessary for simple dupe checking. This is preferred to just using a simpler
-    // hash alg since SHA512 is FIPS compliant on Windows and more performant than SHA256.
+    // Truncate the digest (up to 16 bytes) to the width needed for duplicate checks.
     const auto ReducedHashInBytes = std::min<size_t>(16, hashBuffer.size());
     return { hashBuffer.begin(), hashBuffer.begin() + ReducedHashInBytes };
 }
 
-// --- Private Helpers ---
+// -----------------------------------------------------------------------------
+// Private Helpers
+// -----------------------------------------------------------------------------
 
 ULONGLONG CItem::GetProgressRangeMyComputer() const
 {

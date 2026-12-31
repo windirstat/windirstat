@@ -82,8 +82,7 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
             return false;
         }
 
-        // Visible depth depends on pixel width, so a scrollbar transition must
-        // recompute height for the width that will actually be laid out.
+        // Recompute height for the post-scrollbar width because visible depth depends on pixel width.
         fullHeight = ComputeFlameFullHeight(rect.Width());
 
         // A narrow layout can lose the deep one-pixel branch that made the
@@ -104,8 +103,7 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
 
     if (const CSize size = rect.Size(); m_size != size)
     {
-        // OnSize normally keeps this synchronized. This fallback also ensures
-        // a cache can never survive an unexpected non-client geometry change.
+        // Fallback sync in case a non-client geometry change bypassed OnSize.
         ClearHover();
         DiscardBase(false);
         m_size = size;
@@ -144,8 +142,7 @@ void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
         const ScopedDcState graphState(pDC);
         pDC->IntersectClipRect(graphClip);
 
-        // Layout coordinates cover the full graph; the cached bitmap contains
-        // only the visible client-sized viewport below the sticky header.
+        // Cache only the visible client viewport below the sticky header in full layout coordinates.
         pDC->SetViewportOrg(0, -m_scrollPos);
         m_flameGraph.Draw(pDC, false);
     }
@@ -284,8 +281,7 @@ void CFlameGraphView::SetScrollPosition(const int position)
     const int newPosition = std::clamp(position, 0, maxScroll);
     if (newPosition == m_scrollPos) return;
 
-    // The status-pane item beneath the cursor becomes stale when the logical
-    // viewport moves, so clear it before updating the scroll position.
+    // Clear the cursor's status item before scrolling invalidates it.
     ClearHover();
     CancelZoomTransition();
     const int oldPosition = std::exchange(m_scrollPos, newPosition);

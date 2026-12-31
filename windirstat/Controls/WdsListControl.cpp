@@ -25,8 +25,7 @@ namespace
         {
             assert(m_list != nullptr);
 
-            // Only item identities survive a reorder. End the index-based drag before
-            // saving the selection for an insert, removal, or sort.
+            // End index-based drags before saving selection across inserts, removals, or sorts.
             m_list->EndDragSelect();
             if (!m_list->Handle() || m_list->GetItemCount() == 0) return;
 
@@ -115,8 +114,7 @@ bool SSorting::operator()(const CWdsListItem* left, const CWdsListItem* right) c
     return result < 0;
 }
 
-// Draws an item label (icon, text) in all parts of the WinDirStat view;
-// the rest is drawn by DrawItem()
+// Draws an item label (icon, text); DrawItem() draws the rest.
 void CWdsListItem::DrawLabel(const CWdsListControl* list, CDC* pdc, CRect& rc, const UINT state, int* width, int* focusLeft, const bool indent)
 {
     CRect rcRest = rc;
@@ -159,6 +157,7 @@ void CWdsListItem::DrawLabel(const CWdsListControl* list, CDC* pdc, CRect& rc, c
         {
             selection.right = rc.right;
         }
+
         // Fill the selection rectangle background (usually dark blue)
         pdc->FillSolidRect(selection, list->GetHighlightColor());
     }
@@ -288,8 +287,7 @@ void CWdsListControl::OnColumnsInserted(
     // Calculate row height now that window is created
     CalculateRowHeight();
 
-    // Force the list control to register a new row height
-    // This is necessary for controls embedded in a dialog resource.
+    // Force the list control to register a new row height for dialog-resource controls.
     SetRowHeight(m_rowHeight);
 }
 
@@ -376,7 +374,7 @@ int CWdsListControl::FindListItem(const CWdsListItem* item) const
 
 void CWdsListControl::InitializeColors()
 {
-    // Lighten alternating rows unless the background is already near white.
+    // In light mode, lighten alternating rows unless the background is already near white.
     constexpr double step = 0.07;
     constexpr double threshold = 1.04;
     m_windowColor = DarkMode::SystemColor(COLOR_WINDOW);
@@ -751,6 +749,7 @@ void CWdsListControl::InsertSortedListItems(std::span<CWdsListItem* const> items
     const auto oldSize = m_items.size();
     m_items.append_range(items);
     std::ranges::stable_sort(std::span(m_items).subspan(oldSize), std::cref(m_sorting));
+
     // Ordered batches leave all existing row indices intact.
     if (oldSize && m_sorting(m_items[oldSize], m_items[oldSize - 1]))
     {

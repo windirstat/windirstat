@@ -4,8 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Distributed WITHOUT ANY WARRANTY; see LICENSE.md for details.
 
-// Freestanding Linux executable: compiler, C++ library, and Linux UAPI headers plus direct system calls.
-// FinderWsl.cpp consumes the stream described by FinderWslProtocol.h.
+// Freestanding Linux executable emitting the FinderWslProtocol.h stream consumed by FinderWsl.cpp.
 
 #include "FinderWslProtocol.h"
 #include <algorithm>
@@ -340,6 +339,7 @@ static void Scan(Worker* worker, const Task* task)
             EmitFailure(worker, status.stx_ino, result);
             continue;
         }
+
         // Bound queued descriptors; a busy pool walks additional children locally.
         if (!Submit(child, status.stx_ino)) directory = PushDirectory(worker, directory, child, status.stx_ino);
     }

@@ -14,11 +14,7 @@ static constexpr COLORREF BGR(auto b, auto g, auto r)
     return static_cast<BYTE>(b) | static_cast<BYTE>(g) << 8 | static_cast<BYTE>(r) << 16;
 }
 
-// Define the "brightness" of an RGB value as (r+b+g)/3/255.
-// The GetDefaultPalette() method creates a palette with colors
-// all having the same brightness of 0.6.
-// Later in DrawCushion() this number is used again to
-// scale the colors.
+// Define brightness as (r+b+g)/3/255; GetDefaultPalette() uses 0.6 and DrawCushion() rescales with it.
 
 using Surface = std::array<double, 4>;
 
@@ -176,9 +172,7 @@ bool PrepareRenderArea(HDC dc, CRect& rc, const bool drawOuterFrame)
 
     if (drawOuterFrame)
     {
-        // We shrink the rectangle here, too.
-        // If we didn't do this, the layout of the treemap would
-        // change when grid is switched on and off.
+        // Shrink here too so toggling the grid does not change the treemap layout.
         const CPen pen(PS_SOLID, 1, DarkMode::SystemColor(COLOR_3DSHADOW));
         GdiObjectSelection selectPen(dc, &pen);
         MoveToEx(dc, rc.right - 1, rc.top, nullptr);
@@ -954,12 +948,7 @@ void CTreeMap::DrawCushion(const BitmapView bitmap, const CRect& rc, const std::
             pixel += Ia;
             assert(pixel <= 1.0f);
 
-            // Now, pixel is the brightness of the pixel, 0...1.0.
-            // Apply contrast.
-            // Not implemented.
-            // Costs performance and nearly the same effect can be
-            // made with the m_options->ambientLight parameter.
-            // pixel = pow(pixel, m_options->contrast);
+            // Contrast is omitted to avoid per-pixel pow(); ambientLight provides a similar adjustment.
 
             int red = static_cast<int>(colR * pixel);
             int green = static_cast<int>(colG * pixel);
@@ -976,8 +965,7 @@ void CTreeMap::DrawCushion(const BitmapView bitmap, const CRect& rc, const std::
     const auto rows = std::views::iota(rc.top, rc.bottom);
     if (pixelCount >= 512u * 1024u && rc.Width() >= 256 && rc.Height() >= 64)
     {
-        // MSVC's parallel algorithms use a bounded shared scheduler. Restrict
-        // dispatch to large cushions so normal layouts avoid scheduling cost.
+        // Dispatch only large cushions so normal layouts avoid shared scheduler overhead.
         std::for_each(std::execution::par, rows.begin(), rows.end(), drawRow);
     }
     else

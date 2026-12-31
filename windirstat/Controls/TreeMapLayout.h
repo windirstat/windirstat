@@ -46,8 +46,8 @@ namespace TreeMapLayout
         Style style = Style::Rows;
         CRect bounds;
         ULONGLONG parentWeight = 0;
-        // Weights must be non-increasing, with zeroes last, and sum to
-        // parentWeight. Output order always matches this input order.
+
+        // Weights must be non-increasing (zeroes last) and sum to parentWeight; output keeps input order.
         std::span<const ULONGLONG> weights;
         State state;
     };

@@ -115,7 +115,7 @@ bool DarkMode::EnhancedDarkModeSupport()
     if (key.QueryStringValue(L"CurrentBuild", buildString.data(), &buildLen) != ERROR_SUCCESS ||
         key.QueryDWORDValue(L"UBR", ubr) != ERROR_SUCCESS) return false;
 
-    // Support for dark mode checkboxes and other controls added in KB5072033
+    // Require a Windows build revision that supports dark mode checkboxes and related controls (KB5072033).
     const DWORD buildVal = std::wcstoul(buildString.data(), nullptr, 10);
     return buildVal > 26200 || ((buildVal == 26100 || buildVal == 26200) && ubr >= 7462);
 }
@@ -243,7 +243,7 @@ void DarkMode::DrawMenuClientArea(CWnd& wnd)
     const CRect rcWindow(wnd.Handle());
     rcClient.Offset(-rcWindow.left, -rcWindow.top);
 
-    // the rcBar is offset by the window rect
+    // Paint the 1 px seam above the client area in window coordinates
     CRect lineToPaint = rcClient;
     lineToPaint.bottom = lineToPaint.top;
     lineToPaint.top--;
@@ -279,7 +279,7 @@ LRESULT DarkMode::HandleMenuMessage(const UINT message, const WPARAM wParam, con
 
         const CRect rcWindow(hWnd);
 
-        // the rcBar is offset by the window rect
+        // The rcBar is offset by the window rect
         OffsetRect(&mbi.rcBar, -rcWindow.left, -rcWindow.top);
         mbi.rcBar.top -= 1;
 
@@ -346,8 +346,7 @@ void DarkMode::DrawFocusRect(CDC* pdc, const CRect& rc)
         return;
     }
 
-    // In dark mode, draw a dotted rectangle with a visible light color
-    // Standard DrawFocusRect uses XOR which is nearly invisible on dark backgrounds
+    // Draw a visible light dotted focus rectangle in dark mode instead of low-contrast XOR DrawFocusRect.
     const CPen pen(PS_DOT, 1, RGB(120, 120, 120));
     GdiObjectSelection sopen(pdc, &pen);
     StockObjectSelection sobrush(pdc, NULL_BRUSH);

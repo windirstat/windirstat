@@ -124,6 +124,7 @@ void COptions::PostProcessPersistedSettings()
         }
     }
     UserDefinedCleanupCount = static_cast<int>(UserDefinedCleanups.size());
+
     // Zero follows the system scale. Explicit overrides use the supported percentage range.
     for (auto* setting : { &FontSizePercent, &ToolBarSizePercent })
         if (auto& scale = setting->Obj(); scale != 0) scale = std::clamp(scale, 100, 200);
@@ -210,6 +211,7 @@ void COptions::LoadAppSettings()
     // Odr-use the final inline Setting to initialize and register all Settings before loading persisted values.
     static_cast<void>(MainWindowPlacement.Obj());
     PreProcessPersistedSettings();
+
     // Resolve scale overrides before loading settings expressed in pixels.
     FontSizePercent.ReadPersistedProperty();
     ToolBarSizePercent.ReadPersistedProperty();

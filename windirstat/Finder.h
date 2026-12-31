@@ -37,6 +37,7 @@ public:
     virtual ULONGLONG GetFileSizeLogical() const = 0;
     virtual FILETIME GetLastWriteTime() const = 0;
     virtual std::wstring GetFilePath() const = 0;
+
     // The name view belongs to the current record and may expire when enumeration advances.
     virtual std::wstring_view GetFileName() const = 0;
     virtual std::wstring GetShellPath() const { return {}; }

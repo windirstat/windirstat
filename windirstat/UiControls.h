@@ -9,7 +9,7 @@
 #include "UiWindow.h"
 
 // -----------------------------------------------------------------------------
-//  Standard controls
+// Standard controls
 // -----------------------------------------------------------------------------
 class CStatic : public CWnd
 {
@@ -29,6 +29,7 @@ public:
         return CreateEx(0, WC_BUTTONW, lpszCaption, dwStyle, rect, pParentWnd, nID);
     }
     HICON SetIcon(HICON hIcon) { return reinterpret_cast<HICON>(SendNativeMessage(BM_SETIMAGE, IMAGE_ICON, hIcon)); }
+
     // Offset in 96-DPI units, also scaled with the application font size.
     void SetTextOffset(const CPoint& offset);
     static std::span<const RouteEntry> Routes();
@@ -335,7 +336,7 @@ class CDarkHeaderListCtrl final : public CListCtrl
 };
 
 // -----------------------------------------------------------------------------
-//  CWaitCursor
+// CWaitCursor
 // -----------------------------------------------------------------------------
 class CWaitCursor final
 {

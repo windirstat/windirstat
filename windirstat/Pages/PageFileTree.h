@@ -10,9 +10,9 @@
 #include "PageShared.h"
 #include "ColorButton.h"
 
-//
-// CPageFileTree. "Settings" property page "Folder List".
-//
+// -----------------------------------------------------------------------------
+// CPageFileTree - Settings page: Folder List
+// -----------------------------------------------------------------------------
 class CPageFileTree final : public MessageTarget<CPageFileTree, CSettingsPage>
 {
 public:

@@ -101,9 +101,7 @@ LRESULT CFileTabbedView::OnChangeActiveTab(const WPARAM wp, LPARAM)
         CMainFrame::Get()->SetWatcherToolBarButtons(wp == static_cast<WPARAM>(FileTab::Watcher));
     }
 
-    // Route keyboard focus to the newly active tab's content when focus is
-    // already inside this container (tab clicked while app is focused, or
-    // programmatic switch from within this pane).
+    // Move keyboard focus to the new tab's content when focus is already inside this container.
     if (const auto focused = GetFocus(); focused != nullptr &&
         (focused.Handle() == m_hWnd || IsChild(focused)))
     {

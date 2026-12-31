@@ -383,7 +383,7 @@ void CTreeListControl::DrawNode(CDC* pDC, CRect& rcRest, CRect& rcPlusMinus, con
     constexpr int expanderPadding = 3;
     remainingRect.left += GetGeneralLeftIndent() + expanderPadding;
 
-    // Handle root item (depth 0) - no connectors
+    // Handle root item (depth 0) - no indent or expander
     if (indentationLevel == 0)
     {
         rcRest.right = remainingRect.left;
@@ -868,8 +868,7 @@ void CTreeListControl::OnItemContextMenu(const CPoint pt)
         sub.SetDefaultItem(ID_POPUP_TOGGLE);
     }
 
-    // Deduplicating with hardlinks is only valid in the duplicate list, where
-    // entries are confirmed to share identical content; hide it elsewhere
+    // Hardlink deduplication applies only in the duplicate list where contents are confirmed identical.
     if (m_logicalFocus != LF_DUPELIST)
     {
         sub.Remove(ID_CLEANUP_CREATE_HARDLINK, MF_BYCOMMAND);
@@ -878,13 +877,9 @@ void CTreeListControl::OnItemContextMenu(const CPoint pt)
     // Update dynamic menu items
     CMainFrame::Get()->UpdateDynamicMenuItems(sub, m_contextMenu);
 
-    // Show popup menu and act accordingly.
-    //
-    // The menu shall not overlap the label but appear
-    // horizontally at the cursor position,
-    // vertically under (or above) the label.
-    // ShowPopup() behaves in the desired way if
-    // we exclude the label rectangle extended to full screen width.
+    // Keep the popup off the label: horizontally at the cursor and vertically
+    // above or below the label. ShowPopup() achieves this when we exclude the
+    // label rectangle extended to full screen width.
 
     TPMPARAMS tp{ .cbSize = sizeof(tp) };
     tp.rcExclude = ToScreen(rcTitle);

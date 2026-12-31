@@ -10,10 +10,9 @@
 #include "WinDirStatPane.h"
 #include "ExtensionListControl.h"
 
-//
-// CExtensionView. The upper right view, which shows the extensions and their
-// cushion colors.
-//
+// -----------------------------------------------------------------------------
+// CExtensionView - File extension list and cushion colors pane
+// -----------------------------------------------------------------------------
 class CExtensionView final : public MessageTarget<CExtensionView, CWinDirStatPane>
 {
 public:

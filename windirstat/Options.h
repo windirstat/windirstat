@@ -116,7 +116,9 @@ struct USERDEFINEDCLEANUP
     USERDEFINEDCLEANUP& operator=(const USERDEFINEDCLEANUP&) = default;
 };
 
-// Application settings and the runtime options derived from their persisted values.
+// -----------------------------------------------------------------------------
+// COptions - Application settings and derived runtime options
+// -----------------------------------------------------------------------------
 class COptions final
 {
     inline static constexpr std::wstring_view OptionsGeneral = L"Options";
@@ -255,6 +257,7 @@ public:
         { OptionsPerms, L"ColorAccount3", L"" },
         { OptionsPerms, L"ColorAccount4", L"" }
     };
+
     // Level values are 0 (any) or 1 + PERMSLEVEL enumeration value (excluding Special)
     inline static Setting<int> PermsColorLevel[PERMSRULECOUNT] =
     {

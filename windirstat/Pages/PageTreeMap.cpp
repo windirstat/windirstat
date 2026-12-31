@@ -23,6 +23,7 @@ bool CPageTreeMap::PreprocessMessage(MSG* pMsg)
         for (CSliderCtrl* slider : { &m_brightness, &m_cushionShading, &m_height, &m_scaleFactor })
         {
             if (control == nullptr || slider->Handle() != control.Handle()) continue;
+
             // Move one step per wheel event, with upward rotation increasing the value.
             const short delta = GET_WHEEL_DELTA_WPARAM(pMsg->wParam);
             slider->SetPos(slider->GetPos() + (delta > 0 ? 1 : -1));

@@ -261,7 +261,7 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
             // Animate pacman
             driveitem->UpwardDrivePacman();
 
-            // Set file pointer for synchronous read
+            // Issue asynchronous read at fileOffset and poll for pause/cancellation
             bytesRead = 0;
             const ULONG bytesThisRead = static_cast<ULONG>(std::min<ULONGLONG>(bytesToRead, bufferSize));
             OVERLAPPED overlapped = { .Offset = fileOffset.LowPart, .OffsetHigh = static_cast<DWORD>(fileOffset.HighPart), .hEvent = event };
@@ -362,6 +362,7 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
                     {
                         if (curAttribute->IsNonResident()) continue;
                         const auto fn = ByteOffset<FILE_NAME>(curAttribute, curAttribute->Form.Resident.ValueOffset);
+
                         // FileName is not null-terminated so compare by length and characters
                         if (fn->IsShortNameRecord() ||
                             (fn->FileNameLength == 1 && fn->FileName[0] == L'.') ||

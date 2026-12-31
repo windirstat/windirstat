@@ -19,7 +19,7 @@ std::wstring Localization::FormatImpl(const std::wstring_view format, const std:
     }
     catch (const std::format_error&)
     {
-        // Display the untranslated placeholders if a custom format string is malformed.
+        // Return the raw format string if formatting fails (e.g., malformed custom translation).
         return formatString;
     }
 }

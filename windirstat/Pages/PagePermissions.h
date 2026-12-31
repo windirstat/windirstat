@@ -10,9 +10,9 @@
 #include "PageShared.h"
 #include "ColorButton.h"
 
-//
-// CPagePermissions. "Settings" property page "Permissions".
-//
+// -----------------------------------------------------------------------------
+// CPagePermissions - Settings page: Permissions
+// -----------------------------------------------------------------------------
 class CPagePermissions final : public MessageTarget<CPagePermissions, CSettingsPage>
 {
 public:

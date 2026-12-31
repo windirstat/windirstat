@@ -117,6 +117,7 @@ std::optional<CSettingsPage::ValidationError> CPageGeneral::PrepareSettings()
     const int darkMode = checkedRadio == 0
         ? CurrentDarkMode()
         : checkedRadio - IDC_DARK_MODE_DISABLED;
+
     // Assess whether a restart is required
     const auto sheet = GetParent<CSettingsSheet>();
     assert(sheet != nullptr);

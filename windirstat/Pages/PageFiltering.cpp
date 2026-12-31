@@ -48,7 +48,7 @@ void CPageFiltering::InitializePage()
 
 void CPageFiltering::AdjustControls()
 {
-    // Subclassed filter controls need their own dark theme after initialization.
+    // Refresh frames and repaint the filter controls after applying the page's dark theme.
     if (!DarkMode::IsDarkModeActive()) return;
 
     CSettingsPage::AdjustControls();

@@ -148,8 +148,7 @@ void CFlameGraph::ComputeChildSpans(const CItem* item, const ULONGLONG totalSize
 {
     spans.clear();
 
-    // Child collections are size-sorted, so the first zero-sized child ends
-    // the drawable range. The last child absorbs harmless aggregate mismatch.
+    // Children are size-sorted so the first zero ends the range; the last absorbs minor aggregate mismatch.
     const auto& children = item->GetChildren();
     if (children.empty()) return;
     const auto firstEmpty = children.back()->TmiGetSize() ? children.end() :
@@ -249,8 +248,7 @@ void CFlameGraph::RenderItem(CDC* pdc, const CItem* item, const CRect& rc, const
 
     if (details) RenderLabel(pdc, item, rc, drawColor);
 
-    // Each item owns its right and bottom separators. Solid strips avoid a GDI
-    // pen allocation per tile and remain crisp at every scaled row height.
+    // Solid right/bottom separator strips avoid per-tile GDI pen allocations and stay crisp when scaled.
     if (rc.Width() <= SEPARATOR_THICKNESS || rc.Height() <= SEPARATOR_THICKNESS) return;
     const auto separatorColor = DarkMode::SystemColor(COLOR_WINDOW);
     if (details) pdc->FillSolidRect(CRect(rc.right - SEPARATOR_THICKNESS, rc.top,

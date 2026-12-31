@@ -38,7 +38,9 @@ struct StorageCapabilities
 
 class RemoteTransport;
 
-// One connection and credential scope belongs to each remote enumeration root.
+// -----------------------------------------------------------------------------
+// StorageSource - Per-root remote connection and credential scope
+// -----------------------------------------------------------------------------
 struct StorageSource
 {
     RemoteTarget target;

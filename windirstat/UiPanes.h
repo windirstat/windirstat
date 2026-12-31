@@ -14,7 +14,7 @@ inline constexpr UINT WDS_TOOLBAR_ID = 0xE81B;
 inline constexpr UINT WDS_STATUS_BAR_ID = 0xE801;
 
 // -----------------------------------------------------------------------------
-//  CSplitterWnd (two-pane splitter)
+// CSplitterWnd - Two-pane splitter control
 // -----------------------------------------------------------------------------
 
 class CSplitterWnd final : public MessageTarget<CSplitterWnd, CWnd>
@@ -231,7 +231,7 @@ inline bool CSplitterWnd::OnSetCursor(const WindowRef pWnd, const UINT nHitTest,
 }
 
 // -----------------------------------------------------------------------------
-//  Theme helpers
+// Theme helpers
 // -----------------------------------------------------------------------------
 inline constexpr UINT WM_WDS_TAB_CHANGED = WM_APP + 0x101;
 
@@ -245,7 +245,7 @@ inline COLORREF BlendColor(const COLORREF from, const COLORREF to, double amount
 }
 
 // -----------------------------------------------------------------------------
-//  CToolBar
+// CToolBar
 // -----------------------------------------------------------------------------
 class CToolBar final : public MessageTarget<CToolBar, CWnd>
 {
@@ -387,7 +387,7 @@ private:
 };
 
 // -----------------------------------------------------------------------------
-//  CStatusBar (custom drawn)
+// CStatusBar - Custom-drawn status bar control
 // -----------------------------------------------------------------------------
 class CStatusBar final : public MessageTarget<CStatusBar, CWnd>
 {
@@ -456,7 +456,7 @@ private:
 };
 
 // -----------------------------------------------------------------------------
-//  CTabControl
+// CTabControl
 // -----------------------------------------------------------------------------
 class CTabControl : public MessageTarget<CTabControl, CWnd>
 {

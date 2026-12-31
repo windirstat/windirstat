@@ -10,7 +10,9 @@
 #include "GraphView.h"
 #include "Sunburst.h"
 
-// Drill-down view for the multi-layer Sunburst chart.
+// -----------------------------------------------------------------------------
+// CSunburstView - Drill-down radial sunburst chart view pane
+// -----------------------------------------------------------------------------
 class CSunburstView final : public CGraphView
 {
 public:

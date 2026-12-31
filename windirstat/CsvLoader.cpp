@@ -297,8 +297,7 @@ bool ImportedScan::Add(const auto& field)
         }
     }
 
-    // Rows are written parent-before-child, so a row under a multi-root container whose parent
-    // cannot be resolved is one of the scan roots and keeps its full path as its name
+    // Rows are parent-before-child; an unresolved multi-root child is a scan root and keeps its full path.
     const bool isMultiRoot = parent == nullptr && root != nullptr &&
         root->IsTypeOrFlag(IT_MYCOMPUTER);
     const bool isMtpRoot = isMtp && (isRoot || isMultiRoot);
@@ -449,7 +448,7 @@ static CItem* LoadResultsJson(ReportReader& reader)
         const auto field = keyToField.find(decoded);
         if (field == keyToField.end() || std::exchange(seen[field->second], true)) continue;
 
-        // Parse value (string or bare numeric)
+        // Parse value (quoted string or bare literal/number)
         const char* valp = colon + 1;
         while (*valp == ' ' || *valp == '\t') ++valp;
 
@@ -463,7 +462,7 @@ static CItem* LoadResultsJson(ReportReader& reader)
         }
         else
         {
-            // Bare numeric — strip trailing comma if present
+            // Bare token (e.g. number or null) — strip trailing comma if present
             value = valp;
             if (value.ends_with(',')) value.remove_suffix(1);
         }
@@ -818,7 +817,7 @@ static bool SavePermissionsCsv(std::ofstream& outf, const std::vector<std::wstri
 static bool SavePermissionsJson(std::ofstream& outf, const std::vector<std::wstring>& cols,
     const std::span<const CItemPerm* const> items)
 {
-    // cols order: NAME, ACCOUNT, ACCESS, RIGHTS, APPLIES_TO, MASK, INHERITED
+    // cols order: NAME, ACCOUNT, ACCESS, RIGHTS, APPLIES_TO, MASK, INHERITANCE
     return SaveJson(outf, cols, items, [&](const CItemPerm* item, const auto& keys, std::string& buffer)
     {
         std::format_to(std::back_inserter(buffer),

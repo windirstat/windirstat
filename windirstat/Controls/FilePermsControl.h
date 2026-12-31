@@ -31,9 +31,11 @@ protected:
 
     // Collect filesystem items for the permissions scan
     static std::vector<const CItem*> BuildScanList(const CItem* docRoot);
+
     // Scan items in parallel, reporting completion via onItemDone and honoring cancelled
     static Rows ScanItems(const std::vector<const CItem*>& items,
         const std::function<bool()>& cancelled, const std::function<void()>& onItemDone);
+
     // Read one item's DACL and build a row per qualifying ACE; safe to call from worker threads
     static Rows ScanItem(const CItem* item, const std::optional<std::wregex>& excludeRegex);
 

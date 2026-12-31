@@ -66,6 +66,7 @@ std::wstring PersistedSettingStorage::ReadString(const std::wstring& section, co
     {
         constexpr DWORD initialBufferSize = 8192;
         constexpr DWORD maximumValueLength = 1024 * 1024;
+
         // Allow a terminator and one spare character so a maximum-length value cannot look truncated.
         constexpr DWORD maximumBufferSize = maximumValueLength + 2;
         const size_t defaultBufferSize = std::min<size_t>(defaultValue.size(), maximumValueLength) + 1;
@@ -79,6 +80,7 @@ std::wstring PersistedSettingStorage::ReadString(const std::wstring& section, co
                     buffer, bufferSize, m_iniPath->c_str());
             });
             if (value.size() < bufferSize - 1) return value;
+
             // Do not return a truncated setting that could later be saved destructively.
             if (bufferSize == maximumBufferSize) return defaultValue;
             bufferSize = std::min(bufferSize * 2, maximumBufferSize);
@@ -272,6 +274,7 @@ template <> void Setting<bool>::WritePersistedProperty()
 template <> void Setting<std::wstring>::ReadPersistedProperty()
 {
     m_value = GetPersistedSettingStorage().ReadString(m_section, m_entry, m_value);
+
     // Multiline settings store each line break as a record separator.
     if (!m_value.contains(L'\x1E')) return;
     static const std::wregex reRead(LR"(\x1E)");

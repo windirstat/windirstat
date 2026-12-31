@@ -294,8 +294,7 @@ void DisableHibernate() noexcept
     (void)CallNtPowerInformation(SystemReserveHiberFile, &hibernateEnabled,
         sizeof(hibernateEnabled), nullptr, 0);
 
-    // Delete file in the event that the above call does not actually delete the file as
-    // designed or hibernate was previously disabled in a way that did not delete the file
+    // Remove the file if the API call leaves it on disk (for example, after hibernation is disabled).
     if (WCHAR drive[3]; GetEnvironmentVariable(L"SystemDrive", drive, std::size(drive)) == std::size(drive) - 1)
     {
         DeleteFile((drive + std::wstring(L"\\hiberfil.sys")).c_str());
@@ -365,8 +364,7 @@ void RunElevated(const std::wstring& cmdLine, const bool waitForExit)
 
 bool EnableReadPrivileges() noexcept
 {
-    // Open a connection to the currently running process token and request
-    // we have the ability to look at and adjust our privileges
+    // Open the current process token with access to query and adjust privileges.
     SmartPointer token(CloseHandle, HANDLE{});
     if (OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token) == 0)
     {
@@ -474,8 +472,7 @@ std::wstring GetNameFromSid(const PSID sid)
 // Compression
 bool CompressFileAllowed(const std::wstring& volumeName, const CompressionAlgorithm algorithm)
 {
-    // When scanning a specific folder GetVolumeRoot() returns a directory item, so
-    // GetPath() yields a path without a trailing backslash that fails GetVolumeInformation().
+    // Folder scans return a directory from GetVolumeRoot(), so resolve its volume root for GetVolumeInformation().
     std::array<WCHAR, MAX_PATH> volumeRoot{};
     const std::wstring resolvedVolume = (!volumeName.ends_with(L'\\') &&
         GetVolumePathName(volumeName.c_str(), volumeRoot.data(), static_cast<DWORD>(volumeRoot.size()))) ?
@@ -558,10 +555,9 @@ bool CompressFile(const std::wstring& filePath, const CompressionAlgorithm algor
     }
     else
     {
-        // Decompress: clearing standard compression also prompts the WOF
-        // driver to fully expand an externally backed file, so the explicit
-        // backing removal below is a fallback that typically reports
-        // ERROR_OBJECT_NOT_EXTERNALLY_BACKED
+        // Decompress: clearing standard compression also prompts the WOF driver to fully expand an
+        // externally backed file, so the explicit backing removal below is a fallback that typically
+        // reports ERROR_OBJECT_NOT_EXTERNALLY_BACKED.
         status = DeviceIoControl(
             handle, FSCTL_SET_COMPRESSION, &numericAlgorithm,
             sizeof(numericAlgorithm), nullptr, 0, &bytesReturned, nullptr);
@@ -883,6 +879,7 @@ std::wstring ComputeFileHashes(const CItem* item, CProgressDlg* pProgressDlg)
                 else (void)BCryptHashData(ctx.hHash, buffer.data(), bytesRead, 0);
             });
         pProgressDlg->Increment();
+
         // Some shell streams report the final successful partial read with S_FALSE
         if (readResult == S_FALSE) break;
     }
@@ -979,6 +976,7 @@ void CopyAllDriveMappings() noexcept
             keyDrive.QueryStringValue(L"RemotePath", remotePath.data(), &remotePathSize) == ERROR_SUCCESS)
         {
             std::wstring withColon = driveLetter.data() + std::wstring(L":");
+
             // An assigned drive letter needs no mapping, even if its server is unresponsive.
             if (DriveExists(withColon, false)) continue;
 

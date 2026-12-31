@@ -32,9 +32,9 @@ enum LOGICAL_FOCUS : uint8_t
     LF_STORAGEANALYTICS,
 };
 
-//
-// CPacmanControl. Pacman on the status bar.
-//
+// -----------------------------------------------------------------------------
+// CPacmanControl - Status bar Pacman animation control
+// -----------------------------------------------------------------------------
 class CPacmanControl final : public MessageTarget<CPacmanControl, CWnd>
 {
 public:
@@ -67,9 +67,9 @@ private:
     bool m_valid = true;
 };
 
-//
-// CMainFrame. The main application window.
-//
+// -----------------------------------------------------------------------------
+// CMainFrame - Main application window
+// -----------------------------------------------------------------------------
 class CMainFrame final : public MessageTarget<CMainFrame, CWnd>
 {
 protected:
@@ -150,7 +150,7 @@ public:
     int m_watcherAutoScrollOnImage = -1;
     int m_watcherAutoScrollOffImage = -1;
     CWdsProgressCtrl m_progress;  // Progress control. Is Create()ed and Destroy()ed again every time.
-    CPacmanControl m_pacman;      // Static control for Pacman
+    CPacmanControl m_pacman;      // Custom child control for Pacman
     LOGICAL_FOCUS m_logicalFocus = LF_NONE; // Which view has the logical focus
 
     CComPtr<ITaskbarList3> m_taskbarList;

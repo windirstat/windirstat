@@ -40,7 +40,9 @@ public:
 
     virtual bool IsSplitterWindow() const noexcept { return false; }
 
-    // ---- handle map ----
+    // -------------------------------------------------------------------------
+    // Handle map
+    // -------------------------------------------------------------------------
     static CWnd* FindAttached(const HWND hWnd) noexcept
     {
         const std::shared_lock lock(s_windowsLock);
@@ -62,7 +64,9 @@ public:
             s_windows.erase(found);
     }
 
-    // ---- creation ----
+    // -------------------------------------------------------------------------
+    // Creation
+    // -------------------------------------------------------------------------
     virtual void PostNcDestroy() {}
     virtual bool PreprocessMessage(MSG*) { return false; }
     virtual void OnFontSizeChanged(int, int) {}
@@ -89,7 +93,9 @@ public:
         return parent && Attach(::GetDlgItem(parent.Handle(), id), true);
     }
 
-    // ---- message dispatch ----
+    // -------------------------------------------------------------------------
+    // Message dispatch
+    // -------------------------------------------------------------------------
     LRESULT DispatchWindowMessage(const UINT msg, const WPARAM wParam, const LPARAM lParam) noexcept
     {
         const ScopedValue currentMessage(g_currentMsg, MakeMessageSnapshot(m_hWnd, msg, wParam, lParam));
@@ -126,10 +132,7 @@ public:
     LRESULT CallDefaultHandler() { return DefWindowProc(g_currentMsg.message, g_currentMsg.wParam, g_currentMsg.lParam); }
     static const MSG& CurrentMessage() noexcept { return g_currentMsg; }
 
-    // Like SendMessage but, when we have subclassed this window, calls the previous wndproc
-    // On the window's own thread: bypass SendMessage dispatch via CallWindowProcW (fast path).
-    // From any other thread: use SendMessage so the owning thread's message loop services it,
-    // matching real MFC's CWnd::SendMessage which always goes through ::SendMessage.
+    // Call the subclassed wndproc directly on the owner thread; use SendMessage from other threads.
     LRESULT SendNativeMessage(const UINT msg, const WPARAM wParam = 0, const LPARAM lParam = 0) const
     {
         return m_pfnSuper && m_ownerThreadId == GetCurrentThreadId() ?
@@ -170,7 +173,9 @@ inline WindowRef::WindowRef(const CWnd* window) noexcept
 
 void NotifyAppearanceChanged(HWND window);
 
-// ---- Device-context wrappers tied to a window ----
+// -----------------------------------------------------------------------------
+// Device-context wrappers tied to a window
+// -----------------------------------------------------------------------------
 class CClientDC final : public CDC
 {
 public:
@@ -200,7 +205,7 @@ private:
 };
 
 // -----------------------------------------------------------------------------
-//  Type-safe message handlers
+// Type-safe message handlers
 // -----------------------------------------------------------------------------
 template<typename T> struct MemberFunctionTraits;
 template<typename Return, typename Class, typename... Args>

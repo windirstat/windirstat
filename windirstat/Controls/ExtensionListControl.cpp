@@ -145,8 +145,7 @@ bool CExtensionListControl::GetAscendingDefault(const int subitem)
     }
 }
 
-// As we will not receive WM_CREATE, we must do initialization
-// in this extra method. The counterpart is OnDestroy().
+// Initialize here because this control never receives WM_CREATE; counterpart is OnDestroy().
 void CExtensionListControl::Initialize()
 {
     // Columns should be in the order of definition in order for sort to work
@@ -316,8 +315,7 @@ void CExtensionListControl::OnItemContextMenu(CPoint point)
         point = ToScreen(CPoint(rc.left, rc.bottom));
     }
 
-    // Searching and excluding need a concrete extension; disable them on the aggregate row. Like the main window's
-    // commands, these wait while deletions run.
+    // Disable search and exclude on the aggregate row; like main window commands, these wait while deletions run.
     const bool deleting = CWinDirStatModel::Get()->IsDeleting();
     const auto* row = GetSelectedRow();
     const UINT aggregateFlags = deleting || (row != nullptr && row->IsAggregate()) ? MF_GRAYED : 0;

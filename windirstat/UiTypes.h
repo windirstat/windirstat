@@ -7,7 +7,7 @@
 #pragma once
 
 // -----------------------------------------------------------------------------
-//  Build and DPI helpers
+// Build and DPI helpers
 // -----------------------------------------------------------------------------
 
 inline constexpr bool IsDebugBuild = _ITERATOR_DEBUG_LEVEL != 0;
@@ -112,7 +112,7 @@ CWnd* GetMainWindow();
 HWND GetMainWindowHandle() noexcept;
 
 // -----------------------------------------------------------------------------
-//  Resource strings
+// Resource strings
 // -----------------------------------------------------------------------------
 inline std::wstring LoadResourceString(const UINT id, const WORD language)
 {
@@ -138,7 +138,7 @@ inline std::wstring LoadResourceString(const UINT id, const WORD language)
 }
 
 // -----------------------------------------------------------------------------
-//  Geometry: CSize / CPoint / CRect
+// Geometry: CSize / CPoint / CRect
 // -----------------------------------------------------------------------------
 class CSize final : public SIZE
 {
@@ -215,7 +215,7 @@ inline CRect GetWorkArea(const HWND window) noexcept
 }
 
 // -----------------------------------------------------------------------------
-//  Message-dispatch infrastructure
+// Message-dispatch infrastructure
 // -----------------------------------------------------------------------------
 class CCmdTarget;
 class MenuRef;
@@ -270,7 +270,7 @@ public:
 };
 
 // -----------------------------------------------------------------------------
-//  CCmdTarget — message-dispatch base + command routing
+// CCmdTarget - Message-dispatch base and command routing
 // -----------------------------------------------------------------------------
 class CCmdTarget
 {
@@ -308,7 +308,7 @@ protected:
 };
 
 // -----------------------------------------------------------------------------
-//  Menus
+// Menus
 // -----------------------------------------------------------------------------
 class WindowRef;
 
@@ -361,7 +361,7 @@ private:
 };
 
 // -----------------------------------------------------------------------------
-//  GDI objects
+// GDI objects
 // -----------------------------------------------------------------------------
 class GdiObject
 {
@@ -475,7 +475,7 @@ public:
 };
 
 // -----------------------------------------------------------------------------
-//  CDC
+// CDC
 // -----------------------------------------------------------------------------
 class CDC
 {
@@ -567,6 +567,7 @@ public:
     }
     bool DrawEdge(const LPRECT rc, const UINT edge, const UINT flags) noexcept { return ::DrawEdge(m_hDC, rc, edge, flags); }
     void DrawFocusRect(const RECT& rc) noexcept { ::DrawFocusRect(m_hDC, &rc); }
+
     // Text
     int DrawText(const LPCWSTR psz, const int n, const LPRECT rc, const UINT fmt) noexcept { return ::DrawTextW(m_hDC, psz, n, rc, fmt); }
     int DrawText(const std::wstring_view text, const LPRECT rc, const UINT fmt) noexcept { return ::DrawTextW(m_hDC, text.data(), static_cast<int>(text.size()), rc, fmt); }
@@ -643,8 +644,7 @@ private:
     GdiObjectSelection m_selection;
 };
 
-// Sets a DC attribute in the constructor and restores the previous
-// value in the destructor (e.g. SetBkMode, SetTextColor, SetBkColor).
+// Sets a DC attribute on construction and restores the previous value on destruction.
 template <typename V, V (WINAPI* Setter)(HDC, V)>
 class ScopedDcAttribute final
 {
@@ -743,7 +743,9 @@ public:
     operator HWND() const noexcept { return m_hWnd; }
     HWND Handle() const noexcept { return m_hWnd; }
 
-    // ---- common operations ----
+    // -------------------------------------------------------------------------
+    // Common operations
+    // -------------------------------------------------------------------------
     bool DestroyWindow() const noexcept
     {
         return m_hWnd ? ::DestroyWindow(m_hWnd) : false;

@@ -396,8 +396,7 @@ public static class TestDesktop
 
     private static INPUT KeyInput(ushort key, char text, bool up)
     {
-        // KEYEVENTF_UNICODE (4) sends the character itself, KEYEVENTF_KEYUP (2) releases the key, and
-        // KEYEVENTF_EXTENDEDKEY (1) marks the navigation keys the way SendKeys does
+        // Win32 SendInput flags: KEYEVENTF_UNICODE (4), KEYEVENTF_KEYUP (2), KEYEVENTF_EXTENDEDKEY (1).
         bool extended = key >= 0x21 && key <= 0x28 || key == 0x2D || key == 0x2E;
         uint flags = (key == 0 ? 4u : 0u) | (up ? 2u : 0u) | (extended ? 1u : 0u);
         return new INPUT { Type = 1, Data = new INPUTDATA { Keyboard = new KEYBDINPUT {

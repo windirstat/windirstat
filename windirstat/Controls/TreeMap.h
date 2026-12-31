@@ -10,9 +10,9 @@
 #include "Item.h"
 #include "TreeMapLayout.h"
 
-//
-// CColorSpace. Helper class for manipulating colors. Static members only.
-//
+// -----------------------------------------------------------------------------
+// CColorSpace - Static color conversion and brightness helpers
+// -----------------------------------------------------------------------------
 class CColorSpace final
 {
 public:
@@ -64,8 +64,7 @@ public:
         return intensity / 255.0 / 3.0;
     }
 
-    // Returns the WCAG relative luminance of an sRGB color (0.0 .. 1.0).
-    // This tracks perceived brightness and should be used for contrast choices.
+    // WCAG relative luminance of an sRGB color (0.0 .. 1.0) for contrast choices.
     static double GetRelativeLuminance(const COLORREF color)
     {
         const auto toLinear = [](const BYTE component)
@@ -141,7 +140,9 @@ protected:
     }
 };
 
-// Branch assignments are shared by the graph renderers and retained until their layout changes.
+// -----------------------------------------------------------------------------
+// CFolderColors - Shared branch color assignments across graph renderers
+// -----------------------------------------------------------------------------
 class CFolderColors final
 {
 public:
@@ -161,11 +162,9 @@ private:
     mutable std::unordered_map<const CItem*, std::size_t> m_branches;
 };
 
-//
-// CTreeMap. Can create a treemap using rows, squarified, Hilbert, or Moore layouts.
-//
-// This class is fairly reusable.
-//
+// -----------------------------------------------------------------------------
+// CTreeMap - Treemap layout and cushion renderer
+// -----------------------------------------------------------------------------
 class CTreeMap final
 {
 public:
@@ -181,17 +180,12 @@ public:
         std::optional<int> childTopInset;
     };
 
-    // One of these flags can be added to the COLORREF returned
-    // by TmiGetGraphColor(). Used for <Free space> (darker)
-    // and <Unknown> (brighter).
-    //
+    // Flags added to TmiGetGraphColor() for darker <Free space> or brighter <Unknown>/hardlink items.
     static constexpr DWORD COLORFLAG_DARKER  = CColorSpace::GraphColorDarker;
     static constexpr DWORD COLORFLAG_LIGHTER = CColorSpace::GraphColorLighter;
     static constexpr DWORD COLORFLAG_MASK    = CColorSpace::GraphColorMask;
 
-    //
     // Collection of all treemap options.
-    //
     struct Options
     {
         TreeMapLayout::Style style; // Child layout algorithm
@@ -201,13 +195,13 @@ public:
         bool contrastLabels; // Whether to use contrast-aware text with a single shadow
         int folderFramesDrawThreshold; // Minimum folder rectangle edge to draw frames
         COLORREF gridColor;  // Color of grid lines
-        double brightness;   // 0..1.0   (default = 0.84)
+        double brightness;   // 0..1.0   (default = 0.88)
         double saturation;   // 0..1.0   (default = 1.0)
-        double height;       // >= 0.0    (default = 0.40)    Factor "H"
-        double scaleFactor;  // 0..1.0   (default = 0.90)    Factor "F"
-        double ambientLight; // 0..1.0   (default = 0.15)    Factor "Ia"
-        double lightSourceX; // -4.0..+4.0 (default = -1.0), negative = left
-        double lightSourceY; // -4.0..+4.0 (default = -1.0), negative = top
+        double height;       // 0..2.0   (default = 0.38)    Factor "H"
+        double scaleFactor;  // 0..1.0   (default = 0.91)    Factor "F"
+        double ambientLight; // 0..1.0   (default = 0.13)    Factor "Ia"
+        double lightSourceX; // -4.0..+4.0 slider / -2.0..+2.0 persisted (default = -1.0), negative = left
+        double lightSourceY; // -4.0..+4.0 slider / -2.0..+2.0 persisted (default = -1.0), negative = top
 
         constexpr int GetBrightnessPercent() const { return RoundDouble(brightness * 100); }
         constexpr int GetSaturationPercent() const { return RoundDouble(saturation * 100); }
@@ -249,7 +243,7 @@ public:
     static COLORREF GetFlatColor(DWORD color, const Options& options);
     static COLORREF GetGridColor(const Options& options);
 
-    // Construct the treemap generator and register the callback interface.
+    // Construct the treemap generator with default options.
     CTreeMap();
 
     // Alter the options
@@ -261,8 +255,7 @@ public:
     // Create and draw a treemap, and copy it to previewDc, if any, before drawing text
     void DrawTreeMap(HDC dc, CRect rc, CItem* root, const Options* options = nullptr, HDC previewDc = nullptr);
 
-    // In the resulting treemap, find the item below a given coordinate.
-    // Returns nullptr if the item or hit-test geometry is unavailable, or the point lies outside the item.
+    // Find the item at the given coordinate, or nullptr if unavailable or outside the item.
     CItem* FindItemByPoint(CItem* item, CPoint point) const;
 
     // Access and clear only geometry from the most recent treemap render.
@@ -406,8 +399,8 @@ protected:
     int m_hitTestColumns = 0;
     std::vector<VisibleItem> m_visibleItems;
     std::vector<std::size_t> m_itemToVisibleIndex;
-    // Compressed per-cell candidate lists avoid one heap allocation for every
-    // spatial bucket while keeping mouse hit-testing bounded to a 16px cell.
+
+    // Compressed per-cell lists avoid a heap allocation per 16px hit-test bucket.
     std::vector<std::size_t> m_hitTestCellOffsets;
     std::vector<std::size_t> m_hitTestEntries;
 
@@ -420,10 +413,9 @@ protected:
     double m_lz = 0.0;
 };
 
-//
-// CTreeMapPreview. A child window, which demonstrates the options
-// with its own little demo tree.
-//
+// -----------------------------------------------------------------------------
+// CTreeMapPreview - Demo treemap preview control for options
+// -----------------------------------------------------------------------------
 class CTreeMapPreview final : public MessageTarget<CTreeMapPreview, CStatic>
 {
 public:

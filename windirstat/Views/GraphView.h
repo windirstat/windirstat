@@ -9,9 +9,9 @@
 #include "pch.h"
 #include "WinDirStatPane.h"
 
-// Shared window, interaction, and bitmap-cache lifecycle for the disk-usage
-// visualizations. Derived classes supply only their renderer-specific drawing
-// and geometry operations.
+// -----------------------------------------------------------------------------
+// CGraphView - Shared window and cache base for disk-usage views
+// -----------------------------------------------------------------------------
 class CGraphView : public MessageTarget<CGraphView, CWinDirStatPane>
 {
 public:
@@ -34,6 +34,7 @@ protected:
     virtual void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) = 0;
     virtual bool CreateRenderBitmap(CDC* pDC, CSize size);
     virtual bool PrepareDrawing(CDC* pDC, CRect& rect);
+
     // Draws the graph, and again without text into previewDc, if any
     virtual void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) = 0;
     virtual void DrawSelection(CDC* pDC) = 0;
@@ -54,9 +55,11 @@ protected:
     {
         return false;
     }
+
     // Area of an item in the current layout, empty when it is not drawn
     virtual CRect GetTransitionRect(const CItem* /*item*/) const { return {}; }
-    // Whether children are drawn below their folder rather than inside it. If so, the preview starts at the folder.
+
+    // True when children appear below their folder instead of inside it (so previews start at the folder).
     virtual bool StacksChildren() const { return false; }
     virtual void OnVisualizationChanged(MODEL_CHANGE change, const CItem* previousZoom);
     virtual void DrillDown(CItem* item);
@@ -120,8 +123,7 @@ protected:
     CSize m_dimmedSize{ 0, 0 };
     CBitmap m_dimmed;
 
-    // Graph shown before a zoom, the new graph without text, and the areas of the zoomed folder and the highlight
-    // in both. The text appears after the folder has moved.
+    // Pre-zoom and textless target graphs plus their folder/highlight rects; text appears after moving.
     static constexpr UINT_PTR ZoomTimerId = 1;
     static constexpr int ZoomTextLength = 100;
     CBitmap m_zoomBitmap;

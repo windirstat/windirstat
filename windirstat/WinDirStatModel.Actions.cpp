@@ -937,8 +937,7 @@ void CWinDirStatModel::OnCleanupOptimizeVhd()
 
 void CWinDirStatModel::OnScanWslDisk()
 {
-    // Rescan each disk's folder so the scan meets the disk again and shows it as the distribution's files;
-    // a distribution that is not running is started by the helper.
+    // Rescan each disk's folder as distribution files; the helper starts stopped distributions.
     std::vector<CItem*> folders;
     for (const CItem* item : GetAllSelected())
     {
@@ -952,7 +951,7 @@ void CWinDirStatModel::OnScanWslDisk()
 
 void CWinDirStatModel::OnScanSuspend()
 {
-    // Wait for system to fully shut down
+    // Wait for all scan workers to pause
     for (auto& queue : m_queues | std::views::values)
         RunTaskWithUiUpdates([&queue] { queue.SuspendExecution(); });
 
@@ -1086,7 +1085,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     // Do not attempt to update visualizations while scanning
     CMainFrame::Get()->GetVisualizationPane()->SuspendRecalculationDrawing(true);
 
-    // If scanning drive(s) just rescan the child nodes
+    // For a multi-root container, rescan its child roots instead
     if (items.size() == 1 && items.front()->IsTypeOrFlag(IT_MYCOMPUTER))
     {
         items.front()->ResetScanStartTime();
@@ -1145,7 +1144,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     };
 
     // Listing a folder once is cheaper than looking up many of its refreshed items one by one; each listing maps
-    // the upper-cased names of those items to the first name on disk that upper-cases the same
+    // the upper-cased names of those items to the first name on disk that upper-cases the same.
     constexpr size_t listingRatio = 20;
     const auto fold = [](const std::wstring_view name)
     {
@@ -1181,7 +1180,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     std::erase_if(listings, [&](auto& listing)
     {
         // The disk may hold far more entries than the model shows, so a listing stops where single lookups
-        // would have been cheaper; an incomplete listing leaves its items to the single lookups
+        // would have been cheaper; an incomplete listing leaves its items to the single lookups.
         auto& [parent, names] = listing;
         const size_t limit = names.size() * listingRatio;
         if (limit < parent->GetChildren().size()) return true;
@@ -1315,6 +1314,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             if (item->IsRootItem())
             {
                 Get()->UnlinkRoot();
+
                 // No worker is launched to release this scan's suspension.
                 CMainFrame::Get()->GetVisualizationPane()->SuspendRecalculationDrawing(false);
                 return;
@@ -1323,6 +1323,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             // Handle non-root item by removing from parent
             CItem* const parent = item->GetParent();
             if (GetZoomItem() == item) SetZoomItem(parent);
+
             // Direct multi-root branches are not included in the synthetic root's folder count.
             if (!parent->IsTypeOrFlag(IT_MYCOMPUTER))
             {
@@ -1384,7 +1385,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         recalcParents = std::move(recalcParents), affectedWslRoots = std::move(affectedWslRoots),
         requestedWslDisks = std::move(requestedWslDisks), folderContexts = std::move(folderContexts)] () mutable
     {
-        // Virtual disks of running WSL distributions are shown as their files when met during the scan
+        // Virtual disks of running or requested WSL distributions are shown as their files when met during the scan
         std::vector<WslDistro> wslDisks;
         if (COptions::ScanWslDisks || !requestedWslDisks.empty())
         {
@@ -1454,15 +1455,14 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
             stopReason = std::max(stopReason, static_cast<StopReason>(queue.WaitForCompletion().value_or(Failed)));
         for (auto& queue : m_queues | std::views::values) queue.JoinThreads();
 
-        // If new scan or closing, complete scan UI cleanup before the old
-        // tree is torn down.
+        // Complete scan UI cleanup before tearing down the tree on a new scan or close.
         if (stopReason == Abort)
         {
             CMainFrame::Get()->InvokeInMessageThread([]
             {
                 CMainFrame::Get()->SetProgressComplete();
-                // Preserve the current layout. A replacement scan expands All Files
-                // before aborting this worker and must remain expanded.
+
+                // Preserve the layout so a replacement scan keeps All Files expanded.
                 CMainFrame::Get()->GetVisualizationPane()->SuspendRecalculationDrawing(false);
             });
             return;
@@ -1506,10 +1506,10 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
                 drive->RemoveHardlinksItem();
             }
         });
-        // After hardlink adjustment GetProgressPos() holds the corrected scan-based size.
-        // Resync the progress range to this value so position and range share exactly the
-        // same calculation basis — they will converge to 100%, not drop to 99%.
-        // Using GetProgressRange() (GetFreeDiskSpace) here would still be a mismatch.
+
+        // After hardlink adjustment, GetProgressPos() holds the corrected scan-based size.
+        // Resync the progress range to this value so position and range share one calculation
+        // basis; using GetProgressRange() (GetFreeDiskSpace) would mismatch.
         {
             const ULONGLONG correctedRange = GetRootItem()->GetProgressPos();
             CMainFrame::Get()->InvokeInMessageThread([correctedRange]
@@ -1647,6 +1647,7 @@ void CWinDirStatModel::OnUpdateCreateHardlink(CCmdUI* pCmdUI)
     for (auto* row : selected)
     {
         const auto* item = row->GetLinkedItem();
+
         // Exclude virtual items because hard links require filesystem files.
         if (!item->SupportsFilesystemApis() || !item->IsTypeOrFlag(IT_FILE)) return pCmdUI->Enable(false);
 
@@ -1698,7 +1699,7 @@ void CWinDirStatModel::OnCreateHardlink()
         CMessageBoxDlg::Show(GetLocalizedMenuText(IDS_MENU_CREATE_HARDLINK), std::move(failures),
             {}, false, MB_OK | MB_ICONWARNING, GetMainWindow(), { 600, 400 });
 
-    // Refresh the target item to reflect the change
+    // Refresh the selected items (source and targets) to reflect the change
     RefreshItem(selected);
 }
 

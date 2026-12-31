@@ -17,8 +17,7 @@ public:
         DWORD error = ERROR_SUCCESS;
     };
 
-    // Data kept in its record is certain, a recorded extent may since be reused, and an inferred extent may
-    // never have belonged to the file.
+    // Record data is certain; recorded extents may be reused, and inferred extents may not belong to the file.
     enum class Confidence { High, Medium, Low };
 
     // Run positions are cluster indices; a negative physical index represents an NTFS sparse hole.

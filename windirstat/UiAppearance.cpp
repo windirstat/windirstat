@@ -44,6 +44,7 @@ HFONT GetAppFont(const HWND window)
     // System font sizes can retain a different text scale after RDP reconnects. Use a stable 9-point baseline.
     metrics.lfMessageFont.lfHeight = -MulDiv(9 * percent, dpi, 72 * 100);
     metrics.lfMessageFont.lfWidth = 0;
+
     // Keep fonts alive for controls that still use them, and reuse identical metrics after a settings broadcast.
     static std::map<std::array<BYTE, sizeof(LOGFONTW)>, CFont> fonts;
     const auto fontKey = std::bit_cast<std::array<BYTE, sizeof(LOGFONTW)>>(metrics.lfMessageFont);
@@ -283,6 +284,7 @@ static void RecolorScaledMenuScrollArrows(const HWND window, const HDC dc)
         const GdiObjectSelection selectBitmap(&memory, &bitmap);
         if (!BitBlt(memory, 0, 0, band.Width(), band.Height(),
             dc, band.left, band.top, SRCCOPY) || !GdiFlush()) continue;
+
         // Recolor only native text pixels, preserving arrow geometry and disabled glyphs.
         for (int pixel = 0; pixel < band.Width() * band.Height(); ++pixel)
             if ((pixels[pixel] & 0xFFFFFF) == source) pixels[pixel] = (pixels[pixel] & 0xFF000000) | replacement;
@@ -439,6 +441,7 @@ static void DrawScaledButton(const HWND window, const HDC dc)
         // Preserve the parent's background color when it supplies the per-DC stock brush.
         memory.SetDCBrushColor(GetDCBrushColor(dc));
         FillRect(memory, &nativeRect, background);
+
         // Use geometry to avoid stretching theme bitmaps; keep native high-contrast rendering.
         HIGHCONTRASTW contrast{ .cbSize = sizeof(contrast) };
         SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0);
@@ -799,7 +802,7 @@ void CDC::DrawTreeExpander(const CRect& nodeRect, const bool expanded)
 }
 
 // -----------------------------------------------------------------------------
-//  CMenu
+// CMenu
 // -----------------------------------------------------------------------------
 CMenu& CMenu::operator=(CMenu&& other) noexcept
 {

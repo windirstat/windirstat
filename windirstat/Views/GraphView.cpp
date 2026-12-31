@@ -14,8 +14,7 @@ void CGraphView::SuspendRecalculationDrawing(const bool suspend)
 
     if (suspend)
     {
-        // Refresh scans can remove items immediately after this call. Drop all
-        // cached item pointers and renderer geometry before mutation starts.
+        // Drop cached item pointers and geometry before refresh scans can remove items.
         ResetInputState();
         OnSuspending();
         Inactivate();
@@ -91,15 +90,13 @@ void CGraphView::OnDraw(CDC* pDC)
         const CSize size = rect.Size();
         if (m_dimmed && m_dimmedSize == size)
         {
-            // Rendering is synchronous, so the dimmed bitmap can be recycled
-            // instead of briefly retaining two full-window device bitmaps.
+            // Rendering is synchronous, so recycle the dimmed bitmap instead of holding two full bitmaps.
             m_bitmap.Attach(m_dimmed.Detach());
             m_dimmedSize = { 0, 0 };
         }
         else
         {
-            // Do not retain a stale full-window bitmap while allocating its
-            // differently sized replacement.
+            // Release the old full-window bitmap before allocating its differently sized replacement.
             m_dimmed.Reset();
             m_dimmedSize = { 0, 0 };
             if (!CreateRenderBitmap(pDC, size))

@@ -65,6 +65,7 @@ std::wstring RemoteDecode(const std::wstring_view value)
         if (c >= 'A' && c <= 'F') return c - 'A' + 10;
         return -1;
     };
+
     // An escape consumes three bytes and emits one, so the write cursor never overtakes the read cursor.
     std::string bytes = RemoteUtf8(value);
     size_t written = 0;
@@ -199,6 +200,7 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
             !std::ranges::all_of(target.bucket,
             [&](wchar_t c) { return isLowerOrDigit(c) || c == L'-' || (!azure && c == L'.'); }))) return {};
         if (slash != address.npos) target.prefix = RemoteDecode(address.substr(slash + 1));
+
         // S3 counts UTF-8 bytes. Azure checks the wide name length.
         const size_t prefixLength = azure ? target.prefix.size() : RemoteUtf8(target.prefix).size();
         if (prefixLength > 1024) return {};
@@ -239,6 +241,7 @@ std::wstring StorageSource::ItemPath(const CItem* item)
     for (const auto* part : parts | std::views::reverse)
     {
         result += part->GetNameView();
+
         // Each stored component is already escaped. Only directory boundaries need a literal slash.
         if (part->IsTypeOrFlag(IT_DIRECTORY)) result += L'/';
     }

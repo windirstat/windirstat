@@ -7,8 +7,7 @@
 #include "pch.h"
 #include "RecoveryExFat.h"
 
-// exFAT boot-sector and directory-entry layouts, including their reserved byte ranges.
-// https://learn.microsoft.com/windows/win32/fileio/exfat-specification
+// exFAT boot-sector and directory-entry layouts (https://learn.microsoft.com/windows/win32/fileio/exfat-specification).
 #pragma pack(push, 1)
 struct ExFatBootSector
 {

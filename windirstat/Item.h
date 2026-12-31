@@ -45,9 +45,9 @@ enum ITEMTYPE : std::uint32_t
     IT_FREESPACE   = 1u << 4,  // Pseudo File "<Free Space>"
     IT_UNKNOWN     = 1u << 5,  // Pseudo File "<Unknown>"
     IT_HLINKS      = 1u << 6,  // Pseudo Container "<Hardlinks>"
-    IT_HLINKS_SET  = 1u << 7,  // Pseudo Folder "Index Set N" under <Hardlinks>
-    IT_HLINKS_IDX  = 1u << 8,  // Pseudo Folder "Index N" under Index Set
-    IT_HLINKS_FILE = 1u << 9,  // Pseudo File reference under Index N
+    IT_HLINKS_SET  = 1u << 7,  // Pseudo Folder "Index ≡ 0xXX" under <Hardlinks>
+    IT_HLINKS_IDX  = 1u << 8,  // Pseudo Folder "Index 0x..." under Index Set
+    IT_HLINKS_FILE = 1u << 9,  // Pseudo File reference under Index folder
     IT_FILES_NODE  = 1u << 10, // Pseudo Container "<Files>" listing a folder's files in the file tree
     IT_CONTAINER   = IT_MYCOMPUTER | IT_DRIVE | IT_DIRECTORY | IT_HLINKS | IT_HLINKS_SET | IT_HLINKS_IDX | IT_FILES_NODE,
     IT_MASK        = 0x00001FFF,
@@ -109,12 +109,9 @@ constexpr bool operator==(const FILETIME& t1, const FILETIME& t2)
     return std::bit_cast<std::uint64_t>(t1) == std::bit_cast<std::uint64_t>(t2);
 }
 
-//
-// CItem. This is the object, from which the whole tree is built.
-// For every directory, file etc. we find on the hard disks, there is one CItem.
-// It is derived from CTreeListItem because it _may_ become "visible" and therefore
-// may be inserted in the TreeList view (we don't clone any data).
-//
+// -----------------------------------------------------------------------------
+// CItem - Scanned filesystem, virtual, or remote tree node
+// -----------------------------------------------------------------------------
 class __declspec(empty_bases) CItem final : public CTreeListItem
 {
 public:
@@ -164,6 +161,7 @@ public:
     bool IsScanRoot() const noexcept;
     bool IsMtpRoot() const noexcept;
     bool SupportsFilesystemApis() const noexcept { return !IsTypeOrFlag(ITF_MTP, ITF_REMOTE); }
+
     // The top of a WSL tree: a scan root or the folder that replaced a distribution's virtual disk
     bool IsWslRoot() const noexcept
     {
@@ -235,6 +233,7 @@ public:
     std::wstring GetFolderPath() const;
     std::wstring GetIconPath() const;
     bool HasUncPath() const;
+
     // Batch lookups may share this index while the scanned tree remains unchanged.
     using ChildNameIndex = std::unordered_map<const CItem*, std::unordered_multimap<std::wstring_view, CItem*>>;
     CItem* FindItemByPath(const std::wstring& path, bool findAncestor = false,
@@ -368,7 +367,7 @@ private:
     static constexpr ULONGLONG SCAN_CLOCK_SUSPENDED =
         ULONGLONG{ 1 } << (std::numeric_limits<ULONGLONG>::digits - 1);
 
-    // High bit marks suspension; other bits hold paused milliseconds or frozen active milliseconds.
+    // High bit marks suspension; other bits hold frozen active ms (suspended) or effective start tick (running).
     inline static std::atomic<ULONGLONG> scanClockState = 0;
     static ULONG GetScanTickCount() noexcept;
     class ScanBatch;
@@ -377,7 +376,7 @@ private:
     CItem* AddFile(const Finder& finder, ScanBatch& batch);
     void ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue);
 
-    // Child information for container items, stored between the item and its name buffer
+    // Child information for container items (inline name follows for non-drives; drives store names in m_driveName)
     struct CHILDINFO
     {
         std::vector<CItem*> m_children;

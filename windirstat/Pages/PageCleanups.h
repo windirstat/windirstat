@@ -9,9 +9,9 @@
 #include "pch.h"
 #include "PageShared.h"
 
-//
-// CPageCleanups. "Settings" property page "Cleanups".
-//
+// -----------------------------------------------------------------------------
+// CPageCleanups - Settings page: Cleanups
+// -----------------------------------------------------------------------------
 class CPageCleanups final : public MessageTarget<CPageCleanups, CSettingsPage>
 {
 public:

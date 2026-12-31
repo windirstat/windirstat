@@ -427,6 +427,7 @@ void CCloudConnectionDlg::FitEditor()
 {
     const auto* page = ActivePage();
     if (!page) return;
+
     // Move a tall editor up to keep its footer on screen.
     const CRect workArea = GetWorkArea(Handle());
     const int height = EditorHeight(*page, workArea);
@@ -985,8 +986,7 @@ bool CSelectDrivesDlg::SaveSelection()
         // Persist manual selection independently of the active scan mode.
         if (selected) selectedDrives.emplace_back(item->GetDrive());
 
-        // m_drives is the set of paths actually handed to the scanner
-        // Keep "All Local Drives" limited to direct filesystem volumes
+        // Keep m_drives ("All Local Drives") limited to direct filesystem volumes passed to the scanner.
         if ((m_radio == RADIO_TARGET_DRIVES_ALL && item->IsLocalVolume()) ||
             (m_radio == RADIO_TARGET_DRIVES_SUBSET && selected))
         {

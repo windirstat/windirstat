@@ -90,6 +90,7 @@ bool SearchDlg::OnInitDialog()
         const auto& saved = m_searchHistory.emplace_back(term);
         m_searchTerm.SetItemData(m_searchTerm.AddString(saved), flags);
     }
+
     // Persist the bounded, deduplicated history before restoring the editable fields.
     SaveSearchHistory();
     SetText(IDC_SEARCH_TERM, COptions::SearchTerm.Obj());

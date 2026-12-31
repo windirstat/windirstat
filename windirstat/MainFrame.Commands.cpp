@@ -238,8 +238,7 @@ void CMainFrame::OnAdvancedChkdsk(const UINT nID)
 
 void CMainFrame::UpdateToolsMenu(MenuRef menu) const
 {
-    // menu is the Tools popup menu itself
-    // Find each operation submenu and populate with drives
+    // Populate each operation submenu of the Tools popup with available drives.
     auto [shadowCopyMenu, shadowCopyPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_SHADOW_COPY), true);
     auto [defragMenu, defragPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_DEFRAGMENT), true);
     auto [chkdskMenu, chkdskPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_CHKDSK), true);
@@ -444,8 +443,7 @@ GraphPane CMainFrame::GetGraphPaneType() const
 
 void CMainFrame::SelectGraphPane(const GraphPane pane)
 {
-    // Accelerators still dispatch WM_COMMAND while the corresponding menu
-    // item is disabled. Do not switch away from the pane suspended for a scan.
+    // Accelerators still fire for disabled menu items; do not leave a pane suspended for a scan.
     if (CWinDirStatModel::Get()->IsScanRunning()) return;
     if (GetGraphPaneType() == pane && IsVisualizationShown()) return;
 
@@ -764,8 +762,7 @@ void CMainFrame::SetWatcherToolBarButtons(const bool visible, const bool updateL
     for (const int index : std::views::iota(labelIndex - 1, labelIndex + 5))
         changed |= m_wndToolBar.SetButtonVisible(index, visible);
 
-    // Recompute button locations and repaint; a size-only adjustment does
-    // not refresh the layout when the docked toolbar extents are unchanged
+    // Recompute button locations and repaint even when docked toolbar extents stay unchanged.
     if (changed && updateLayout) UpdateToolBarLayout();
 }
 
@@ -955,6 +952,7 @@ void CMainFrame::OnFontSizeChanged(const int oldPercent, const int newPercent)
     const int fontPercent = ResolveTextScalePercent(COptions::FontSizePercent);
     const int toolBarPercent = ResolveTextScalePercent(COptions::ToolBarSizePercent);
     const bool toolBarChanged = toolBarPercent != GetToolBarSizePercent();
+
     // Menu item measurements remain cached until the menu closes.
     if (fontPercent != previousPercent) EndMenu();
     COptions::RescaleFontDependentState(previousPercent, fontPercent);
@@ -969,7 +967,7 @@ void CMainFrame::OnFontSizeChanged(const int oldPercent, const int newPercent)
 
 void CMainFrame::OnSysColorChange()
 {
-    // Redraw menus for dark mode
+    // Reapply theme, caches, toolbar, and window appearance after system color changes
     if (DarkMode::SetAppDarkMode()) EndMenu();
     DrawTextCache::Get().ClearCache();
     RebuildToolBar();
@@ -1037,6 +1035,7 @@ void CMainFrame::OnToolsTab(const UINT commandId) const
 {
     const FileTab tab = ToolTabForCommand(commandId);
     m_fileTabbedView->SetTabVisible(tab, !m_fileTabbedView->IsTabVisible(tab));
+
     // A canceled permissions scan leaves the tab hidden.
     if (m_fileTabbedView->IsTabVisible(tab)) m_fileTabbedView->SetActiveTab(tab);
 }

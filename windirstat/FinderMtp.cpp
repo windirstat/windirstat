@@ -267,6 +267,7 @@ bool FinderMtp::FindNext()
         auto parsingPath = FinderMtpParsingPath(properties);
         if (parsingPath.empty() && !m_shellPidl) continue;
         if (!parsingPath.empty()) m_shellPath = FinderMtpPrefixedPath(std::move(parsingPath));
+
         // Use the underlying name so filtering and report paths are independent of Explorer's display options.
         m_name = FinderMtpPropertyString(properties, PKEY_FileName);
         if (m_name.empty()) m_name = FinderMtpItemName(properties);

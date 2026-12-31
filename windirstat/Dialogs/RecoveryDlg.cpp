@@ -269,6 +269,7 @@ void RecoveryDlg::OnPause()
 void RecoveryDlg::OnStop()
 {
     if (!m_busy) return;
+
     // Release paused work and interrupt synchronous reads so cancellation can finish.
     m_progress.cancel = true;
     m_progress.paused = false;
@@ -279,6 +280,7 @@ void RecoveryDlg::OnStop()
 void RecoveryDlg::OnCancel()
 {
     if (!m_busy) { CLayoutDialog::OnCancel(); return; }
+
     // Defer closing until the timer confirms the worker has stopped.
     m_closing = true;
     OnStop();
@@ -338,6 +340,7 @@ void RecoveryDlg::OnTimer(const UINT_PTR timer)
         m_animation.Invalidate(false);
         return;
     }
+
     // Join before reading final worker state or closing the dialog.
     if (m_worker.joinable()) m_worker.join();
     ::KillTimer(Handle(), 1);
@@ -426,6 +429,7 @@ void RecoveryDlg::UpdateList(const size_t first, const bool append)
         if (previous <= last) m_list.RedrawItems(previous, last);
         return;
     }
+
     // Preserve selected file identities when filtering and sorting change row positions.
     const int top = m_list.GetTopIndex();
     const auto anchor = top > 0 && static_cast<size_t>(top) < m_visible.size() ? m_visible[top] : SIZE_MAX;
@@ -527,6 +531,7 @@ void RecoveryDlg::OnDisplayInfo(NMHDR* header, LRESULT* result)
     auto& item = reinterpret_cast<NMLVDISPINFO*>(header)->item;
     if (!(item.mask & LVIF_TEXT) ||
         item.iItem < 0 || static_cast<size_t>(item.iItem) >= m_visible.size()) return;
+
     // Retain callback text until the list view finishes consuming it.
     m_cell = CellText(m_visible[item.iItem], item.iSubItem);
     item.pszText = m_cell.data();
@@ -535,6 +540,7 @@ void RecoveryDlg::OnDisplayInfo(NMHDR* header, LRESULT* result)
 void RecoveryDlg::OnRecover()
 {
     if (m_busy || m_filterPending || !m_filterValid || !m_volume) return;
+
     // Snapshot record identities before the worker updates per-file results.
     std::vector<size_t> selected;
     for (int item = m_list.GetNextItem(-1, LVNI_SELECTED); item >= 0; item = m_list.GetNextItem(item, LVNI_SELECTED))
@@ -547,6 +553,7 @@ void RecoveryDlg::OnRecover()
         DisplayError(ErrorText(failure));
         return;
     }
+
     // A same-volume pair shares one volume GUID; remember approval for this dialog session.
     const auto& source = m_volume->Name();
     if (_wcsnicmp(destination.c_str(), source.c_str(), source.size()) == 0 &&

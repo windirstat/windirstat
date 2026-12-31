@@ -29,9 +29,9 @@ void PositionDialogControls(const Controls& controls, const UINT flags, Placemen
     }
 }
 
-//
-// Control movement and stretching are fractions of the dialog's change in size.
-//
+// -----------------------------------------------------------------------------
+// CLayout - Fractional control move/stretch layout manager
+// -----------------------------------------------------------------------------
 class CLayout final
 {
     struct SControlInfo
@@ -75,11 +75,9 @@ protected:
     CSizeGripper m_sizeGripper;
 };
 
-//
-// CLayoutDialog. A class that provides automatic layout management
-// for dialogs. Inherit from this class instead of CDialog to get automatic
-// m_layout support with OnSize, OnGetMinMaxInfo, and OnDestroy handling.
-//
+// -----------------------------------------------------------------------------
+// CLayoutDialog - Dialog base with automatic CLayout resizing
+// -----------------------------------------------------------------------------
 class CLayoutDialog : public MessageTarget<CLayoutDialog, CDialog>
 {
 protected:

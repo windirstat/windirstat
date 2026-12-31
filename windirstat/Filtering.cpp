@@ -10,7 +10,9 @@
 #include "HelpersInterface.h"
 #include "Options.h"
 
-// --- Static member definitions ---
+// -----------------------------------------------------------------------------
+// Static member definitions
+// -----------------------------------------------------------------------------
 
 std::vector<CFiltering::Pattern> CFiltering::ExcludeDirsRegex;
 std::vector<CFiltering::Pattern> CFiltering::ExcludeFilesRegex;
@@ -22,7 +24,9 @@ ULONGLONG CFiltering::SizeThreshold = 0;
 FILETIME  CFiltering::MaxAgeFileTimeCutoff  = {};
 bool      CFiltering::FilterActive          = false;
 
-// --- Private helpers ---
+// -----------------------------------------------------------------------------
+// Private helpers
+// -----------------------------------------------------------------------------
 
 static bool HasUnescapedTrailingDollar(const std::wstring_view pattern)
 {
@@ -125,8 +129,7 @@ CFiltering::IncludeAnchor CFiltering::ExtractIncludeAnchor(const std::wstring_vi
     return { std::move(literal), depth };
 }
 
-// In path filters, treat single backslashes as Windows separators even in regex
-// mode, except for valid regex escapes, which retain their regex meaning.
+// Treat single backslashes as Windows separators even in regex mode, preserving valid regex escapes.
 std::wstring CFiltering::NormalizePathRegex(const std::wstring_view pattern)
 {
     constexpr std::wstring_view preservedEscapes = LR"(\.+*?()[]{}^$|/bBdDsSwWfnrtv0cux123456789)";
@@ -148,7 +151,9 @@ std::wstring CFiltering::NormalizePathRegex(const std::wstring_view pattern)
     return result;
 }
 
-// --- Public methods ---
+// -----------------------------------------------------------------------------
+// Public methods
+// -----------------------------------------------------------------------------
 
 std::wregex CFiltering::CompilePattern(const std::wstring_view pattern, const bool useRegex, const bool pathFilter)
 {
@@ -334,7 +339,6 @@ bool CFiltering::CanReuseDirectoryMatch(const std::wstring_view childPrefix)
     // Only children filtered by this prefix plus their names can share the directory match.
     if (childPrefix.empty() || !HasDirectoryIncludes() || !IncludeDirsMatchDescendants) return false;
 
-    // Appending a separator to the trimmed path preserves word-boundary assertions.
     return MatchesAnyPath(TrimDirectoryPath(childPrefix), IncludeDirsRegex);
 }
 

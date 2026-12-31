@@ -13,9 +13,9 @@
 class CWinDirStatModel;
 class CItem;
 
-//
-// CTreeMapView. The treemap window.
-//
+// -----------------------------------------------------------------------------
+// CTreeMapView - Treemap visualization view pane
+// -----------------------------------------------------------------------------
 class CTreeMapView final : public CGraphView
 {
 public:

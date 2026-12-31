@@ -179,6 +179,7 @@ bool CMessageBoxDlg::OnInitDialog()
     GdiObjectSelection selectFont(&dc, m_messageCtrl.GetFont());
 
     CRect rectTextCalc = rectMessage;
+
     // Auto width measures the full text. Otherwise wrap within the expanded client area.
     rectTextCalc.right = m_autoWidth ? LONG_MAX : rectTextCalc.right + initialWidthExpansion - messageBorders;
     constexpr UINT baseFlags = DT_CALCRECT | DT_NOPREFIX | DT_EXPANDTABS;
@@ -307,7 +308,7 @@ HBRUSH CMessageBoxDlg::OnCtlColor(CDC* pDC, WindowRef pWnd, const UINT nCtlColor
         return static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
     }
 
-    // Set icon and message text backgrounds to white in light mode
+    // Match icon and message text backgrounds to the light-mode top area
     else if (!DarkMode::IsDarkModeActive() && (nID == IDC_MESSAGE_ICON || nID == IDC_MESSAGE_TEXT))
     {
         pDC->SetBkColor(GetSysColor(COLOR_WINDOW));
