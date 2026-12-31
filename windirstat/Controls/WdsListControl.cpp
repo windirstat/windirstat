@@ -28,7 +28,9 @@ namespace
             // Only item identities survive a reorder. End the index-based drag before
             // saving the selection for an insert, removal, or sort.
             m_list->EndDragSelect();
+            if (!m_list->Handle() || m_list->GetItemCount() == 0) return;
 
+            m_active = true;
             if (const int i = m_list->GetNextItem(-1, LVNI_FOCUSED); i != -1)
             {
                 m_focusedItem = m_list->GetItem(i);
@@ -47,6 +49,8 @@ namespace
 
         ~SelectionPreserver()
         {
+            if (!m_active || !m_list->Handle()) return;
+
             int firstSelected = -1;
             for (const auto* item : m_selectedItems)
             {
@@ -89,6 +93,7 @@ namespace
         std::vector<CWdsListItem*> m_selectedItems;
         CWdsListItem* m_focusedItem = nullptr;
         CWdsListItem* m_selectionMarkItem = nullptr;
+        bool m_active = false;
     };
 }
 

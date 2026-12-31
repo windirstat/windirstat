@@ -505,6 +505,8 @@ bool CDirStatApp::InitInstance(const wchar_t* commandLine, const int showCommand
         const auto [nID, isChecked] = CMessageBoxDlg::Show(Localization::Lookup(IDS_ELEVATION_QUESTION),
             Localization::Lookup(IDS_DONT_SHOW_AGAIN),false, MB_YESNO | MB_ICONQUESTION, m_mainFrame.get());
 
+        if (!m_mainFrame || !m_mainFrame->Handle()) return false;
+
         COptions::ShowElevationPrompt = !isChecked;
         if (isChecked) COptions::AutoElevate = (nID == IDYES); // Remember the user's choice if the checkbox is checked
 

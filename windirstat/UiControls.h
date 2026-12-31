@@ -226,8 +226,8 @@ public:
     {
         LVITEMW it{}; it.state = state; it.stateMask = mask; return static_cast<bool>(SendNativeMessage(LVM_SETITEMSTATE, static_cast<WPARAM>(i), &it));
     }
-    int  GetNextItem(const int i, const int flags) const { return static_cast<int>(SendNativeMessage(LVM_GETNEXTITEM, static_cast<WPARAM>(i), (LPARAM)flags)); }
-    int  GetSelectionMark() const { return static_cast<int>(SendNativeMessage(LVM_GETSELECTIONMARK)); }
+    int  GetNextItem(const int i, const int flags) const { return m_hWnd ? static_cast<int>(SendNativeMessage(LVM_GETNEXTITEM, static_cast<WPARAM>(i), (LPARAM)flags)) : -1; }
+    int  GetSelectionMark() const { return m_hWnd ? static_cast<int>(SendNativeMessage(LVM_GETSELECTIONMARK)) : -1; }
     int  SetSelectionMark(const int i) { return static_cast<int>(SendNativeMessage(LVM_SETSELECTIONMARK, 0, (LPARAM)i)); }
     UINT GetSelectedCount() const { return static_cast<UINT>(SendNativeMessage(LVM_GETSELECTEDCOUNT)); }
     int  GetTopIndex() const { return static_cast<int>(SendNativeMessage(LVM_GETTOPINDEX)); }
