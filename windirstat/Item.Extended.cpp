@@ -490,7 +490,7 @@ int CItem::TmiGetChildCount() const noexcept
     return static_cast<int>(GetFolderInfo()->m_children.size());
 }
 
-ULONGLONG CItem::TmiGetSize() const noexcept
+[[msvc::forceinline]] ULONGLONG CItem::TmiGetSize() const noexcept
 {
     return COptions::TreeMapUseLogical ? GetSizeLogical() : GetSizePhysical();
 }

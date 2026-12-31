@@ -94,9 +94,9 @@ namespace
             auto& high = reverse ? first : second;
             low = high = *this;
             if (axis == Rotation::None || axis == Rotation::Half)
-                low.right = high.left = std::lerp(left, right, position);
+                low.right = high.left = position == 1.0 ? right : left + (right - left) * position;
             else
-                low.top = high.bottom = std::lerp(bottom, top, position);
+                low.top = high.bottom = position == 1.0 ? top : bottom + (top - bottom) * position;
         }
     };
 
@@ -324,7 +324,7 @@ namespace
         }
     }
 
-    double AverageAspectRatio(const std::span<const Region> regions)
+    [[msvc::forceinline]] double AverageAspectRatio(const std::span<const Region> regions)
     {
         [[msvc::flatten]] return std::ranges::fold_left(regions, 0.0,
             [](const double sum, const Region& region) { return sum + region.AspectRatio(); })
@@ -482,7 +482,7 @@ namespace
 
     CRect ToPixelRectangle(const Region& region, const CRect& parent)
     {
-        const auto roundCoordinate = [](const double value) { return static_cast<LONG>(std::lround(value)); };
+        const auto roundCoordinate = [](const double value) { return static_cast<LONG>(value + 0.5); };
         CRect rectangle(
             parent.left + roundCoordinate(region.left),
             parent.bottom - roundCoordinate(region.top),
