@@ -1,8 +1,9 @@
-<a name="windirstat-2.10.0"></a>
-# WinDirStat 2.10.X (Upcoming)
+<a name="windirstat-2.10.9"></a>
+# WinDirStat 2.10.9
 
 Enhancements
 - Added a download fallback for MSI upgrades when the original installer is missing
+- Added a Portable label to the window title in portable mode (thanks @harryytm)
 - Added a scan command to the Explorer folder background menu
 - Added Open in New Instance for folders and drives (thanks @harryytm)
 - Added animated zoom to the treemap, sunburst, and flame graph (thanks @harryytm)
@@ -23,6 +24,7 @@ Enhancements
 - Improved Italian translation (thanks @bovirus)
 - Improved NTFS scan, search, duplicate hashing, and export performance
 - Improved refresh performance for large scans and selections (thanks @djdomi)
+- Improved UI responsiveness during initial NTFS scanning
 - Improved visualization context menu consistency
 - Opened files from elevated sessions through Explorer when desktop permissions allow
 - Raised the scan thread limit on systems with over 16 logical processors (thanks @djdomi)
@@ -43,12 +45,15 @@ Bug Fixes
 - Corrected duplicate detection with cryptographic hashes on Windows 7 and Server 2008 R2
 - Corrected error handling and exit codes for command-line exports
 - Corrected file sizes, timestamps, and filtering after refresh
+- Corrected file timestamps across daylight saving time transitions (thanks @Claniel)
 - Corrected File Watcher status when monitoring fails to start
 - Corrected folder date calculations to use the newest file in each subtree
 - Corrected handling of malformed CSV/JSON reports
 - Corrected missing file extensions in MTP scans
+- Corrected NTFS scans skipping records with 42-byte headers (thanks @harryytm)
 - Corrected overlapping treemap rectangles
 - Corrected progress dialogs closing prematurely on Enter
+- Corrected scaled button repainting on text and style changes (thanks @harryytm)
 - Corrected scan cancellation during startup
 - Corrected scans ending prematurely when paused
 - Corrected shell operations continuing after cancellation (thanks @djdomi)
