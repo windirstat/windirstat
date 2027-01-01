@@ -169,7 +169,7 @@ HICON CIconHandler::FetchShellIcon(const std::wstring & path, UINT flags, const 
     if (FinderMtp::IsPath(path))
     {
         const SmartPointer pidl(CoTaskMemFree, CreateShellPidl(path));
-        flags = flags & ~SHGFI_USEFILEATTRIBUTES | SHGFI_PIDL;
+        flags = (flags & ~SHGFI_USEFILEATTRIBUTES) | SHGFI_PIDL;
         success = pidl != nullptr && std::bit_cast<HIMAGELIST>(::SHGetFileInfo(
             static_cast<LPCWSTR>(static_cast<LPVOID>(pidl)), 0, &sfi, sizeof(sfi), flags)) != nullptr;
     }

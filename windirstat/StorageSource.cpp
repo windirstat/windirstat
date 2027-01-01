@@ -204,7 +204,7 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
         // S3 counts UTF-8 bytes. Azure checks the wide name length.
         const size_t prefixLength = azure ? target.prefix.size() : RemoteUtf8(target.prefix).size();
         if (prefixLength > 1024) return {};
-        for (const auto& part : std::views::split(options.substr(1), L'&'))
+        for (const auto part : std::views::split(options.substr(1), L'&'))
         {
             const std::wstring_view field(part);
             const auto equal = field.find(L'=');
@@ -264,7 +264,7 @@ RemoteCredentials StorageSource::GetCredentials(const RemoteTarget& target)
 {
     // Credentials are scoped to a connection and never form part of an item URI.
     const auto name = RemoteCredentialName(target);
-    std::lock_guard guard(remoteCredentialsMutex);
+    std::scoped_lock guard(remoteCredentialsMutex);
     if (const auto found = remoteCredentials.find(name); found != remoteCredentials.end()) return found->second;
     SmartPointer credential(CredFree, PCREDENTIALW{});
     if (!CredRead(name.c_str(), CRED_TYPE_GENERIC, 0, &credential)) return {};
@@ -312,7 +312,7 @@ DWORD StorageSource::SetCredentials(const RemoteTarget& target, const RemoteCred
         credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
         if (!CredWrite(&credential, 0)) return GetLastError();
     }
-    std::lock_guard guard(remoteCredentialsMutex);
+    std::scoped_lock guard(remoteCredentialsMutex);
     remoteCredentials.insert_or_assign(std::move(name), credentials);
     return ERROR_SUCCESS;
 }
@@ -324,7 +324,7 @@ void StorageSource::ForgetCredentials(const RemoteTarget& target, const std::spa
     for (const auto& path : retained)
         if (auto other = Parse(path); other && RemoteCredentialName(std::move(*other)) == name) return;
     CredDelete(name.c_str(), CRED_TYPE_GENERIC, 0);
-    std::lock_guard guard(remoteCredentialsMutex);
+    std::scoped_lock guard(remoteCredentialsMutex);
     remoteCredentials.erase(name);
 }
 

@@ -158,7 +158,7 @@ CItem::CItem(const ITEMTYPE type, const std::wstring_view name) : m_type(type)
     {
         // Store drive paths with a backslash
         std::wstring nameTmp(name);
-        if (nameTmp.ends_with(L":")) nameTmp.append(L"\\");
+        if (nameTmp.ends_with(L':')) nameTmp.append(L"\\");
 
         // Drive names pair the path and display label separated by a pipe (e.g., C:\|Local Disk (C:)).
         SetName(std::format(L"{:.2}|{}", nameTmp, FormatVolumeNameOfRootPath(nameTmp)));
@@ -459,7 +459,7 @@ ScanResult CItem::GetScanResult() const
     if (!IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY)) return { ScanOutcome::Complete, {} };
     ScanResult result{ GetFolderInfo()->m_scanOutcome, {} };
     if (!HasScanError(result.outcome)) return result;
-    std::lock_guard guard(scanErrorsMutex);
+    std::scoped_lock guard(scanErrorsMutex);
     if (const auto found = scanErrors.find(this); found != scanErrors.end()) result.error = found->second;
     return result;
 }
@@ -469,7 +469,7 @@ void CItem::SetScanResult(ScanResult result)
     if (IsLeaf()) return;
     const bool failed = HasScanError(result.outcome);
     if (!HasScanError(GetFolderInfo()->m_scanOutcome.exchange(result.outcome)) && !failed) return;
-    std::lock_guard guard(scanErrorsMutex);
+    std::scoped_lock guard(scanErrorsMutex);
     if (failed && !result.error.empty()) scanErrors[this] = std::move(result.error);
     else scanErrors.erase(this);
 }
@@ -1086,7 +1086,7 @@ CItem* CItem::FindItemByPath(const std::wstring& path, const bool findAncestor,
     if (current == nullptr) return nullptr;
 
     // Split the path into components, filtering out empty strings
-    for (const auto& part : std::views::split(std::wstring_view(lookupPath).substr(rootLength), wds::chrBackslash))
+    for (const auto part : std::views::split(std::wstring_view(lookupPath).substr(rootLength), wds::chrBackslash))
     {
         const std::wstring_view component(part);
         if (component.empty()) continue;

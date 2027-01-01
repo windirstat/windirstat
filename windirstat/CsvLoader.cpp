@@ -183,16 +183,33 @@ static std::string ToTimePoint(const FILETIME& fileTime)
 
 static FILETIME FromTimeString(const std::wstring_view time)
 {
-    // Expected format: YYYY-MM-DDTHH:MM:SSZ
-    SYSTEMTIME utc = {};
-    if (time.size() < (std::size("YYYY-MM-DDTHH:MM:SS") - 1) || time[10] != 'T' ||
-        swscanf_s(time.data(), L"%4hu-%2hu-%2huT%2hu:%2hu:%2hu",
-        &utc.wYear, &utc.wMonth, &utc.wDay,
-        &utc.wHour, &utc.wMinute, &utc.wSecond) != 6) return {};
+    // FILETIME can represent years beyond 9999. Check the separators relative to the year.
+    constexpr std::wstring_view fields = L"-MM-DDTHH:MM:SS";
+    const auto yearLength = time.find(L'-');
+    if ((yearLength != 4 && yearLength != 5) || time.size() < yearLength + fields.size()) return {};
+    const auto date = time.substr(yearLength);
+    if (date[3] != L'-' || date[6] != L'T' || date[9] != L':' || date[12] != L':') return {};
 
-    FILETIME ft = {};
-    SystemTimeToFileTime(&utc, &ft);
-    return ft;
+    const auto read = [](const std::wstring_view digits, WORD& field)
+    {
+        unsigned int value = 0;
+        for (const auto digit : digits)
+        {
+            if (digit < L'0' || digit > L'9') return false;
+            value = value * 10 + static_cast<unsigned int>(digit - L'0');
+        }
+        if (value > USHRT_MAX) return false;
+        field = static_cast<WORD>(value);
+        return true;
+    };
+    SYSTEMTIME utc{};
+    if (!read(time.substr(0, yearLength), utc.wYear) ||
+        !read(date.substr(1, 2), utc.wMonth) || !read(date.substr(4, 2), utc.wDay) ||
+        !read(date.substr(7, 2), utc.wHour) || !read(date.substr(10, 2), utc.wMinute) ||
+        !read(date.substr(13, 2), utc.wSecond)) return {};
+
+    FILETIME ft{};
+    return SystemTimeToFileTime(&utc, &ft) ? ft : FILETIME{};
 }
 
 // Report-only bits distinguish inherited failures and distributions embedded under a host folder.
@@ -404,8 +421,9 @@ static CItem* LoadResultsCsv(ReportReader& reader)
 static CItem* LoadResultsJson(ReportReader& reader)
 {
     // Build the same column-name → field-index mapping reused from CSV
+    const auto columns = GetScanColumns();
     std::unordered_map<std::string, size_t> keyToField;
-    for (auto [index, name] : std::views::enumerate(GetScanColumns()))
+    for (const auto [index, name] : std::views::enumerate(columns))
         keyToField.emplace(WideToUtf8(name), static_cast<size_t>(index));
 
     ImportedScan scan;
@@ -490,7 +508,8 @@ CItem* LoadResults(const std::wstring& path)
 struct ScanReport
 {
     std::vector<const CItem*> items;
-    std::unordered_map<const CItem*, LONGLONG> adjustedSizes;
+    // Apply adjustments in the same unsigned arithmetic as the stored sizes.
+    std::unordered_map<const CItem*, ULONGLONG> adjustedSizes;
 
     struct Fields
     {

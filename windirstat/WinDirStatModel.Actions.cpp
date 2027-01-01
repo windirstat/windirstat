@@ -379,18 +379,32 @@ void CWinDirStatModel::OnCleanupEmptyRecycleBin() const
     if (!refresh.empty()) Get()->StartScanningEngine(std::move(refresh));
 }
 
+static void DisplayWmiError(const HRESULT status)
+{
+    if (SUCCEEDED(status)) return;
+
+    // WMI supplies localized descriptions for provider errors outside the system message table.
+    CComPtr<IWbemStatusCodeText> codes;
+    CComBSTR text;
+    if (SUCCEEDED(codes.CoCreateInstance(CLSID_WbemStatusCodeText, nullptr, CLSCTX_INPROC_SERVER)) &&
+        SUCCEEDED(codes->GetErrorCodeText(status, 0, 0, &text)) && text.Length() != 0)
+        return DisplayError(text.m_str);
+    DisplayError(TranslateError(status));
+}
+
 void CWinDirStatModel::OnRemoveShadowCopies() const
 {
-    ULONGLONG count = 0, bytesUsed = 0;
-    QueryShadowCopies(count, bytesUsed);
+    const auto [count, _] = QueryShadowCopies();
     if (count == 0 || !ConfirmOperation(IDS_MENU_REMOVE_SHADOW, COptions::ShowRemoveShadowCopiesPrompt)) return;
 
-    CProgressDlg(count, CProgressDlg::Flags::None, GetMainWindow(), [](CProgressDlg* pdlg)
+    HRESULT status = S_OK;
+    CProgressDlg(count, CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
     {
-        RemoveWmiInstances(L"Win32_ShadowCopy", pdlg);
+        status = RemoveWmiInstances(L"Win32_ShadowCopy", pdlg);
     }).ShowModal();
 
     GetRootItem()->UpdateSpaceItems();
+    DisplayWmiError(status);
 }
 
 void CWinDirStatModel::OnUpdateViewSpaceItem(CCmdUI* pCmdUI)
@@ -698,7 +712,7 @@ void CWinDirStatModel::OnRemoveLocalProfiles()
 
 void CWinDirStatModel::RemoveLocalProfiles(const std::wstring_view whereClause) const
 {
-    auto paths = QueryWmiStringProperty(L"Win32_UserProfile", L"LocalPath", whereClause.data());
+    auto paths = QueryWmiStringProperty(L"Win32_UserProfile", L"LocalPath", whereClause);
     if (paths.empty()) return;
 
     const auto profileCount = paths.size();
@@ -707,9 +721,10 @@ void CWinDirStatModel::RemoveLocalProfiles(const std::wstring_view whereClause) 
         Localization::Lookup(IDS_DELETE_TITLE));
     if (result.nID != IDYES) return;
 
+    HRESULT status = S_OK;
     CProgressDlg(profileCount, CProgressDlg::Flags::None, GetMainWindow(), [&](CProgressDlg* pdlg)
     {
-        RemoveWmiInstances(L"Win32_UserProfile", pdlg, whereClause.data());
+        status = RemoveWmiInstances(L"Win32_UserProfile", pdlg, whereClause);
     }).ShowModal();
 
     GetRootItem()->UpdateSpaceItems();
@@ -722,6 +737,7 @@ void CWinDirStatModel::RemoveLocalProfiles(const std::wstring_view whereClause) 
             RefreshItem(profileItem);
         }
     }
+    DisplayWmiError(status);
 }
 
 void CWinDirStatModel::OnExecuteDiskCleanupUtility()

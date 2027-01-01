@@ -24,78 +24,98 @@ static HRESULT WmiConnect(CComPtr<IWbemServices>& pSvc)
     if (thread_local SmartPointer comInit([](PVOID) noexcept { CoUninitialize(); }, PVOID{});
         comInit == nullptr)
     {
-        if (const HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-            FAILED(result) && result != RPC_E_CHANGED_MODE) return result;
-        comInit = reinterpret_cast<PVOID>(1);
+        // An existing STA belongs to its caller and needs no matching CoUninitialize here.
+        const HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (SUCCEEDED(result)) comInit = reinterpret_cast<PVOID>(1);
+        else if (result != RPC_E_CHANGED_MODE) return result;
     }
 
     CComPtr<IWbemLocator> locObj;
-    return SUCCEEDED(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&locObj))) &&
-        SUCCEEDED(locObj->ConnectServer(CComBSTR(L"ROOT\\CIMV2"), nullptr, nullptr, nullptr, 0, nullptr, nullptr, &pSvc)) &&
-        SUCCEEDED(CoSetProxyBlanket(pSvc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
-            RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE)) ? S_OK : E_FAIL;
+    if (const auto result = locObj.CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER);
+        FAILED(result)) return result;
+    if (const auto result = locObj->ConnectServer(CComBSTR(L"ROOT\\CIMV2"), nullptr, nullptr, nullptr,
+        0, nullptr, nullptr, &pSvc); FAILED(result)) return result;
+    return CoSetProxyBlanket(pSvc, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
+        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
 }
 
-// WMI helpers
-static bool ForEachWmiObject(IWbemServices* service, const wchar_t* query, const auto& visit,
+// Visit each instance even if one fails, retaining the first error for the caller.
+static HRESULT ForEachWmiObject(IWbemServices* service, const wchar_t* query, const auto& visit,
     CProgressDlg* progress = nullptr)
 {
     CComPtr<IEnumWbemClassObject> rows;
-    if (FAILED(service->ExecQuery(CComBSTR(L"WQL"), CComBSTR(query),
-        WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &rows))) return false;
+    if (const auto result = service->ExecQuery(CComBSTR(L"WQL"), CComBSTR(query),
+        WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &rows); FAILED(result)) return result;
+
+    HRESULT firstFailure = S_OK;
     while (!progress || !progress->IsCancelled())
     {
         CComPtr<IWbemClassObject> row;
         ULONG returned = 0;
-        if (rows->Next(WBEM_INFINITE, 1, &row, &returned) != WBEM_S_NO_ERROR || returned == 0) break;
-        visit(row);
+        const auto result = rows->Next(WBEM_INFINITE, 1, &row, &returned);
+        if (FAILED(result)) return FAILED(firstFailure) ? firstFailure : result;
+        if (returned == 0 || (progress && progress->IsCancelled())) break;
+        if (const auto status = visit(row); FAILED(status) && SUCCEEDED(firstFailure)) firstFailure = status;
         if (progress) progress->Increment();
     }
-    return true;
+    return firstFailure;
 }
 
-void QueryShadowCopies(ULONGLONG& count, ULONGLONG& bytesUsed)
+std::pair<ULONGLONG, ULONGLONG> QueryShadowCopies()
 {
-    count = bytesUsed = 0;
     CComPtr<IWbemServices> service;
-    if (!IsElevationActive() || FAILED(WmiConnect(service))) return;
+    if (!IsElevationActive() || FAILED(WmiConnect(service))) return {};
 
-    // Sum storage and count snapshots on the same connection.
-    if (!ForEachWmiObject(service, L"SELECT UsedSpace FROM Win32_ShadowStorage", [&](IWbemClassObject* row)
+    // Publish both totals together and skip the storage query when there are no snapshots.
+    ULONGLONG count = 0, bytesUsed = 0;
+    const auto copyResult = ForEachWmiObject(service, L"SELECT ID FROM Win32_ShadowCopy",
+        [&](IWbemClassObject*) { ++count; return S_OK; });
+    if (FAILED(copyResult) || count == 0) return {};
+    const auto storageResult = ForEachWmiObject(service, L"SELECT UsedSpace FROM Win32_ShadowStorage",
+        [&](IWbemClassObject* row)
     {
         CComVariant used;
-        if (SUCCEEDED(row->Get(L"UsedSpace", 0, &used, nullptr, nullptr)) &&
-            SUCCEEDED(used.ChangeType(VT_UI8))) bytesUsed += used.ullVal;
-    })) return;
-    ForEachWmiObject(service, L"SELECT ID FROM Win32_ShadowCopy", [&](IWbemClassObject*) { ++count; });
+        if (FAILED(row->Get(L"UsedSpace", 0, &used, nullptr, nullptr)) || FAILED(used.ChangeType(VT_UI8)))
+            return E_FAIL;
+        bytesUsed += used.ullVal;
+        return S_OK;
+    });
+    if (FAILED(storageResult)) return {};
+    return { count, bytesUsed };
 }
 
-std::vector<std::wstring> QueryWmiStringProperty(const std::wstring& wmiClass, const std::wstring& property,
-    const std::wstring& whereClause)
+std::vector<std::wstring> QueryWmiStringProperty(const std::wstring_view wmiClass, const wchar_t* property,
+    const std::wstring_view whereClause)
 {
     std::vector<std::wstring> results;
     CComPtr<IWbemServices> service;
     if (FAILED(WmiConnect(service))) return results;
     const auto query = std::format(L"SELECT {} FROM {} WHERE {}", property, wmiClass, whereClause);
-    ForEachWmiObject(service, query.c_str(), [&](IWbemClassObject* row)
+    const auto result = ForEachWmiObject(service, query.c_str(), [&](IWbemClassObject* row)
     {
         CComVariant value;
-        if (SUCCEEDED(row->Get(property.c_str(), 0, &value, nullptr, nullptr)) && value.vt == VT_BSTR)
-            results.emplace_back(value.bstrVal);
+        if (FAILED(row->Get(property, 0, &value, nullptr, nullptr)) ||
+            value.vt != VT_BSTR || !value.bstrVal || !*value.bstrVal) return E_FAIL;
+        results.emplace_back(value.bstrVal);
+        return S_OK;
     });
+    if (FAILED(result)) return {};
     return results;
 }
 
-void RemoveWmiInstances(const std::wstring& wmiClass, CProgressDlg* pdlg, const std::wstring& whereClause)
+HRESULT RemoveWmiInstances(const std::wstring_view wmiClass, CProgressDlg* pdlg, const std::wstring_view whereClause)
 {
     CComPtr<IWbemServices> service;
-    if (FAILED(WmiConnect(service))) return;
+    if (const auto result = WmiConnect(service); FAILED(result)) return result;
+
+    // Delete only instances with a usable WMI object path.
     const auto query = std::format(L"SELECT __PATH FROM {} WHERE {}", wmiClass, whereClause);
-    ForEachWmiObject(service, query.c_str(), [&](IWbemClassObject* row)
+    return ForEachWmiObject(service, query.c_str(), [&](IWbemClassObject* row)
     {
         CComVariant path;
-        if (SUCCEEDED(row->Get(L"__PATH", 0, &path, nullptr, nullptr)) && path.vt == VT_BSTR)
-            service->DeleteInstance(path.bstrVal, 0, nullptr, nullptr);
+        if (const auto result = row->Get(L"__PATH", 0, &path, nullptr, nullptr); FAILED(result)) return result;
+        if (path.vt != VT_BSTR || !path.bstrVal || !*path.bstrVal) return E_UNEXPECTED;
+        return service->DeleteInstance(path.bstrVal, 0, nullptr, nullptr);
     }, pdlg);
 }
 

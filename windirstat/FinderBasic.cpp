@@ -80,7 +80,8 @@ bool FinderBasic::FindNext()
         NTSTATUS status = queryDirectory(
             m_bufferHasFileId ? FileIdFullDirectoryInformation : FileFullDirectoryInformation);
 
-        if (status == STATUS_INVALID_PARAMETER || status == STATUS_INVALID_INFO_CLASS || status == STATUS_NOT_SUPPORTED)
+        if (status == static_cast<NTSTATUS>(STATUS_INVALID_PARAMETER) ||
+            status == STATUS_INVALID_INFO_CLASS || status == STATUS_NOT_SUPPORTED)
         {
             m_context->SupportsFileId = false;
             m_bufferHasFileId = false;

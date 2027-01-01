@@ -138,7 +138,7 @@ CSettingsSheet::CSettingsSheet(const int initialPage, const bool refreshOnFilter
 bool CSettingsSheet::ShowSettings(const int initialPage, const bool refreshOnFilteringChange)
 {
     CSettingsSheet sheet(initialPage, refreshOnFilteringChange);
-    const struct
+    alignas(DWORD) static constexpr struct
     {
         DLGTEMPLATE dialog;
         WORD menu, windowClass, title;

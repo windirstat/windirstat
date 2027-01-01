@@ -95,7 +95,7 @@ public:
 
     HINTERNET Connect(const URL_COMPONENTS& url)
     {
-        std::lock_guard guard(m_mutex);
+        std::scoped_lock guard(m_mutex);
         if (m_connection != nullptr) return m_connection;
 
         // Follow the user's proxy configuration and current TLS versions wherever the system offers them.
@@ -137,7 +137,7 @@ struct RemoteResponse
     std::wstring errorCode, contentType;
 };
 
-static std::wstring RemoteErrorBody(const std::string_view body);
+static std::wstring RemoteErrorBody(std::string_view body);
 
 static RemoteResponse RemoteRequest(StorageSource& source, const std::wstring& endpoint, const std::wstring& resource,
     const wchar_t* method, const std::wstring& headers, const std::string& payload,
@@ -492,7 +492,7 @@ static std::wstring RemoteEncodePath(const std::wstring_view path)
     std::string encoded;
     encoded.reserve(path.size());
     bool first = true;
-    for (const auto& part : std::views::split(path, L'/'))
+    for (const auto part : std::views::split(path, L'/'))
     {
         if (!first) encoded += '/';
         first = false;
@@ -563,7 +563,7 @@ static RemoteAzureSpec RemoteAzureAuthorize(StorageSource& source, const RemoteT
     if (const auto sas = RemoteSasToken(secret); !sas.empty())
     {
         std::set<std::wstring> fields;
-        for (const auto& part : std::views::split(sas, L'&'))
+        for (const auto part : std::views::split(sas, L'&'))
         {
             const std::wstring_view field(part);
             const auto equal = field.find(L'=');
@@ -1025,7 +1025,7 @@ static bool RemoteAzureDeleteBatch(StorageSource& source, const RemoteTarget& ta
     if (const auto sas = RemoteSasToken(source.credentials.secret); !sas.empty())
     {
         bool writable = false;
-        for (const auto& part : std::views::split(sas, L'&'))
+        for (const auto part : std::views::split(sas, L'&'))
         {
             const std::wstring_view field(part);
             if (field.starts_with(L"sp=")) writable = RemoteDecode(field.substr(3)).contains(L'w');

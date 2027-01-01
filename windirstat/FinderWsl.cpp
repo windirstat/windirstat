@@ -389,7 +389,9 @@ std::vector<WslDistro> FinderWsl::GetDistros()
         if (distro.name.empty() || basePath.empty()) continue;
         if (vhdName.empty()) vhdName = L"ext4.vhdx";
         while (basePath.ends_with(L'\\')) basePath.pop_back();
-        distro.vhdPath = ExpandShortNames(basePath + L'\\' + vhdName);
+        basePath.push_back(L'\\');
+        basePath += vhdName;
+        distro.vhdPath = ExpandShortNames(std::move(basePath));
         distros.emplace_back(std::move(distro));
     }
     return distros;

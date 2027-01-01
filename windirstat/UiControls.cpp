@@ -310,8 +310,10 @@ void CSplitterWnd::DrawBackground(CDC& dc, const CRect& rect) const
     {
         paneEdge = GetSysColor(COLOR_3DSHADOW);
         const SmartPointer toolbarTheme(CloseThemeData, OpenThemeData(m_hWnd, VSCLASS_TOOLBAR));
-        if (toolbarTheme.IsValid())
-            GetThemeColor(toolbarTheme, TP_BUTTON, 0, TMT_EDGESHADOWCOLOR, &paneEdge);
+        COLORREF themeEdge{};
+        if (toolbarTheme.IsValid() &&
+            SUCCEEDED(GetThemeColor(toolbarTheme, TP_BUTTON, 0, TMT_EDGESHADOWCOLOR, &themeEdge)))
+            paneEdge = themeEdge;
     }
 
     dc.FillSolidRect(rect, DarkMode::SystemColor(DarkMode::IsDarkModeActive() ? COLOR_WINDOWFRAME : COLOR_BTNFACE));
@@ -392,7 +394,7 @@ void CStatusBar::OnPaint()
     dc.SetBkMode(TRANSPARENT);
 
     const auto rects = LayoutPanes();
-    for (const auto& [pane, rectLayout] : std::views::zip(m_panes, rects))
+    for (const auto [pane, rectLayout] : std::views::zip(m_panes, rects))
     {
         CRect rect = rectLayout;
         const COLORREF background = DarkMode::IsDarkModeActive() ?

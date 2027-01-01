@@ -149,7 +149,7 @@ private:
     LRESULT OnRequestedPageChanged(WPARAM wParam, LPARAM lParam);
 
     bool EnsurePageCreated(int index);
-    bool SelectPage(int index);
+    bool SelectPage(int active);
     void ApplyPages(UINT command);
 
     struct Page

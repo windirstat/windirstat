@@ -570,10 +570,12 @@ void NtfsRecovery::Scan(Progress& progress, ScanResult& result,
     if (GetMftRuns() != m_mftRuns) throw Failure{ L"IDS_RECOVERY_CHANGED" };
 
     // Reconstruct paths after the scan; missing, reused or cyclic ancestry stays visibly uncertain.
+    std::vector<std::wstring_view> ancestors;
     for (auto& record : result.records)
     {
         progress.Check();
-        std::wstring path = record.name;
+        ancestors.clear();
+        size_t totalLength = record.name.size();
         ULONGLONG reference = record.parent;
         std::set<ULONGLONG> seen;
         while ((reference & NtfsRecordNumberMask) != NtfsRootRecord)
@@ -584,13 +586,21 @@ void NtfsRecovery::Scan(Progress& progress, ScanResult& result,
             if (parent == parents.end() || parent->second.sequence != (reference >> NtfsSequenceShift) ||
                 !seen.insert(number).second)
             {
-                path = L"?\\" + path;
+                ancestors.emplace_back(L"?");
+                totalLength += 2;
                 break;
             }
-            path = parent->second.name + L"\\" + path;
+            ancestors.emplace_back(parent->second.name);
+            totalLength += parent->second.name.size() + 1;
             reference = parent->second.parent;
         }
-        record.path = std::move(path);
+
+        // Reserve before replacing the provisional path so an allocation failure can leave it intact.
+        record.path.reserve(totalLength);
+        record.path.clear();
+        for (const auto ancestor : ancestors | std::views::reverse)
+            record.path.append(ancestor).push_back(L'\\');
+        record.path += record.name;
     }
 
     // Read nonresident companions after MFT enumeration because raw reads reuse the scan buffer.

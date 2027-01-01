@@ -49,7 +49,6 @@ class CLayout final
         CSizeGripper() = default;
         void Create(CWnd* parent, CRect rc);
 
-    public:
         static std::span<const RouteEntry> Routes();
 
     protected:

@@ -121,18 +121,18 @@ struct USERDEFINEDCLEANUP
 // -----------------------------------------------------------------------------
 class COptions final
 {
-    inline static constexpr std::wstring_view OptionsGeneral = L"Options";
-    inline static constexpr std::wstring_view OptionsCleanups = L"Cleanups";
+    static constexpr std::wstring_view OptionsGeneral = L"Options";
+    static constexpr std::wstring_view OptionsCleanups = L"Cleanups";
     static std::wstring CleanupSection(size_t index);
-    inline static constexpr std::wstring_view OptionsTreeMap = L"TreeMapView";
-    inline static constexpr std::wstring_view OptionsFileTree = L"FileTreeView";
-    inline static constexpr std::wstring_view OptionsDupeTree = L"DupeView";
-    inline static constexpr std::wstring_view OptionsExtView = L"ExtView";
-    inline static constexpr std::wstring_view OptionsTopView = L"TopView";
-    inline static constexpr std::wstring_view OptionsSearch = L"SearchView";
-    inline static constexpr std::wstring_view OptionsWatcher = L"Watcher";
-    inline static constexpr std::wstring_view OptionsPerms = L"PermissionsView";
-    inline static constexpr std::wstring_view OptionsDriveSelect = L"DriveSelect";
+    static constexpr std::wstring_view OptionsTreeMap = L"TreeMapView";
+    static constexpr std::wstring_view OptionsFileTree = L"FileTreeView";
+    static constexpr std::wstring_view OptionsDupeTree = L"DupeView";
+    static constexpr std::wstring_view OptionsExtView = L"ExtView";
+    static constexpr std::wstring_view OptionsTopView = L"TopView";
+    static constexpr std::wstring_view OptionsSearch = L"SearchView";
+    static constexpr std::wstring_view OptionsWatcher = L"Watcher";
+    static constexpr std::wstring_view OptionsPerms = L"PermissionsView";
+    static constexpr std::wstring_view OptionsDriveSelect = L"DriveSelect";
 
 public:
     inline static Setting<bool> AutomaticallyResizeColumns{ OptionsGeneral,

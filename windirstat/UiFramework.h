@@ -7,7 +7,6 @@
 #pragma once
 
 #include "UiPanes.h"
-#include "resource.h"
 
 void RunTaskWithUiUpdates(const std::function<void()>& task);
 bool WaitForHandleWithUiUpdates(HANDLE handle) noexcept;

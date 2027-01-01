@@ -310,7 +310,7 @@ std::optional<CTreeMap::Preset> CTreeMap::GetMatchingPreset(const Options& optio
     };
     const auto current = appearance(options);
     constexpr auto maxPreset = std::to_underlying(Preset::HighContrast);
-    const auto presets = std::views::iota(0, maxPreset + 1);
+    constexpr auto presets = std::views::iota(0, maxPreset + 1);
     const auto it = std::ranges::find_if(presets, [&](const int preset) {
         return current == appearance(GetPreset(static_cast<Preset>(preset)));
     });

@@ -10,7 +10,7 @@
 #include "MainFrame.h"
 
 // Splitter structure, default positions, and proportions used by the preview cards.
-const std::array<CLayoutPopup::LayoutDef, LayoutCount> CLayoutPopup::LAYOUTS = []
+constinit const std::array<CLayoutPopup::LayoutDef, LayoutCount> CLayoutPopup::LAYOUTS = []
 {
     using enum CSplitterWnd::Orientation;
     return std::to_array<LayoutDef>({
@@ -140,7 +140,7 @@ CRect CLayoutPopup::CardRect(const int idx) const
 
 int CLayoutPopup::CardAtPoint(const CPoint pt) const
 {
-    const auto range = std::views::iota(0, LayoutCount);
+    constexpr auto range = std::views::iota(0, LayoutCount);
     const auto it = std::ranges::find_if(range,
         [&](const int i) { return CardRect(i).Contains(pt); });
     return it != range.end() ? *it : -1;

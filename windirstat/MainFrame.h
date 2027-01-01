@@ -9,12 +9,12 @@
 #include "pch.h"
 #include "PacMan.h"
 #include "FileTabbedView.h"
+#include "FileTreeView.h"
 #include "Dialogs/ProgressDlg.h"
 #include "LayoutPopup.h"
 
 class CMainFrame;
 
-class CFileTreeView;
 class CExtensionView;
 class CVisualizationPane;
 

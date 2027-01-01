@@ -17,8 +17,8 @@
 template<LCTYPE Type>
 static wchar_t GetLocaleSeparator() noexcept
 {
-    static thread_local LCID cachedLocale = static_cast<LCID>(-1);
-    static thread_local wchar_t separator{};
+    thread_local LCID cachedLocale = static_cast<LCID>(-1);
+    thread_local wchar_t separator{};
     const LCID locale = COptions::GetLocaleForFormatting();
     if (locale != cachedLocale)
     {
@@ -360,7 +360,7 @@ std::wstring QuoteArgument(const std::wstring_view argument)
 std::vector<std::wstring> SplitString(const std::wstring_view text, const WCHAR delim, const bool trim)
 {
     std::vector<std::wstring> selections;
-    for (const auto& part : std::views::split(text, delim))
+    for (const auto part : std::views::split(text, delim))
     {
         auto& selection = selections.emplace_back(std::from_range, part);
         if (trim) TrimString(selection);

@@ -5,7 +5,6 @@
 // Distributed WITHOUT ANY WARRANTY; see LICENSE.md for details.
 
 #include "pch.h"
-#include "FinderRemote.h"
 #include "Filtering.h"
 #include "TreeMap.h"
 #include "VisualizationPane.h"
@@ -17,7 +16,7 @@
 #include "PageShared.h"
 #include "RecoveryDlg.h"
 
-static const int UdcMenuTag = 0;
+static constexpr int UdcMenuTag = 0;
 
 void CMainFrame::OnToolsRecovery()
 {
@@ -110,7 +109,7 @@ void CMainFrame::UpdateCleanupMenu(MenuRef menu, const bool triggerAsync)
             result[0] = bin.i64NumItems;
             result[1] = bin.i64Size;
         }
-        QueryShadowCopies(result[2], result[3]);
+        std::tie(result[2], result[3]) = QueryShadowCopies();
         return result;
     });
     m_cleanupQuery = query.get_future();
@@ -172,11 +171,11 @@ void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader)
 
     auto* model = CWinDirStatModel::Get();
     bool anyCleanup = false;
-    for (const auto& [iCurrent, udc] : std::views::enumerate(COptions::UserDefinedCleanups))
+    for (const auto [iCurrent, udc] : std::views::enumerate(COptions::UserDefinedCleanups))
     {
         if (!udc.Enabled) continue;
 
-        const std::wstring string = iCurrent < USERDEFINEDCLEANUPACCELERATORCOUNT ?
+        const std::wstring string = std::cmp_less(iCurrent, USERDEFINEDCLEANUPACCELERATORCOUNT) ?
             Localization::Format(IDS_UDCsCTRLd, udc.Title.Obj(), iCurrent) : udc.Title.Obj();
 
         const bool enabled = model->CanRunUserDefinedCleanup(iCurrent);

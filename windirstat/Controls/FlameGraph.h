@@ -81,8 +81,8 @@ private:
     static void ComputeChildSpans(const CItem* item, ULONGLONG totalSize,
         LONG left, LONG right, std::vector<ChildSpan>& spans);
 
-    void RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle, bool details) const;
-    void RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rectangle) const;
+    void RenderItem(CDC* pdc, const CItem* item, const CRect& rc, bool details) const;
+    void RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rc) const;
     void RenderLabel(CDC* pdc, const CItem* item, const CRect& rc, COLORREF background) const;
 
     template<typename Visitor>

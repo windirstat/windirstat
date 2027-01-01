@@ -482,6 +482,7 @@ namespace
 
     CRect ToPixelRectangle(const Region& region, const CRect& parent)
     {
+        // Region coordinates are nonnegative offsets within the parent.
         const auto roundCoordinate = [](const double value) { return static_cast<LONG>(value + 0.5); };
         CRect rectangle(
             parent.left + roundCoordinate(region.left),

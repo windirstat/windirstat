@@ -35,7 +35,7 @@ bool Localization::CrackStrings(const std::wstring_view data)
 {
     // Read the data line by line
     bool loaded = false;
-    for (const auto& range : std::views::split(data, L'\n'))
+    for (const auto range : std::views::split(data, L'\n'))
     {
         // Parse the string after the first equals
         std::wstring line(std::from_range, range);

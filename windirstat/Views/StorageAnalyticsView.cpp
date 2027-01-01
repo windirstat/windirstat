@@ -150,16 +150,18 @@ int CStorageAnalyticsView::OnCreate(const LPCREATESTRUCT lpCreateStruct)
     // Initialize edit fields with default values
     static constexpr std::array defaultThresholds = { 0.0, 30.0, 180.0, 365.0 };
     static constexpr std::array defaultCosts = { 0.03, 0.02, 0.1, 0.005 };
-    const size_t numDefaults = defaultThresholds.size();
+    constexpr auto numDefaults = std::ssize(defaultThresholds);
 
     for (const auto [i, tier] : std::views::enumerate(m_tiers))
     {
         if (tier.editThreshold)
         {
-            const double defDays = (i < numDefaults) ? defaultThresholds[i] : (defaultThresholds.back() + (i - (numDefaults - 1)) * 100.0);
+            const double defDays = i < numDefaults ? defaultThresholds[i] :
+                defaultThresholds.back() + (i - numDefaults + 1) * 100.0;
             tier.editThreshold->SetText(std::to_wstring(static_cast<int>(defDays)));
         }
-        double defCost = (i < numDefaults) ? defaultCosts[i] : (defaultCosts.back() / static_cast<double>(i - (numDefaults - 2)));
+        const double defCost = i < numDefaults ? defaultCosts[i] :
+            defaultCosts.back() / static_cast<double>(i - numDefaults + 2);
         tier.editCost->SetText(std::format(L"{}", defCost));
     }
 
@@ -568,7 +570,7 @@ void CStorageAnalyticsView::OnComboUnitSelChange()
         }
 
         m_lastUnitSel = newSel;
-        for (const auto& [tier, price] : std::views::zip(m_tiers, prices))
+        for (const auto [tier, price] : std::views::zip(m_tiers, prices))
             tier.editCost->SetText(price);
         OnEditChange();
     }

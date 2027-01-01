@@ -128,7 +128,8 @@ function Test-ReportSerialization {
 function Test-ReportRoundTrip {
     param($Context, $Case)
     $root = New-TestTree
-    New-TestFile (Join-Path $root 'split-雪.bin') 125 | Out-Null
+    $splitFile = New-TestFile (Join-Path $root 'split-雪.bin') 125
+    [IO.File]::SetLastWriteTimeUtc($splitFile, [datetime]::new(2000, 2, 29, 1, 2, 3, [DateTimeKind]::Utc))
     $snapshot = Get-DiskSnapshot $root
     $runner = New-TestRunner
     $source = Invoke-ScanReport $runner @($root) 'saved' -Format $Case.Format
@@ -151,15 +152,17 @@ function Test-ReportRoundTrip {
     $refreshed = Save-AppReport $app 'refreshed'
     Assert-ScanSnapshot $refreshed (Get-DiskSnapshot $root) $root -Physical
 
-    # Split the UTF-8 filename across input blocks, then reopen the saved snapshot through the native picker.
+    # Split the UTF-8 name across input blocks and exercise a FILETIME year beyond DateTime's range.
     $path = Join-Path $Context.Root "saved.$($Case.Format)"
-    $text = [IO.File]::ReadAllText($path)
+    $futureStamp = '12000-02-29T01:02:03Z'
+    $text = [IO.File]::ReadAllText($path).Replace('2000-02-29T01:02:03Z', $futureStamp)
+    ($source | Where-Object Name -eq $splitFile).'Last Change' = $futureStamp
     $offset = [Text.Encoding]::UTF8.GetByteCount($text.Substring(0, $text.IndexOf('雪.bin')))
     [IO.File]::WriteAllText($path, ("`n" * (1MB - $offset - 1)) + $text)
     Select-AppReportPath $app 'ID_LOAD_RESULTS' $path
     $reopened = Save-AppReport $app 'reopened' -Format $Case.Format
     Assert-Sequence (Get-ReportSignature $reopened $fields) (Get-ReportSignature $source $fields) `
-        'The file picker restores the saved snapshot in its original format'
+        'The file picker restores the saved snapshot and its five-digit year'
 }
 
 function Test-QuietFailure {

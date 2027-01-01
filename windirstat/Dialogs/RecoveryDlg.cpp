@@ -61,9 +61,9 @@ bool RecoveryDlg::OnInitDialog()
     m_list.SubclassDlgItem(IDC_RECOVERY_LIST, this);
     m_animation.SubclassDlgItem(IDC_RECOVERY_PROGRESS, this);
     m_list.SetExtendedStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-    const std::array columns{ IDS_COL_NAME, IDS_RECOVERY_PATH, IDS_COL_SIZE_LOGICAL,
+    constexpr std::array columns{ IDS_COL_NAME, IDS_RECOVERY_PATH, IDS_COL_SIZE_LOGICAL,
         IDS_COL_LAST_CHANGE, IDS_RECOVERY_CONDITION, IDS_RECOVERY_RESULT };
-    const std::array widths{ 160, 220, 85, 120, 180, 210 };
+    constexpr std::array widths{ 160, 220, 85, 120, 180, 210 };
     for (size_t i = 0; i < columns.size(); ++i)
         m_list.InsertColumn(static_cast<int>(i), Localization::Lookup(columns[i]), LVCFMT_LEFT, ScaleForDpi(widths[i]));
     m_list.SetBkColor(DarkMode::SystemColor(COLOR_WINDOW));
@@ -87,8 +87,8 @@ bool RecoveryDlg::OnInitDialog()
     m_icons.emplace_back(&DestroyIcon, Icons::MakeIcon(iconSize, Icons::PaintPause));
     m_icons.emplace_back(&DestroyIcon, Icons::MakeIcon(iconSize, Icons::Char(L'■', RGB(220, 20, 60))));
     m_tooltips.Create(this);
-    const std::array tipIds{ IDC_RECOVERY_BROWSE, IDC_RECOVERY_PLAY, IDC_RECOVERY_PAUSE, IDC_RECOVERY_STOP };
-    const std::array tipKeys{ IDS_MENU_SELECT, IDS_RESUME, IDS_SUSPEND, IDS_STOP };
+    constexpr std::array tipIds{ IDC_RECOVERY_BROWSE, IDC_RECOVERY_PLAY, IDC_RECOVERY_PAUSE, IDC_RECOVERY_STOP };
+    constexpr std::array tipKeys{ IDS_MENU_SELECT, IDS_RESUME, IDS_SUSPEND, IDS_STOP };
     for (size_t i = 0; i < tipIds.size(); ++i)
     {
         GetDlgItem(tipIds[i]).SendMessage(BM_SETIMAGE, IMAGE_ICON, m_icons[i].Get());
@@ -253,7 +253,7 @@ void RecoveryDlg::OnScan()
             preview.data.size = record.data.size;
             preview.modified = record.modified;
             preview.confidence = record.confidence;
-            const std::lock_guard lock(m_resultMutex);
+            const std::scoped_lock lock(m_resultMutex);
             m_pendingRecords.push_back(std::move(preview));
         });
     });
@@ -307,7 +307,7 @@ void RecoveryDlg::OnTimer(const UINT_PTR timer)
         // Move queued results out of the lock before updating visible rows.
         std::vector<std::pair<size_t, std::wstring>> outcomes;
         {
-            const std::lock_guard lock(m_resultMutex);
+            const std::scoped_lock lock(m_resultMutex);
             outcomes.swap(m_pendingOutcomes);
         }
         for (auto& [index, outcome] : outcomes) m_outcomes[index] = std::move(outcome);
@@ -321,7 +321,7 @@ void RecoveryDlg::OnTimer(const UINT_PTR timer)
     {
         std::vector<RecoveryShared::Record> records;
         {
-            const std::lock_guard lock(m_resultMutex);
+            const std::scoped_lock lock(m_resultMutex);
             records.swap(m_pendingRecords);
         }
         if (!records.empty())
@@ -547,7 +547,7 @@ void RecoveryDlg::OnRecover()
         selected.push_back(m_visible[item]);
     if (selected.empty()) return;
     std::wstring destination;
-    try { destination = m_volume->ValidateDestination(GetText(IDC_RECOVERY_DEST)); }
+    try { destination = RecoveryShared::ValidateDestination(GetText(IDC_RECOVERY_DEST)); }
     catch (const RecoveryShared::Failure& failure)
     {
         DisplayError(ErrorText(failure));
@@ -585,7 +585,7 @@ void RecoveryDlg::OnRecover()
                 if (m_error.empty()) m_error = outcome;
             }
             {
-                const std::lock_guard lock(m_resultMutex);
+                const std::scoped_lock lock(m_resultMutex);
                 m_pendingOutcomes.emplace_back(index, std::move(outcome));
             }
         }
