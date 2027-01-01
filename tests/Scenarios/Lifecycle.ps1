@@ -3,7 +3,8 @@
     $app = Start-TestApp @($Context.Fixture) -Settings @{
         Options = @{ ScanningThreads = 8 }; DupeView = @{ ScanForDuplicates = 1 }
     }
-    $root = New-StressTree
+    $count = $script:ExtendedStressFileCount
+    $root = New-StressTree -Count $count
     $first = Get-ChildItem -LiteralPath $root -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
     $duplicates = @($first, (Join-Path $root 'duplicate-a.bin'), (Join-Path $root 'duplicate-b.bin'))
     Copy-Item -LiteralPath $first -Destination $duplicates[1]
@@ -29,8 +30,8 @@
     Wait-Until { -not (Get-AppCommandState $app 'ID_SCAN_STOP').Enabled } `
         'Scan completion disables Stop without additional input' -Seconds 3 | Out-Null
     $rows = Save-AppReport $app 'resumed'
-    Assert-Equal @(Get-ReportFiles $rows).Count ($StressFileCount + 2) 'Resume completes every file exactly once'
-    Assert-Equal ([long]$rows[0].'Logical Size') (([long]$StressFileCount + 2) * 65536) `
+    Assert-Equal @(Get-ReportFiles $rows).Count ($count + 2) 'Resume completes every file exactly once'
+    Assert-Equal ([long]$rows[0].'Logical Size') (([long]$count + 2) * 65536) `
         'Resume preserves recursive byte totals'
     $dupeRows = Save-AppReport $app 'resumed-duplicates' -Command 'ID_SAVE_DUPLICATES'
     Assert-Sequence @($dupeRows.Name | Sort-Object) @($duplicates | Sort-Object) `
@@ -85,7 +86,8 @@ function Test-DriveScanProgress {
 
 function Test-StopAndRescan {
     param($Context, $Case)
-    $root = New-StressTree
+    $count = if ($Case.Threads -gt 1) { $script:ExtendedStressFileCount } else { $StressFileCount }
+    $root = New-StressTree -Count $count
     $app = Start-TestApp @($root) -Settings @{
         Options = @{ ScanningThreads = $Case.Threads }; DupeView = @{ ScanForDuplicates = 1 }
     } -DuringScan
@@ -101,7 +103,7 @@ function Test-StopAndRescan {
     $new = New-TestFile (Join-Path $root 'after-stop.txt') 853
     Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $rows = Save-AppReport $app 'rescanned'
-    Assert-Equal @(Get-ReportFiles $rows).Count ($StressFileCount + 1) `
+    Assert-Equal @(Get-ReportFiles $rows).Count ($count + 1) `
         'Rescanning replaces partial data without duplicate rows'
     Assert-Equal @($rows | Where-Object Name -IEQ $new).Count 1 'The new scan observes the external sentinel'
     Assert-GraphRendered $app | Out-Null

@@ -156,7 +156,8 @@ function Wait-AppIdle {
 
 function Wait-AppScanning {
     param([object] $App)
-    Wait-Until { (Get-AppCommandState $App 'ID_SCAN_SUSPEND').Enabled } 'The active scan can be suspended' | Out-Null
+    Wait-Until { (Get-AppCommandState $App 'ID_SCAN_SUSPEND').Enabled } 'The active scan can be suspended' `
+        -PollMilliseconds 15 | Out-Null
 }
 
 function Get-DialogButton {

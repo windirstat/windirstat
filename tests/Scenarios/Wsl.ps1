@@ -133,7 +133,10 @@ function Test-WslRefresh {
     # A mount protects its selected subtree. An ordinary guest folder can remove its scanned files.
     Select-AppRows $app $list 'tree'
     Invoke-AppCommand $app 'ID_CLEANUP_EMPTY_FOLDER' -Wait
-    Assert-True ([IO.File]::Exists($fixture.Windows + '\tree\inner-mnt\inside')) 'The nested mount retains its file'
+    # The Plan 9 share hides nested tmpfs mounts, so verify the mounted file inside the guest.
+    $nestedRetained = "$(Invoke-WslRoot $distro 'test -f "$1/tree/inner-mnt/inside" && echo yes || echo no' `
+        @($fixture.Linux))".Trim()
+    Assert-Equal $nestedRetained 'yes' 'The nested mount retains its file'
     Assert-True ([IO.File]::Exists($fixture.Windows + '\tree\added.bin')) 'The mounted subtree stays intact'
     [void][NativeListViewHelper]::PostRight($list)
     Wait-Until { (Find-AppRow $list 'empty-dir' -Optional) -ge 0 } 'The ordinary guest directory is listed' | Out-Null
@@ -495,9 +498,16 @@ function Test-WslRunnerChecks {
     # The runner for this processor runs directly; the other one runs under QEMU when the distribution has it
     $emulator = "$(Invoke-WslRoot $distro "command -v qemu-$other-static || command -v qemu-$other || true")".Trim()
     foreach ($machine in $native, $other) {
-        if ($machine -eq $other -and (-not $emulator -or -not $runners[$other])) {
-            Write-TestNote "The $other runner was not run: its binary or qemu-$other is missing."
-            continue
+        if ($machine -eq $other) {
+            if (-not $emulator -or -not $runners[$other]) {
+                Write-TestNote "The $other runner was not run: its binary or qemu-$other is missing."
+                continue
+            }
+            $version = "$(Invoke-WslRoot $distro '"$1" --version 2>/dev/null | head -n 1 || true' @($emulator))".Trim()
+            if ($version -match 'version\s+(\d+)\.' -and [int]$Matches[1] -lt 9) {
+                Write-TestNote "The $other runner was not run: $emulator ($version) lacks openat2 support."
+                continue
+            }
         }
         $arguments = @('-NoProfile', '-File', (Join-Path $RepoRoot 'tests\Test-WslRunner.ps1'),
             '-Runner', $runners[$machine].FullName, '-Distro', $distro)
