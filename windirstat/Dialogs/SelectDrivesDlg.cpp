@@ -791,6 +791,7 @@ bool CSelectDrivesDlg::OnInitDialog()
 
     Localization::UpdateDialogs(*this);
     DarkMode::AdjustControls(Handle());
+    m_browseList.Initialize();
 
     // Restore local scan preferences.
     SetChecked(IDC_SCAN_DUPLICATES, COptions::ScanForDuplicates);
@@ -937,6 +938,7 @@ bool CSelectDrivesDlg::OnInitDialog()
 
 void CSelectDrivesDlg::OnOK()
 {
+    m_browseList.FlushPendingText();
     if (!SaveSelection()) return;
 
     // Switch focus to file tree view
@@ -1156,7 +1158,13 @@ bool CSelectDrivesDlg::PreprocessMessage(MSG* pMsg)
     // Intercept VK_DELETE to remove the highlighted history item from both UI and persistent options
     else if (RemoveSelectedHistoryEntry(pMsg, m_browseList, COptions::SelectDrivesFolder.Obj()))
     {
+        m_browseList.OnHistoryEntryRemoved();
         UpdateButtons();
+        return true;
+    }
+
+    else if (m_browseList.HandleKeyDown(pMsg))
+    {
         return true;
     }
 
@@ -1198,11 +1206,411 @@ void CSelectDrivesDlg::OnBnClickedFilterButton()
     UpdateFilterButton();
 }
 
+static std::wstring_view TrimTrailingSlashes(std::wstring_view path) noexcept
+{
+    while (!path.empty() && path.back() == wds::chrBackslash) path.remove_suffix(1);
+    return path;
+}
+
+// Lightweight path match without filesystem normalization.
+static bool SameScanPath(std::wstring_view a, std::wstring_view b) noexcept
+{
+    a = TrimTrailingSlashes(a);
+    b = TrimTrailingSlashes(b);
+    return a.size() == b.size() && _wcsnicmp(a.data(), b.data(), a.size()) == 0;
+}
+
+static bool ContainsScanPath(const std::vector<std::wstring>& paths, const std::wstring_view target) noexcept
+{
+    return std::ranges::any_of(paths, [&](const std::wstring& path)
+    {
+        return SameScanPath(path, target);
+    });
+}
+
+void CBrowseComboBox::Initialize()
+{
+    COMBOBOXINFO info{ .cbSize = sizeof(info) };
+    if (GetComboBoxInfo(Handle(), &info) && info.hwndList != nullptr)
+    {
+        m_listBox = info.hwndList;
+        SetWindowSubclass(info.hwndList, ListSubclassProc, 1, reinterpret_cast<DWORD_PTR>(this));
+    }
+
+    if (CClientDC dc(this); dc.m_hDC != nullptr)
+    {
+        const GdiObjectSelection font(&dc, GetAppFont(Handle()));
+        if (const auto metrics = dc.GetTextMetrics())
+        {
+            const int rowHeight = std::max<int>(metrics->tmHeight, GetCheckGlyphSize(Handle(), dc).cy) + ScaleForDpi(4);
+            SendMessage(CB_SETITEMHEIGHT, 0, rowHeight);
+            const int minEditHeight = metrics->tmHeight + ScaleForDpi(2);
+            if (SendMessage(CB_GETITEMHEIGHT, static_cast<WPARAM>(-1), 0) < minEditHeight)
+                SendMessage(CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), minEditHeight);
+        }
+    }
+}
+
+void CBrowseComboBox::DrawItem(const LPDRAWITEMSTRUCT item)
+{
+    if (item == nullptr || item->itemID == static_cast<UINT>(-1) || (item->itemState & ODS_COMBOBOXEDIT) != 0)
+        return;
+
+    const bool selected = (item->itemState & ODS_SELECTED) != 0;
+    const bool disabled = (item->itemState & ODS_DISABLED) != 0;
+    const COLORREF windowBackground = DarkMode::Color(DarkMode::ColorRole::Window);
+    const COLORREF background = selected ? DarkMode::Color(DarkMode::ColorRole::Selection) : windowBackground;
+    const COLORREF foreground = DarkMode::Color(selected ? DarkMode::ColorRole::SelectionText :
+        disabled ? DarkMode::ColorRole::DisabledText : DarkMode::ColorRole::WindowText);
+
+    auto dc = CDC::Borrow(item->hDC);
+    const ScopedDcState restore(&dc);
+    const CRect rect(item->rcItem);
+    const int gutterWidth = CheckGutterWidth();
+    const CRect gutterRect(rect.left, rect.top, std::min(rect.right, rect.left + gutterWidth), rect.bottom);
+    const CRect contentRect(gutterRect.right, rect.top, rect.right, rect.bottom);
+    dc.FillSolidRect(gutterRect, windowBackground);
+    dc.FillSolidRect(contentRect, background);
+
+    const std::wstring text = GetItemText(static_cast<int>(item->itemID));
+    const SIZE glyph = GetCheckGlyphSize(Handle(), dc);
+    const CRect glyphRect(
+        gutterRect.left + (gutterRect.Width() - glyph.cx) / 2,
+        gutterRect.top + (gutterRect.Height() - glyph.cy) / 2,
+        gutterRect.left + (gutterRect.Width() - glyph.cx) / 2 + glyph.cx,
+        gutterRect.top + (gutterRect.Height() - glyph.cy) / 2 + glyph.cy);
+    DrawCheckGlyph(Handle(), dc, glyphRect, MatchCheckState(text), !disabled);
+
+    CRect textRect(contentRect);
+    textRect.left += ScaleForDpi(4);
+    textRect.right -= ScaleForDpi(4);
+    dc.SetTextColor(foreground);
+    dc.SetBkMode(TRANSPARENT);
+    dc.DrawText(text, &textRect, DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+
+    if ((item->itemState & ODS_FOCUS) != 0 && (item->itemState & ODS_NOFOCUSRECT) == 0)
+        DarkMode::DrawFocusRect(&dc, contentRect);
+}
+
+int CBrowseComboBox::HitTestRow(const HWND listBox, const POINT point) const
+{
+    const WindowRef list(listBox);
+    const int count = static_cast<int>(list.SendMessage(LB_GETCOUNT));
+    if (count <= 0) return -1;
+
+    RECT clientRect{};
+    ::GetClientRect(listBox, &clientRect);
+    if (!PtInRect(&clientRect, point)) return -1;
+
+    const LRESULT hit = list.SendMessage(LB_ITEMFROMPOINT, 0, MAKELPARAM(point.x, point.y));
+    return HIWORD(hit) == 0 ? static_cast<int>(LOWORD(hit)) : -1;
+}
+
+int CBrowseComboBox::MatchCheckState(const std::wstring& itemText) const
+{
+    const auto activePaths = SplitString(ActiveText(), wds::chrPipe, false);
+    if (activePaths.empty()) return BST_UNCHECKED;
+
+    size_t total = 0;
+    size_t matched = 0;
+    for (const auto& candidate : SplitString(itemText, wds::chrPipe, false))
+    {
+        if (candidate.empty()) continue;
+        ++total;
+        if (ContainsScanPath(activePaths, candidate)) ++matched;
+    }
+
+    if (total == 0 || matched == 0) return BST_UNCHECKED;
+    return matched == total ? BST_CHECKED : BST_INDETERMINATE;
+}
+
+std::wstring CBrowseComboBox::ActiveText() const
+{
+    return m_dropdown && GetDroppedState() ? m_dropdown->activeText : GetText();
+}
+
+void CBrowseComboBox::ApplyText(const std::wstring& text)
+{
+    SetText(text);
+    COMBOBOXINFO info{ .cbSize = sizeof(info) };
+    if (GetComboBoxInfo(Handle(), &info) && info.hwndItem)
+        WindowRef(info.hwndItem).SendMessage(EM_SETSEL, text.size(), text.size());
+    if (auto* dlg = GetParent<CSelectDrivesDlg>(); dlg != nullptr)
+    {
+        dlg->SetActiveRadio(IDC_RADIO_TARGET_FOLDER);
+        dlg->UpdateButtons();
+    }
+}
+
+void CBrowseComboBox::DeferApplyText(std::wstring text)
+{
+    m_pendingText = std::move(text);
+    if (auto* dlg = GetParent<CSelectDrivesDlg>(); dlg != nullptr)
+        dlg->PostMessage(WM_WDS_APPLY_BROWSE_FOLDER);
+}
+
+void CBrowseComboBox::FlushPendingText()
+{
+    if (const auto pending = std::exchange(m_pendingText, std::nullopt))
+        ApplyText(*pending);
+}
+
+void CBrowseComboBox::ToggleRow(const int row)
+{
+    if (row < 0 || row >= GetCount()) return;
+
+    const auto rowPaths = NormalizeScanPaths(GetItemText(row));
+    if (rowPaths.empty()) return;
+
+    auto resultPaths = NormalizeScanPaths(ActiveText());
+    const bool wasSelected = std::ranges::any_of(rowPaths, [&](const std::wstring& target)
+    {
+        return ContainsScanPath(resultPaths, target);
+    });
+
+    std::wstring nextText;
+    if (wasSelected)
+    {
+        std::erase_if(resultPaths, [&](const std::wstring& path)
+        {
+            return ContainsScanPath(rowPaths, path);
+        });
+        nextText = JoinString(resultPaths);
+    }
+    else
+    {
+        resultPaths.insert(resultPaths.end(), rowPaths.begin(), rowPaths.end());
+        nextText = JoinString(NormalizeScanPaths(JoinString(resultPaths)));
+    }
+
+    if (m_dropdown)
+    {
+        m_dropdown->activeText = nextText;
+        m_dropdown->preserveText = true;
+    }
+    ApplyText(nextText);
+    if (m_dropdown) m_dropdown->listFocus = true;
+}
+
+bool CBrowseComboBox::MoveHighlight(const WPARAM key)
+{
+    if (m_listBox == nullptr) return false;
+    const WindowRef list(m_listBox);
+    const int count = static_cast<int>(list.SendMessage(LB_GETCOUNT));
+    if (count <= 0) return true;
+
+    const int current = static_cast<int>(list.SendMessage(LB_GETCURSEL));
+    int step = 1;
+    if (key == VK_PRIOR || key == VK_NEXT)
+    {
+        RECT rect{};
+        ::GetClientRect(m_listBox, &rect);
+        const int itemHeight = std::max(1, static_cast<int>(list.SendMessage(LB_GETITEMHEIGHT)));
+        step = std::max(1, static_cast<int>((rect.bottom - rect.top) / itemHeight) - 1);
+    }
+
+    const int delta = (key == VK_UP || key == VK_PRIOR) ? -step : step;
+    const int next = current < 0 ? (delta < 0 ? count - 1 : 0) :
+        std::clamp(current + delta, 0, count - 1);
+    if (next != current) list.SendMessage(LB_SETCURSEL, static_cast<WPARAM>(next));
+    if (m_dropdown)
+    {
+        m_dropdown->preserveText = true;
+        m_dropdown->listFocus = true;
+    }
+    return true;
+}
+
+bool CBrowseComboBox::HandleKeyDown(const MSG* pMsg)
+{
+    if (pMsg == nullptr || pMsg->message != WM_KEYDOWN ||
+        (pMsg->hwnd != Handle() && ::GetParent(pMsg->hwnd) != Handle()) ||
+        !GetDroppedState() || IsKeyDown(VK_MENU))
+        return false;
+
+    const WPARAM key = pMsg->wParam;
+    const bool ctrlDown = IsKeyDown(VK_CONTROL);
+
+    // Caret and editing keys return Space to normal text entry.
+    if (key == VK_LEFT || key == VK_RIGHT || key == VK_HOME || key == VK_END || key == VK_BACK)
+    {
+        if (m_dropdown) m_dropdown->listFocus = false;
+        return false;
+    }
+
+    if (key == VK_UP || key == VK_DOWN || key == VK_PRIOR || key == VK_NEXT)
+    {
+        if (m_dropdown) m_dropdown->listFocus = true;
+        return ((m_dropdown && m_dropdown->preserveText) || ctrlDown) && MoveHighlight(key);
+    }
+
+    if ((key == VK_SPACE && ((m_dropdown && m_dropdown->listFocus) || ctrlDown)) || (key == VK_RETURN && ctrlDown))
+    {
+        const int selection = GetCurSel();
+        if (selection == CB_ERR) return ctrlDown;
+        if ((pMsg->lParam & 0x40000000) == 0)
+        {
+            ToggleRow(selection);
+            if (m_listBox != nullptr) ::InvalidateRect(m_listBox, nullptr, FALSE);
+        }
+        return true;
+    }
+
+    if (key == VK_RETURN && m_dropdown && m_dropdown->preserveText)
+    {
+        const std::wstring keep = m_dropdown->activeText;
+        m_dropdown.reset();
+        SendMessage(CB_SHOWDROPDOWN, FALSE);
+        ApplyText(keep);
+        return true;
+    }
+
+    if (key == VK_ESCAPE && m_dropdown && (m_dropdown->preserveText || m_dropdown->listFocus))
+    {
+        if (!m_dropdown->preserveText && GetText() == m_dropdown->initialText)
+            return false;
+        const std::wstring initial = m_dropdown->initialText;
+        m_dropdown.reset();
+        SendMessage(CB_SHOWDROPDOWN, FALSE);
+        ApplyText(initial);
+        return true;
+    }
+
+    return false;
+}
+
+bool CBrowseComboBox::HandleListMessage(const HWND window, const UINT message,
+    const WPARAM wParam, const LPARAM lParam)
+{
+    if (message == WM_CAPTURECHANGED || message == WM_RBUTTONDOWN ||
+        (message == WM_SHOWWINDOW && wParam == FALSE))
+    {
+        if (m_dropdown) m_dropdown->pressedRow.reset();
+        return false;
+    }
+
+    if (message != WM_LBUTTONDOWN && message != WM_LBUTTONDBLCLK && message != WM_LBUTTONUP)
+        return false;
+
+    RECT clientRect{};
+    ::GetClientRect(window, &clientRect);
+    const POINT pt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+
+    if (message == WM_LBUTTONUP)
+    {
+        if (m_dropdown && m_dropdown->pressedRow)
+        {
+            const int pressed = *std::exchange(m_dropdown->pressedRow, std::nullopt);
+            if (pressed >= 0 && HitTestRow(window, pt) == pressed)
+            {
+                ToggleRow(pressed);
+                ::InvalidateRect(window, nullptr, FALSE);
+            }
+            return true;
+        }
+
+        if (PtInRect(&clientRect, pt) && m_dropdown)
+            m_dropdown->preserveText = false;
+        return false;
+    }
+
+    if (!PtInRect(&clientRect, pt))
+    {
+        if (m_dropdown) m_dropdown->pressedRow.reset();
+        return false;
+    }
+
+    if (!IsKeyDown(VK_CONTROL) && pt.x >= CheckGutterWidth())
+    {
+        if (m_dropdown) m_dropdown->pressedRow.reset();
+        return false;
+    }
+
+    const int index = HitTestRow(window, pt);
+    if (m_dropdown) m_dropdown->pressedRow = index;
+    if (index >= 0) WindowRef(window).SendMessage(LB_SETCURSEL, static_cast<WPARAM>(index));
+    return true;
+}
+
+LRESULT CALLBACK CBrowseComboBox::ListSubclassProc(const HWND window, const UINT message,
+    const WPARAM wParam, const LPARAM lParam, const UINT_PTR id, const DWORD_PTR refData)
+{
+    auto* combo = reinterpret_cast<CBrowseComboBox*>(refData);
+    if (message == WM_NCDESTROY)
+    {
+        if (combo != nullptr) combo->m_listBox = nullptr;
+        RemoveWindowSubclass(window, ListSubclassProc, id);
+        return DefSubclassProc(window, message, wParam, lParam);
+    }
+
+    if (combo != nullptr && combo->HandleListMessage(window, message, wParam, lParam))
+        return 0;
+
+    return DefSubclassProc(window, message, wParam, lParam);
+}
+
+void CBrowseComboBox::OnDropdown()
+{
+    FlushPendingText();
+    const std::wstring text = GetText();
+    m_dropdown = DropdownSession{
+        .initialText = text,
+        .activeText = text,
+        .preserveText = false,
+        .listFocus = true,
+    };
+}
+
+void CBrowseComboBox::OnDropdownEnd()
+{
+    if (!m_dropdown) return;
+    const bool preserve = m_dropdown->preserveText;
+    std::wstring previous = std::move(m_dropdown->activeText);
+    m_dropdown.reset();
+    // Win32 overwrites edit text after CBN_SELENDOK, so defer restoring multi-select edits.
+    if (preserve) DeferApplyText(std::move(previous));
+}
+
+void CBrowseComboBox::OnEditChange()
+{
+    if (!m_dropdown) return;
+    m_dropdown->listFocus = false;
+    m_dropdown->activeText = GetText();
+    if (m_listBox != nullptr) ::InvalidateRect(m_listBox, nullptr, FALSE);
+}
+
+void CBrowseComboBox::OnHistoryEntryRemoved()
+{
+    if (m_dropdown)
+    {
+        m_dropdown->pressedRow.reset();
+        m_dropdown->activeText = GetText();
+    }
+    if (m_listBox != nullptr) ::InvalidateRect(m_listBox, nullptr, FALSE);
+}
+
 void CSelectDrivesDlg::OnEditchangeBrowseFolder()
 {
     // Revalidate the typed path as soon as the folder edit changes.
     SetActiveRadio(IDC_RADIO_TARGET_FOLDER);
     UpdateButtons();
+    m_browseList.OnEditChange();
+}
+
+void CSelectDrivesDlg::OnDropdownBrowseFolder()
+{
+    m_browseList.OnDropdown();
+}
+
+void CSelectDrivesDlg::OnBrowseDropdownEnd()
+{
+    m_browseList.OnDropdownEnd();
+}
+
+LRESULT CSelectDrivesDlg::OnApplyBrowseFolder(WPARAM, LPARAM)
+{
+    m_browseList.FlushPendingText();
+    return 0;
 }
 
 void CSelectDrivesDlg::OnSelchangeBrowseFolder()

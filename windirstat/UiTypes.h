@@ -96,6 +96,10 @@ void ApplyAppFont(HWND window, int oldPercent = 0);
 void ApplyMenuFont(HWND window);
 void FitDialogFont(HWND dialog, int clientWidth, int clientHeight);
 void InitializeDialogFontAndSize(HWND dialog, SIZE minimumDlu = {});
+class CRect;
+SIZE GetCheckGlyphSize(HWND window, HDC dc, bool radio = false);
+void DrawCheckGlyph(HWND window, HDC dc, const CRect& rect, int check,
+    bool enabled = true, bool hot = false, bool pressed = false, bool radio = false);
 
 // Window property holding the width and height clipped from a scaled dialog.
 inline constexpr auto DialogSizeDeficitProperty = L"WdsDialogSizeDeficit";

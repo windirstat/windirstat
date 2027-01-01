@@ -11,6 +11,7 @@
 #include "Layout.h"
 
 inline constexpr UINT WM_WDS_SELECT_DRIVES_OK = WM_APP + 0x110;
+inline constexpr UINT WM_WDS_APPLY_BROWSE_FOLDER = WM_APP + 0x111;
 
 // Radio button choices for the drive selection dialog.
 enum RADIO : std::uint8_t
@@ -21,6 +22,49 @@ enum RADIO : std::uint8_t
 };
 
 class CDrivesList;
+class CSelectDrivesDlg;
+
+//
+// CBrowseComboBox. Folder history dropdown with checkbox gutter and multi-select.
+//
+class CBrowseComboBox final : public CComboBox
+{
+public:
+    void Initialize();
+    void DrawItem(LPDRAWITEMSTRUCT item) override;
+    bool HandleKeyDown(const MSG* pMsg);
+    void OnDropdown();
+    void OnDropdownEnd();
+    void OnEditChange();
+    void OnHistoryEntryRemoved();
+    void FlushPendingText();
+
+private:
+    struct DropdownSession
+    {
+        std::wstring initialText;
+        std::wstring activeText;
+        bool preserveText = false;
+        bool listFocus = true;
+        std::optional<int> pressedRow;
+    };
+
+    int CheckGutterWidth() const { return ScaleForDpi(24); }
+    int HitTestRow(HWND listBox, POINT point) const;
+    int MatchCheckState(const std::wstring& itemText) const;
+    std::wstring ActiveText() const;
+    void ApplyText(const std::wstring& text);
+    void ToggleRow(int row);
+    void DeferApplyText(std::wstring text);
+    bool MoveHighlight(WPARAM key);
+    bool HandleListMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+    static LRESULT CALLBACK ListSubclassProc(HWND window, UINT message,
+        WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR refData);
+
+    HWND m_listBox = nullptr;
+    std::optional<DropdownSession> m_dropdown;
+    std::optional<std::wstring> m_pendingText;
+};
 
 // -----------------------------------------------------------------------------
 // CDriveItem - Row item in CDrivesList (GUI thread only)
@@ -120,7 +164,7 @@ protected:
     std::wstring m_folderName; // Pipe-separated targets in folder mode
     std::vector<std::wstring> m_drives; // Scan targets in either drive mode
     CDrivesList m_driveList;
-    CComboBox m_browseList;
+    CBrowseComboBox m_browseList;
     CButton m_okButton;
     CStatic m_browseButton;
     CStatic m_addFolderButton;
@@ -141,6 +185,7 @@ protected:
     void OnBnClickedFastScanCheckbox();
     void OnLvnItemChangedDrives(NMHDR* pNMHDR, LRESULT* pResult);
     LRESULT OnWmuOk(WPARAM, LPARAM);
+    LRESULT OnApplyBrowseFolder(WPARAM, LPARAM);
     void OnTimer(UINT_PTR nIDEvent);
     void OnSysColorChange();
     void OnTargetClicked(UINT id);
@@ -153,6 +198,8 @@ protected:
     bool PreprocessMessage(MSG* pMsg) override;
     void OnEditchangeBrowseFolder();
     void OnSelchangeBrowseFolder();
+    void OnDropdownBrowseFolder();
+    void OnBrowseDropdownEnd();
 };
 
 // -----------------------------------------------------------------------------
@@ -215,9 +262,13 @@ inline std::span<const RouteEntry> CSelectDrivesDlg::Routes()
         Route::Control<&OnBnDoubleclickedRadio>(BN_DOUBLECLICKED, IDC_RADIO_TARGET_DRIVES_ALL, IDC_RADIO_TARGET_FOLDER),
         Route::Control<&OnEditchangeBrowseFolder>(CBN_EDITCHANGE, IDC_BROWSE_FOLDER),
         Route::Control<&OnSelchangeBrowseFolder>(CBN_SELCHANGE, IDC_BROWSE_FOLDER),
+        Route::Control<&OnDropdownBrowseFolder>(CBN_DROPDOWN, IDC_BROWSE_FOLDER),
+        Route::Control<&OnBrowseDropdownEnd>(CBN_SELENDOK, IDC_BROWSE_FOLDER),
+        Route::Control<&OnBrowseDropdownEnd>(CBN_SELENDCANCEL, IDC_BROWSE_FOLDER),
         Route::Notify<&OnLvnItemChangedDrives>(LVN_ITEMCHANGED, IDC_TARGET_DRIVES_LIST),
         Route::Notify<&OnNMSetfocusTargetDrivesList>(NM_SETFOCUS, IDC_TARGET_DRIVES_LIST),
         Route::Window<&OnWmuOk>(WM_WDS_SELECT_DRIVES_OK),
+        Route::Window<&OnApplyBrowseFolder>(WM_WDS_APPLY_BROWSE_FOLDER),
         Route::Window<&OnTimer>(WM_TIMER),
         Route::Window<&OnSysColorChange>(WM_SYSCOLORCHANGE),
     };
