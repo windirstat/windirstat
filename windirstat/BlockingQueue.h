@@ -26,7 +26,14 @@ class BlockingQueue final
 
     std::atomic<bool> m_suspended = false;
     std::atomic<bool> m_cancelled = false;
+    std::atomic<bool> m_needsWork = false;
     bool m_exitOnAllIdle = true;
+
+    void UpdateNeedWorkLocked() noexcept
+    {
+        m_needsWork.store(!m_cancelled && !m_suspended && m_workersWaiting > m_queue.size(),
+            std::memory_order_relaxed);
+    }
 
     bool AllThreadsIdling() const noexcept
     {
@@ -38,6 +45,7 @@ class BlockingQueue final
     {
         m_cancelled = true;
         m_queue.clear();
+        UpdateNeedWorkLocked();
         m_waiting.notify_all();
         m_pushed.notify_all();
     }
@@ -94,6 +102,7 @@ public:
         // Push another entry onto the queue
         std::scoped_lock lock(m_mutex);
         m_queue.push_front(value);
+        UpdateNeedWorkLocked();
         m_pushed.notify_one();
     }
 
@@ -102,6 +111,7 @@ public:
         // Push another entry onto the queue (move semantics)
         std::scoped_lock lock(m_mutex);
         m_queue.push_front(std::move(value));
+        UpdateNeedWorkLocked();
         m_pushed.notify_one();
     }
 
@@ -110,12 +120,14 @@ public:
         // Record that the worker is waiting until the queue is non-empty and not suspended.
         std::unique_lock lock(m_mutex);
         m_workersWaiting++;
+        UpdateNeedWorkLocked();
         m_waiting.notify_all();
 
         // Check if all workers are waiting and queue is empty - time to exit
         if (m_started && AllThreadsIdling() && m_queue.empty() && m_exitOnAllIdle)
         {
             m_cancelled = true;
+            UpdateNeedWorkLocked();
             m_pushed.notify_all();
             return std::nullopt;
         }
@@ -137,7 +149,13 @@ public:
         m_started = true;
         T i = std::move(m_queue.front());
         m_queue.pop_front();
+        UpdateNeedWorkLocked();
         return i;
+    }
+
+    bool NeedsWork() const noexcept
+    {
+        return m_needsWork.load(std::memory_order_relaxed);
     }
 
     bool IsPauseOrCancelRequested() const noexcept
@@ -218,6 +236,7 @@ public:
     {
         std::unique_lock lock(m_mutex);
         m_suspended = true;
+        UpdateNeedWorkLocked();
         m_waiting.notify_all();
         m_waiting.wait(lock, [&]
         {
@@ -230,6 +249,7 @@ public:
     {
         std::scoped_lock lock(m_mutex);
         m_suspended = false;
+        UpdateNeedWorkLocked();
         m_waiting.notify_all();
         m_pushed.notify_all();
     }

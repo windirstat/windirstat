@@ -375,6 +375,8 @@ private:
     CItem* AddDirectory(const Finder& finder, ScanBatch& batch);
     CItem* AddFile(const Finder& finder, ScanBatch& batch);
     void ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue);
+    void ScanNtfs(const FinderNtfsContext& contextNtfs, ULONGLONG startRecordIndex,
+        BlockingQueue<CItem*>* queue, const std::vector<WslDistro>* wslDisks);
 
     // Child information for container items (inline name follows for non-drives; drives store names in m_driveName)
     struct CHILDINFO
