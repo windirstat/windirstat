@@ -101,6 +101,7 @@ public:
     }
     CFileTabbedView* GetFileTabbedView() const { return m_fileTabbedView.get(); }
     CExtensionView* GetExtensionView() const { return m_extensionView.get(); }
+    void RegroupExtensions() const;
     GraphPane GetGraphPaneType() const;
     void SelectGraphPane(GraphPane pane);
     void ShowVisualization(bool show) const;
@@ -188,7 +189,8 @@ protected:
     void OnUpdateViewTreeMapSize(CCmdUI* pCmdUI);
     void OnUpdateViewAbsolutePercentages(CCmdUI* pCmdUI);
     void OnUpdateViewShowFileTypes(CCmdUI* pCmdUI) const;
-    void OnUpdateViewGroupUnregisteredTypes(CCmdUI* pCmdUI) const;
+    bool CanGroupTypes(UINT command) const;
+    void OnUpdateViewGrouping(CCmdUI* pCmdUI) const;
     void OnUpdateViewShowWatcher(CCmdUI* pCmdUI) const;
     void OnViewShowVisualization();
     void OnViewTreeMapStyle(UINT commandId);
@@ -202,7 +204,7 @@ protected:
     void OnViewTreeMapSize(UINT commandId);
     void OnViewAbsolutePercentages() const;
     void OnViewShowFileTypes();
-    void OnViewGroupUnregisteredTypes() const;
+    void OnViewGrouping(UINT command) const;
     void OnViewTreeMapOverlay(UINT commandId) const;
     void OnUpdateViewTreeMapOverlay(CCmdUI* pCmdUI) const;
     void OnViewAllFiles() const { GetFileTabbedView()->SetActiveTab(FileTab::Tree); }
@@ -295,7 +297,8 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Update<&OnUpdateViewBarMenu>(ID_VIEW_TOOLBAR, ID_VIEW_STATUS_BAR),
         Route::Command<&OnConfigure>(ID_CONFIGURE),
         Route::Command<&OnViewShowFileTypes>(ID_VIEW_SHOWFILETYPES),
-        Route::Command<&OnViewGroupUnregisteredTypes>(ID_VIEW_GROUP_TYPES),
+        Route::Command<&OnViewGrouping>(ID_VIEW_GROUP_TYPES),
+        Route::Command<&OnViewGrouping>(ID_VIEW_GROUP_CATEGORIES),
         Route::Command<&OnViewShowVisualization>(ID_VIEW_SHOWVISUALIZATION),
         Route::Command<&OnViewTreeMapStyle>(ID_VIEW_TREEMAP_ROWS, ID_VIEW_TREEMAP_MOORE),
         Route::Command<&OnViewGraphPreset>(ID_VIEW_GRAPH_PRESET_CLASSIC, ID_VIEW_GRAPH_PRESET_CUSTOM),
@@ -317,7 +320,8 @@ inline std::span<const RouteEntry> CMainFrame::Routes()
         Route::Update<&OnUpdateViewGraphPane>(ID_VIEW_FLAMEGRAPH),
         Route::Update<&OnUpdateViewGraphPane>(ID_VIEW_SUNBURST),
         Route::Update<&OnUpdateViewShowFileTypes>(ID_VIEW_SHOWFILETYPES),
-        Route::Update<&OnUpdateViewGroupUnregisteredTypes>(ID_VIEW_GROUP_TYPES),
+        Route::Update<&OnUpdateViewGrouping>(ID_VIEW_GROUP_TYPES),
+        Route::Update<&OnUpdateViewGrouping>(ID_VIEW_GROUP_CATEGORIES),
         Route::Update<&OnUpdateViewTreeMapSize>(ID_TREEMAP_LOGICAL_SIZE, ID_TREEMAP_PHYSICAL_SIZE),
         Route::Update<&OnUpdateViewAbsolutePercentages>(ID_VIEW_ABSOLUTE_PERCENTAGES),
         Route::Command<&OnViewTreeMapOverlay>(ID_TREEMAP_SHOW_EXTENSIONS, ID_TREEMAP_SHOW_FOLDER_FRAMES),

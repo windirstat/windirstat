@@ -62,7 +62,11 @@ void CIconHandler::Initialize()
                     const auto i = control->FindListItem(item);
                     if (i == -1 || !item->IsVisible()) return;
                     *icon = iconTmp;
-                    if (desc != nullptr) *desc = std::move(descTmp);
+                    if (desc != nullptr)
+                    {
+                        *desc = std::move(descTmp);
+                        control->OnDescriptionChanged();
+                    }
                     control->RedrawItems(i, i);
                 });
             }

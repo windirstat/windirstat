@@ -7,6 +7,7 @@
 #include "pch.h"
 #include "PageShared.h"
 #include "PageAdvanced.h"
+#include "PageCategories.h"
 #include "PageFiltering.h"
 #include "PageCleanups.h"
 #include "PageFileTree.h"
@@ -126,6 +127,7 @@ CSettingsSheet::CSettingsSheet(const int initialPage, const bool refreshOnFilter
         } },
         { IDS_PAGE_TREELIST_TITLE, [] { return std::make_unique<CPageFileTree>(); } },
         { IDS_PAGE_GRAPHS_TITLE, [] { return std::make_unique<CPageTreeMap>(); } },
+        { IDS_PAGE_CATEGORIES_TITLE, [] { return std::make_unique<CPageCategories>(); } },
         { IDS_PAGE_PERMS_TITLE, [] { return std::make_unique<CPagePermissions>(); } },
         { IDS_PAGE_CLEANUPS_TITLE, [] { return std::make_unique<CPageCleanups>(); } },
         { IDS_PAGE_PROMPTS_TITLE, [] { return std::make_unique<CPagePrompts>(); } },
@@ -271,6 +273,7 @@ void CSettingsSheet::ApplyPages(const UINT command)
     if (std::exchange(m_rescan, false) && !restart && model->HasRootItem())
         model->StartScan(model->GetScanPathSpec());
     if (restart || command == IDOK) CloseModal(IDOK);
+    else for (const auto& page : m_pages) if (page.dialog) page.dialog->RefreshControls();
 }
 
 bool CSettingsSheet::OnEraseBkgnd(CDC* pDC) const

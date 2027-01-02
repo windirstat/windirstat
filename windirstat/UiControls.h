@@ -89,6 +89,19 @@ public:
     int  DeleteString(const UINT i) { return static_cast<int>(SendNativeMessage(LB_DELETESTRING, static_cast<WPARAM>(i))); }
     int  GetCurSel() const { return static_cast<int>(SendNativeMessage(LB_GETCURSEL)); }
     int  SetCurSel(const int i) { return static_cast<int>(SendNativeMessage(LB_SETCURSEL, static_cast<WPARAM>(i))); }
+    void ResetContent() { SendNativeMessage(LB_RESETCONTENT); }
+
+    // Size the rows of an owner-drawn list box to its font, as a plain list box does
+    void FitItemHeight()
+    {
+        CClientDC dc(this);
+        const GdiObjectSelection font(&dc, GetFont());
+        if (const auto metrics = dc.GetTextMetrics())
+            SendNativeMessage(LB_SETITEMHEIGHT, 0, std::clamp(metrics->tmHeight + metrics->tmExternalLeading, 1L, 255L));
+    }
+
+    // Used by owner-drawn list boxes (LBS_OWNERDRAWFIXED) so the selection stays readable in dark mode
+    void DrawItem(LPDRAWITEMSTRUCT pdis) override;
 };
 
 class CProgressCtrl : public CWnd
@@ -311,9 +324,6 @@ protected:
     void OnDestroy();
 
 private:
-    friend class ScopedRedrawPause;
-    unsigned m_redrawDepth = 0;
-
     struct DragMetrics { int top; int bottom; int rowHeight; };
     DragMetrics GetDragMetrics() const;
     void UpdateDragSelect(CPoint point);
@@ -351,26 +361,26 @@ private:
 class ScopedRedrawPause final
 {
 public:
-    explicit ScopedRedrawPause(CListCtrl* list) noexcept
+    explicit ScopedRedrawPause(CWnd* window) noexcept
     {
         // WM_SETREDRAW can make a hidden control visible when drawing resumes.
-        if (!list->m_redrawDepth && !(list->GetStyle() & WS_VISIBLE)) return;
-        m_list = list;
-        if (list->m_redrawDepth++ == 0) list->SetRedraw(false);
+        if (!window->m_redrawDepth && !(window->GetStyle() & WS_VISIBLE)) return;
+        m_window = window;
+        if (window->m_redrawDepth++ == 0) window->SetRedraw(false);
     }
 
     ~ScopedRedrawPause()
     {
-        if (!m_list || --m_list->m_redrawDepth != 0) return;
-        m_list->SetRedraw(true);
-        m_list->Invalidate();
+        if (!m_window || --m_window->m_redrawDepth != 0) return;
+        m_window->SetRedraw(true);
+        m_window->Invalidate();
     }
 
     ScopedRedrawPause(const ScopedRedrawPause&) = delete;
     ScopedRedrawPause& operator=(const ScopedRedrawPause&) = delete;
 
 private:
-    CListCtrl* m_list = nullptr;
+    CWnd* m_window = nullptr;
 };
 
 class CBufferedDC final : public CDC

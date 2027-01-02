@@ -161,6 +161,9 @@ protected:
     DWORD   m_ownerThreadId = 0;
 
 private:
+    friend class ScopedRedrawPause;
+    unsigned m_redrawDepth = 0;
+
     // A null window keeps forwarding a subclassed control to its native procedure until WM_NCDESTROY.
     struct AttachedWindow { CWnd* window; WNDPROC super; };
     inline static std::unordered_map<HWND, AttachedWindow> s_windows;

@@ -1396,7 +1396,9 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
     }
 
     // Discover WSL disks and start the workers off the UI thread.
-    m_thread = std::jthread([this, items = std::move(items), parents = std::move(parents),
+    m_extensionDataReady = false;
+    m_thread = std::jthread([this, grouping = PrepareExtensionGroups(),
+        items = std::move(items), parents = std::move(parents),
         visualInfo = std::move(visualInfo),
         recalcParents = std::move(recalcParents), affectedWslRoots = std::move(affectedWslRoots),
         requestedWslDisks = std::move(requestedWslDisks), folderContexts = std::move(folderContexts)] () mutable
@@ -1572,7 +1574,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         }
 
         // Prepare extension colors only when the scan will be displayed.
-        Get()->RebuildExtensionData();
+        RebuildExtensionData(grouping);
         CMainFrame::Get()->InvokeInMessageThread([adjustedWsl]
         {
             // WSL moves the allocation between links. Pending groups will read the settled sizes when published.
@@ -1588,6 +1590,7 @@ void CWinDirStatModel::StartScanningEngine(std::vector<CItem*> items)
         {
             CMainFrame::Get()->LockWindowUpdate();
             CFileSearchControl::Get()->GetRootItem()->SetTotals(searchTotals);
+            PublishExtensionGroups(std::move(grouping));
             Get()->NotifyPanes();
             CMainFrame::Get()->SetProgressComplete();
             CMainFrame::Get()->ApplyPaneVisibility(true);
