@@ -228,8 +228,7 @@ void CSunburst::BuildLayout(CItem* root, const CRect& rc, const int maxDepth,
             const double childSweep = sweepAngle
                 * static_cast<double>(boundedSize) / static_cast<double>(totalSize);
 
-            // Evaluate visibility where this child is actually drawn. Sorted children
-            // after the first sector narrower than the stroke/hit target are omitted.
+            // Omit sorted children after the first sector narrower than the stroke or hit target.
             const double targetRadius = m_centerRadius
                 + (static_cast<double>(depth) + 0.5) * provisionalRingWidth;
             const double arcPixels = childSweep * DEGREES_TO_RADIANS * targetRadius;
@@ -451,8 +450,7 @@ void CSunburst::RenderLayout(CDC* pdc) const
     // still rejects names that cannot be drawn inside their own sectors.
     if (drawnLabels >= labelBudget) return;
 
-    // Sorting filename candidates is unnecessary when directory context has
-    // already filled the density budget.
+    // Skip sorting filename candidates once directory labels fill the density budget.
     std::ranges::sort(leafLabels, byPriority);
     std::size_t remainingLeafLabels = labelBudget - drawnLabels;
     for (const auto& [_, entry] : leafLabels)
@@ -497,6 +495,7 @@ bool CSunburst::RenderLabel(Gdiplus::Graphics& graphics,
 {
     std::wstring_view name = entry.remainderSize != 0
         ? std::wstring_view{ L"\u2026" } : entry.item->GetNameView(true);
+
     // Drive list names include free-space statistics that needlessly crowd out the ring title.
     if (entry.item->IsTypeOrFlag(IT_DRIVE) && name.ends_with(L"%)"))
         name = name.substr(0, name.rfind(L" - "));
@@ -591,8 +590,8 @@ bool CSunburst::RenderLabel(Gdiplus::Graphics& graphics,
             graphics.Restore(state);
             if (status == Gdiplus::Ok) return true;
         }
-        // A multi-ring visual leaf usually reads best radially, but a long name
-        // can still fit comfortably around its arc. Fall through to curved text.
+
+        // Fall through to curved text when a long name fits better around the arc than radially.
     }
 
     const Gdiplus::REAL sidePadding = std::max(4.0f * dpiScale, fontSize * 0.45f);
@@ -635,8 +634,7 @@ bool CSunburst::RenderLabel(Gdiplus::Graphics& graphics,
         return false;
     }
 
-    // Bend the shaped outline around the ring. Normal placement stays inside one
-    // upright half-circle; the bounded seam fallback may cross slightly beyond it.
+    // Bend the shaped outline around the ring, staying upright except for bounded seam fallbacks.
     const double textCenterX = bounds.X + bounds.Width / 2.0;
     const double textCenterY = bounds.Y + bounds.Height / 2.0;
     const double radialScale = std::min(1.0, thickness * 0.80 / bounds.Height);

@@ -13,8 +13,7 @@ enum WslRecordKind : uint8_t { WslKindEntry = 1, WslKindFailure = 2, WslKindEnd 
 enum WslEntryType : uint8_t { WslTypeFile, WslTypeDirectory, WslTypeSymlink, WslTypeOther };
 enum WslEntryFlags : uint8_t { WslFlagMount = 1 };
 
-// Records use little-endian integers. An entry is followed by nameLength bytes without a terminator.
-// The first entry describes the root with an empty name and parent zero. The end record counts all entries.
+// Little-endian stream: unterminated nameLength-byte entries (root first, parent 0) ending with a count record.
 #pragma pack(push, 1)
 struct WslStreamHeader
 {

@@ -98,8 +98,7 @@ static std::wstring FinderMtpManagerName(IPortableDeviceManager* manager, LPCWST
 {
     // Query the required buffer length before retrieving and trimming the friendly name.
     DWORD length = 0;
-    manager->GetDeviceFriendlyName(id, nullptr, &length);
-    if (length == 0) return {};
+    if (FAILED(manager->GetDeviceFriendlyName(id, nullptr, &length)) || length == 0) return {};
 
     std::wstring name(length, L'\0');
     if (FAILED(manager->GetDeviceFriendlyName(id, name.data(), &length))) return {};
@@ -140,11 +139,8 @@ static std::vector<std::wstring> FinderMtpInterfacePaths(IShellItem2* item)
 {
     // Read the interface-path property into a variant that accepts either supported representation.
     PROPVARIANT value{};
-    if (!item || FAILED(item->GetProperty(PKEY_Devices_InterfacePaths, &value)))
-    {
-        PropVariantClear(&value);
-        return {};
-    }
+    const SmartPointer clearValue(PropVariantClear, &value);
+    if (!item || FAILED(item->GetProperty(PKEY_Devices_InterfacePaths, &value))) return {};
 
     // Normalize vector and scalar property values into one path collection.
     std::vector<std::wstring> paths;
@@ -159,7 +155,6 @@ static std::vector<std::wstring> FinderMtpInterfacePaths(IShellItem2* item)
         paths.emplace_back(value.pwszVal);
     }
 
-    PropVariantClear(&value);
     return paths;
 }
 
@@ -267,6 +262,7 @@ bool FinderMtp::FindNext()
         auto parsingPath = FinderMtpParsingPath(properties);
         if (parsingPath.empty() && !m_shellPidl) continue;
         if (!parsingPath.empty()) m_shellPath = FinderMtpPrefixedPath(std::move(parsingPath));
+
         // Use the underlying name so filtering and report paths are independent of Explorer's display options.
         m_name = FinderMtpPropertyString(properties, PKEY_FileName);
         if (m_name.empty()) m_name = FinderMtpItemName(properties);

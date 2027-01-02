@@ -7,7 +7,7 @@
 #include "pch.h"
 #include "PagePrompts.h"
 
-CPagePrompts::CPagePrompts() : MessageTarget(IDD, L"IDS_PAGE_PROMPTS_TITLE") {}
+CPagePrompts::CPagePrompts() : MessageTarget(IDD) {}
 
 void CPagePrompts::InitializePage()
 {
@@ -41,7 +41,7 @@ void CPagePrompts::InitializePage()
     }
 }
 
-std::optional<CPropertyPage::ValidationError> CPagePrompts::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPagePrompts::PrepareSettings()
 {
     StageBinds(ReadBinds(CheckboxBindings).value());
     return {};

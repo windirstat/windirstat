@@ -191,8 +191,7 @@ bool CExtensionListControl::GetAscendingDefault(const int subitem)
     }
 }
 
-// As we will not receive WM_CREATE, we must do initialization
-// in this extra method. The counterpart is OnDestroy().
+// Initialize here because this control never receives WM_CREATE; counterpart is OnDestroy().
 void CExtensionListControl::Initialize()
 {
     // Columns should be in the order of definition in order for sort to work
@@ -517,14 +516,13 @@ void CExtensionListControl::OnSearchExtension() const
 {
     const auto* row = GetCommandRow(ID_EXTLIST_SEARCH_EXTENSION);
     if (!row) return;
-    auto* model = CWinDirStatModel::Get();
+    const auto* model = CWinDirStatModel::Get();
 
     // Keep the exact extension keys for searches restored after a refresh, including encoded remote names.
     SearchCriteria criteria{ .includeFolders = false };
     if (row->IsAggregate()) criteria.extensions = model->GetExtensionGroups().at(row->GetExtension()).members;
     else criteria.extensions.insert(row->GetExtension());
-    CFileSearchControl::Get()->ProcessSearch(model->GetRootItem(), std::move(criteria));
-    CMainFrame::Get()->GetFileTabbedView()->SetActiveTab(FileTab::Search);
+    CFileSearchControl::Get()->ProcessSearch(std::move(criteria));
 }
 
 void CExtensionListControl::OnExcludeExtension() const

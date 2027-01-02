@@ -11,7 +11,9 @@
 
 struct WdsMessageBoxResult { int nID; bool isChecked; };
 
-// The themed message box can show a sorted item list and an optional checkbox.
+// -----------------------------------------------------------------------------
+// CMessageBoxDlg - Themed message box with optional item list and checkbox
+// -----------------------------------------------------------------------------
 class CMessageBoxDlg final : public MessageTarget<CMessageBoxDlg, CLayoutDialog>
 {
 public:

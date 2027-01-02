@@ -79,6 +79,16 @@ function Test-RepaintContract {
     [TestDesktop]::Position($app.Window, $rect[0], $rect[1], $rect[2] - $rect[0], $rect[3] - $rect[1])
     Assert-FrameEqual $baseline (Get-StableFrame $graph) `
         'A resize round trip rebuilds an equivalent graph instead of retaining stale geometry' 'resize'
+
+    if ($Case.Command -like 'ID_VIEW_TREEMAP_*') {
+        Select-AppRows $app $app.ExtensionList @('.bin')
+        $highlighted = Get-StableFrame $graph
+        Assert-True ([TestDesktop]::Difference($baseline, $highlighted) -gt 0.0001) `
+            'Selecting an extension highlights multiple files'
+        [TestDesktop]::Repaint($graph, $true)
+        Assert-FrameEqual $highlighted (Get-StableFrame $graph) `
+            'Partial repaints preserve extension highlights across tile boundaries' 'extension-partial'
+    }
 }
 
 function Test-PaneRecovery {
@@ -166,9 +176,13 @@ function Test-SplitterCapture {
                     'Dragging a splitter beside the graph keeps the graph rendered' 'splitter-drag'
             }
             if ($offset -eq 3) {
+                # Release can arrive before Windows delivers the final mouse move.
+                $point[$axis] += 9
+                $packed = ($point[1] -shl 16) -bor ($point[0] -band 0xFFFF)
                 [void] [TestDesktop]::Message($splitter, 0x0202, 0, $packed)
-                Assert-Sequence ([TestDesktop]::Rectangle($first)) $during `
-                    'Mouse-up accepts the currently painted pane geometry'
+                $after = [TestDesktop]::Rectangle($first)
+                Assert-Equal ($after[$axis + 2] - $during[$axis + 2]) 9 `
+                    'The final drag position comes from mouse-up even without another move'
             } else {
                 if ($offset -eq 0) { [void] [TestDesktop]::Message($splitter, 0x001F) }
                 else {
@@ -308,9 +322,10 @@ function Test-ToolbarScaling {
     $toolbar = [TestDesktop]::Children($app.Window) | Where-Object {
         [TestDesktop]::Class($_) -eq 'ToolbarWindow32'
     } | Select-Object -First 1
-    Invoke-AppKeys $app '{ESC}'
-    Wait-Until { [TestDesktop]::Message($toolbar, 0x0409, (Get-ResourceId 'ID_REFRESH_ALL')).ToInt32() -ne 0 } `
-        'Toolbar command states settle after scanning' | Out-Null
+    foreach ($command in 'ID_REFRESH_ALL', 'ID_SEARCH') {
+        Wait-Until { [TestDesktop]::Message($toolbar, 0x0409, (Get-ResourceId $command)).ToInt32() -ne 0 } `
+            "$command becomes available after scanning without keyboard input" | Out-Null
+    }
     [TestDesktop]::ParkCursor($app.Window)
     $baseline = Get-StableFrame $toolbar
     foreach ($percent in 125, 150, 175, 200, 100) {
@@ -328,6 +343,13 @@ function Test-ToolbarScaling {
         }
     }
     Assert-FrameEqual $baseline $frame 'Restoring toolbar scale restores the original icons' 'toolbar'
+
+    # Query string lengths without passing buffers across the process boundary.
+    $buttonCount = [TestDesktop]::Message($toolbar, 0x0418).ToInt32() # TB_BUTTONCOUNT
+    Assert-True ([TestDesktop]::Message($toolbar, 0x044B, (Get-ResourceId 'ID_FILE_SELECT')).ToInt32() -gt 0) `
+        'The toolbar retains its localized button text'
+    Assert-True ([TestDesktop]::Message($toolbar, 0x045B, ($buttonCount -shl 16)).ToInt32() -le 0) `
+        'Changing scale does not accumulate obsolete toolbar strings'
 }
 
 function Test-ScaledLocalization {
@@ -346,6 +368,13 @@ function Test-ScaledLocalization {
         'Formatted threshold labels use the supplied localized prefix'
     Assert-True (@($labels | Where-Object { $_ -like 'Coût : *mois-test*' }).Count -eq 4) `
         'Cost labels use localized prefixes and time suffixes at the configured font scale'
+    $assertCustomPaint = {
+        param([IntPtr] $Control, [string] $Because, [string] $Name)
+        $before = Get-StableFrame $Control $Name
+        [TestDesktop]::Repaint($Control)
+        Assert-FrameEqual (Get-StableFrame $Control $Name) $before $Because $Name
+    }
+
     $dialog = Open-AppDialog $app 'ID_CONFIGURE'
     Select-SettingsPage $dialog 'General'
     $checkbox = Get-DialogControl $dialog 'IDC_SHOW_TIME_SECONDS'
@@ -354,7 +383,21 @@ function Test-ScaledLocalization {
         'The scaled settings control retains usable geometry'
     Set-DialogCheck $dialog 'IDC_SHOW_TIME_SECONDS' $true
     Assert-Equal ([TestDesktop]::Message($checkbox, 0x00F0).ToInt32()) 1 'A scaled localized checkbox remains operable'
+    [TestDesktop]::ParkCursor($dialog)
+    [TestDesktop]::SetText($checkbox, 'Updated scaled label')
+    & $assertCustomPaint $checkbox 'WM_SETTEXT on a visible scaled checkbox repaints with the custom renderer' 'scaled-checkbox-text'
+    [void][TestDesktop]::Message($checkbox, 0x00F4, 0x0003, 1)
+    & $assertCustomPaint $checkbox 'BM_SETSTYLE on a visible scaled checkbox repaints with the custom renderer' 'scaled-checkbox-style'
     Close-AppDialog $dialog
+
+    $work = [System.Windows.Forms.Screen]::FromHandle($app.Window).WorkingArea
+    [TestDesktop]::MoveCursor($work.Left + 2, $work.Top + 2)
+    $selectDrives = Open-AppDialog $app 'ID_FILE_SELECT' 'IDC_TARGET_DRIVES_LIST'
+    [void][TestDesktop]::Message($selectDrives, 0)
+    $radio = Get-DialogControl $selectDrives 'IDC_RADIO_TARGET_DRIVES_ALL'
+    & $assertCustomPaint $radio 'Updating a visible scaled radio button text repaints with the custom renderer' 'scaled-radio-text'
+    Close-AppDialog $selectDrives
+
     Invoke-AppCommand $app 'ID_VIEW_ALL_FILES'
     Assert-GraphRendered $app | Out-Null
 }

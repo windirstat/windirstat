@@ -6,9 +6,9 @@
 
 #pragma once
 
-//
-// CXySlider. A two-dimensional slider.
-//
+// -----------------------------------------------------------------------------
+// CXySlider - Two-dimensional slider control
+// -----------------------------------------------------------------------------
 class CXySlider final : public MessageTarget<CXySlider, CStatic>
 {
 public:

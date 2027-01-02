@@ -21,17 +21,25 @@ class CFiltering final
     static std::wstring NormalizePathRegex(std::wstring_view pattern);
     static std::wregex CompilePattern(std::wstring_view pattern, bool useRegex, bool pathFilter);
 
-    static std::vector<std::wregex> ExcludeDirsRegex;
-    static std::vector<std::wregex> ExcludeFilesRegex;
-    static std::vector<std::wregex> IncludeDirsRegex;
-    static std::vector<std::wregex> IncludeFilesRegex;
+    struct Pattern
+    {
+        std::wregex expression;
+        wchar_t first = 0;
+        wchar_t last = 0;
+    };
+
+    static bool MatchesAny(std::wstring_view value, const std::vector<Pattern>& patterns);
+    static std::vector<Pattern> ExcludeDirsRegex;
+    static std::vector<Pattern> ExcludeFilesRegex;
+    static std::vector<Pattern> IncludeDirsRegex;
+    static std::vector<Pattern> IncludeFilesRegex;
     static std::vector<IncludeAnchor> IncludeDirsAnchors;
     static ULONGLONG SizeThreshold;
     static FILETIME MaxAgeFileTimeCutoff;
     static bool FilterActive;
 
     static std::wstring_view TrimDirectoryPath(std::wstring_view path);
-    static bool MatchesAnyPath(std::wstring_view path, const std::vector<std::wregex>& patterns);
+    static bool MatchesAnyPath(std::wstring_view path, const std::vector<Pattern>& patterns);
 
 public:
     CFiltering() = delete;

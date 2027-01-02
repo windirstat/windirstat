@@ -9,7 +9,9 @@
 #include "pch.h"
 #include "TreeMap.h"
 
-// Multi-layer radial chart with size-proportional sectors and indexed hit testing.
+// -----------------------------------------------------------------------------
+// CSunburst - Multi-layer radial chart with indexed hit testing
+// -----------------------------------------------------------------------------
 class CSunburst final
 {
 public:

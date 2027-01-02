@@ -7,7 +7,7 @@
 #pragma once
 
 // -----------------------------------------------------------------------------
-//  Build and DPI helpers
+// Build and DPI helpers
 // -----------------------------------------------------------------------------
 
 inline constexpr bool IsDebugBuild = _ITERATOR_DEBUG_LEVEL != 0;
@@ -107,25 +107,13 @@ inline bool IsKeyDown(const int virtualKey) noexcept
 
 // Forward declarations of helpers needed early.
 class CWnd;
-HINSTANCE GetAppInstance();
+inline HINSTANCE GetAppInstance() noexcept { return GetModuleHandleW(nullptr); }
 CWnd* GetMainWindow();
 HWND GetMainWindowHandle() noexcept;
 
-// Application command constants referenced by the shim itself (full set near EOF).
-inline constexpr UINT ID_APPLY_NOW = 0x3021;
-
 // -----------------------------------------------------------------------------
-//  Resource strings
+// Resource strings
 // -----------------------------------------------------------------------------
-inline std::wstring LoadResourceString(const UINT id)
-{
-    const wchar_t* resource = nullptr;
-    const int length = LoadStringW(GetAppInstance(), id, reinterpret_cast<LPWSTR>(&resource), 0);
-    return resource != nullptr && length >= 0
-        ? std::wstring(resource, static_cast<std::size_t>(length))
-        : std::wstring();
-}
-
 inline std::wstring LoadResourceString(const UINT id, const WORD language)
 {
     const HINSTANCE instance = GetAppInstance();
@@ -150,7 +138,7 @@ inline std::wstring LoadResourceString(const UINT id, const WORD language)
 }
 
 // -----------------------------------------------------------------------------
-//  Geometry: CSize / CPoint / CRect
+// Geometry: CSize / CPoint / CRect
 // -----------------------------------------------------------------------------
 class CSize final : public SIZE
 {
@@ -170,6 +158,7 @@ public:
     CPoint(const int xx, const int yy) noexcept { x = xx; y = yy; }
     CPoint(const POINT p) noexcept { x = p.x; y = p.y; }
     CPoint(const SIZE s) noexcept { x = s.cx; y = s.cy; }
+    static CPoint FromLParam(const LPARAM value) noexcept { return { GET_X_LPARAM(value), GET_Y_LPARAM(value) }; }
     void Offset(const int dx, const int dy) noexcept { x += dx; y += dy; }
     bool operator==(const CPoint& p) const noexcept { return x == p.x && y == p.y; }
     bool operator==(const POINT& p) const noexcept { return x == p.x && y == p.y; }
@@ -226,18 +215,11 @@ inline CRect GetWorkArea(const HWND window) noexcept
 }
 
 // -----------------------------------------------------------------------------
-//  Message-dispatch infrastructure
+// Message-dispatch infrastructure
 // -----------------------------------------------------------------------------
 class CCmdTarget;
-class CCmdUI;
+class MenuRef;
 class CDC;
-class CMenu;
-class CBitmap;
-class CPen;
-class CBrush;
-class CFont;
-class CRgn;
-class GdiObject;
 
 using MessageResult = std::optional<LRESULT>;
 using RouteInvoker = MessageResult(*)(CCmdTarget& target, UINT message, WPARAM wParam, LPARAM lParam);
@@ -249,26 +231,23 @@ struct RouteEntry
     UINT firstId;
     UINT lastId;
     RouteInvoker invoke;
-    const UINT* registeredMessage;
 };
 
-constexpr bool HasSameRouteKey(const RouteEntry& left, const RouteEntry& right) noexcept
+struct RouteTable
 {
-    return left.message == right.message && left.code == right.code &&
-        left.firstId == right.firstId && left.lastId == right.lastId &&
-        left.registeredMessage == right.registeredMessage;
-}
+    std::span<const RouteEntry> entries;
+    const RouteTable* base;
 
-inline void ValidateRoutes(const std::span<const RouteEntry> entries)
-{
+    RouteTable(std::span<const RouteEntry> routes, const RouteTable* inherited) : entries(routes), base(inherited)
+    {
 #ifndef NDEBUG
-    for (const auto [i, entry] : std::views::enumerate(entries))
-        for (const auto& other : entries.subspan(i + 1))
-            assert(!HasSameRouteKey(entry, other));
-#else
-    (void)entries;
+        for (const auto [i, entry] : std::views::enumerate(entries))
+            for (const auto& other : entries.subspan(i + 1))
+                assert(entry.message != other.message || entry.code != other.code ||
+                    entry.firstId != other.firstId || entry.lastId != other.lastId);
 #endif
-}
+    }
+};
 
 // Command invocation and command-UI update codes.
 inline constexpr int CommandCode = 0;
@@ -276,8 +255,22 @@ inline constexpr int UpdateCode = -1;
 
 constexpr UINT ReflectedId = static_cast<UINT>(-1);   // nID sentinel for reflected handlers
 
+// Menus, toolbar buttons and command invocation share the same availability rules.
+class CCmdUI final
+{
+public:
+    const UINT m_nID;
+    bool enabled = true;
+    std::optional<bool> checked;
+    bool radio = false;
+
+    void Enable(const bool value) { enabled = value; }
+    void SetCheck(const bool value) { checked = value; }
+    void SetRadio(const bool value) { checked = value; radio = true; }
+};
+
 // -----------------------------------------------------------------------------
-//  CCmdTarget — message-dispatch base + command routing
+// CCmdTarget - Message-dispatch base and command routing
 // -----------------------------------------------------------------------------
 class CCmdTarget
 {
@@ -287,10 +280,14 @@ public:
     CCmdTarget& operator=(const CCmdTarget&) = delete;
     virtual ~CCmdTarget() = default;
 
-    virtual std::span<const RouteEntry> GetRoutes() const { return {}; }
-    static std::span<const RouteEntry> GetStaticRoutes() { return {}; }
+    virtual bool RouteCommand(UINT nID, int nCode, CCmdUI* state, bool execute = true);
+    CCmdUI GetCommandState(UINT id);
+    void UpdateMenuCommands(MenuRef menu);
 
-    virtual bool RouteCommand(UINT nID, int nCode, void* pExtra, bool execute = true);
+protected:
+    MessageResult RouteControl(UINT message, UINT code, UINT id, LPARAM data, bool execute = true);
+    static const RouteTable* GetStaticRoutes() { return nullptr; }
+    virtual const RouteTable* GetRoutes() const { return nullptr; }
 };
 
 template<typename Derived, typename Base>
@@ -299,27 +296,19 @@ class MessageTarget : public Base
 public:
     using Base::Base;
 
-    static std::span<const RouteEntry> GetStaticRoutes()
+protected:
+    static const RouteTable* GetStaticRoutes()
     {
-        // Derived entries precede inherited ones so derived handlers take precedence.
-        static const std::vector<RouteEntry> routes = []
-        {
-            const auto entries = Derived::Routes();
-            ValidateRoutes(entries);
-            const auto inherited = Base::GetStaticRoutes();
-            std::vector<RouteEntry> combined(entries.begin(), entries.end());
-            combined.insert(combined.end(), inherited.begin(), inherited.end());
-            return combined;
-        }();
-        return routes;
+        // Refer to the class's static entries and search them before the base class's handlers.
+        static const RouteTable routes{ Derived::Routes(), Base::GetStaticRoutes() };
+        return &routes;
     }
 
-protected:
-    std::span<const RouteEntry> GetRoutes() const override { return GetStaticRoutes(); }
+    const RouteTable* GetRoutes() const override { return GetStaticRoutes(); }
 };
 
 // -----------------------------------------------------------------------------
-//  CCmdUI — command-UI updater
+// Menus
 // -----------------------------------------------------------------------------
 class WindowRef;
 
@@ -347,14 +336,11 @@ public:
     bool Modify(UINT pos, UINT flags, UINT_PTR id, const std::wstring& text) const noexcept { return Modify(pos, flags, id, text.c_str()); }
     bool Remove(UINT pos, UINT flags = MF_BYPOSITION) const noexcept;
     UINT EnableItem(UINT id, UINT flags) const noexcept;
-    UINT CheckItem(UINT id, UINT flags) const noexcept;
     bool SetDefaultItem(UINT item) const noexcept;
     bool GetItemInfo(UINT item, MENUITEMINFOW* info, ItemLookup lookup = ItemLookup::Position) const;
     bool SetItemInfo(UINT item, const MENUITEMINFOW* info, ItemLookup lookup = ItemLookup::Position) const;
     UINT ShowPopup(UINT flags, POINT pt, WindowRef window, LPTPMPARAMS lptpm = nullptr) const;
-    void SetItemEnabled(int item, bool enable, ItemLookup lookup = ItemLookup::Position) const;
-    bool IsItemEnabled(UINT item, ItemLookup lookup = ItemLookup::Position) const noexcept;
-
+    void SetItemEnabled(int position, bool enable) const noexcept;
 };
 
 class CMenu final : public MenuRef
@@ -374,23 +360,8 @@ private:
     explicit CMenu(HMENU menu) noexcept : MenuRef(menu) {}
 };
 
-class CCmdUI
-{
-public:
-    UINT   m_nID = 0;
-    UINT   m_nIndex = 0;
-    MenuRef m_menu;
-    bool   m_bEnableChanged = false;
-
-    virtual void Enable(bool bOn = true);
-    virtual void SetCheck(int nCheck = 1);
-    virtual void SetRadio(bool bOn = true);
-    virtual void SetText(LPCWSTR lpszText);
-    void Update(CCmdTarget* pTarget, bool disableIfUnhandled);
-};
-
 // -----------------------------------------------------------------------------
-//  GDI objects
+// GDI objects
 // -----------------------------------------------------------------------------
 class GdiObject
 {
@@ -504,7 +475,7 @@ public:
 };
 
 // -----------------------------------------------------------------------------
-//  CDC
+// CDC
 // -----------------------------------------------------------------------------
 class CDC
 {
@@ -596,6 +567,7 @@ public:
     }
     bool DrawEdge(const LPRECT rc, const UINT edge, const UINT flags) noexcept { return ::DrawEdge(m_hDC, rc, edge, flags); }
     void DrawFocusRect(const RECT& rc) noexcept { ::DrawFocusRect(m_hDC, &rc); }
+
     // Text
     int DrawText(const LPCWSTR psz, const int n, const LPRECT rc, const UINT fmt) noexcept { return ::DrawTextW(m_hDC, psz, n, rc, fmt); }
     int DrawText(const std::wstring_view text, const LPRECT rc, const UINT fmt) noexcept { return ::DrawTextW(m_hDC, text.data(), static_cast<int>(text.size()), rc, fmt); }
@@ -644,10 +616,11 @@ public:
     GdiObjectSelection(const GdiObjectSelection&) = delete;
     GdiObjectSelection& operator=(const GdiObjectSelection&) = delete;
 
+    explicit operator bool() const noexcept { return m_oldObject && m_oldObject != HGDI_ERROR; }
+
     ~GdiObjectSelection() noexcept
     {
-        if (m_dc != nullptr && m_oldObject != nullptr && m_oldObject != HGDI_ERROR)
-            SelectObject(m_dc, m_oldObject);
+        if (*this) SelectObject(m_dc, m_oldObject);
     }
 
 private:
@@ -671,8 +644,7 @@ private:
     GdiObjectSelection m_selection;
 };
 
-// Sets a DC attribute in the constructor and restores the previous
-// value in the destructor (e.g. SetBkMode, SetTextColor, SetBkColor).
+// Sets a DC attribute on construction and restores the previous value on destruction.
 template <typename V, V (WINAPI* Setter)(HDC, V)>
 class ScopedDcAttribute final
 {
@@ -744,14 +716,16 @@ private:
 };
 
 LRESULT CALLBACK FrameworkWindowProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
-LPCWSTR RegisterWindowClass(UINT classStyle, HCURSOR hCursor = nullptr,
-    HBRUSH hbrBackground = nullptr, HICON hIcon = nullptr);
+bool RegisterWindowClass(LPCWSTR name, UINT style, HBRUSH background = nullptr, HICON icon = nullptr);
 
 inline thread_local MSG g_currentMsg{};
 inline thread_local bool g_waitCursorActive = false;
 
 inline MSG MakeMessageSnapshot(const HWND window, const UINT message, const WPARAM wParam, const LPARAM lParam)
 {
+    // Only mouse moves are relayed as complete messages to a tooltip.
+    if (message != WM_MOUSEMOVE) return { window, message, wParam, lParam };
+
     const DWORD position = GetMessagePos();
     return { window, message, wParam, lParam, static_cast<DWORD>(GetMessageTime()),
         POINT{ GET_X_LPARAM(position), GET_Y_LPARAM(position) } };
@@ -769,17 +743,23 @@ public:
     operator HWND() const noexcept { return m_hWnd; }
     HWND Handle() const noexcept { return m_hWnd; }
 
-    // ---- common operations ----
+    // -------------------------------------------------------------------------
+    // Common operations
+    // -------------------------------------------------------------------------
     bool DestroyWindow() const noexcept
     {
         return m_hWnd ? ::DestroyWindow(m_hWnd) : false;
     }
     bool ShowWindow(const int nCmdShow) const noexcept { return ::ShowWindow(m_hWnd, nCmdShow); }
     bool UpdateWindow() const noexcept { return ::UpdateWindow(m_hWnd); }
-    void Invalidate(const bool bErase = true) const noexcept { ::InvalidateRect(m_hWnd, nullptr, bErase); }
+    void Invalidate(const bool erase = true) const noexcept
+    {
+        // A null handle would invalidate the entire desktop.
+        if (m_hWnd) ::InvalidateRect(m_hWnd, nullptr, erase);
+    }
     bool RedrawWindow(const UINT flags = RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE) const noexcept
     {
-        return ::RedrawWindow(m_hWnd, nullptr, nullptr, flags);
+        return m_hWnd && ::RedrawWindow(m_hWnd, nullptr, nullptr, flags);
     }
 
     bool MoveWindow(const int x, const int y, const int cx, const int cy, const bool bRepaint = true) const noexcept { return ::MoveWindow(m_hWnd, x, y, cx, cy, bRepaint); }
@@ -822,10 +802,10 @@ public:
     WindowRef GetDlgItem(const int nID) const { return WindowRef(::GetDlgItem(m_hWnd, nID)); }
     WindowRef GetWindow(const UINT nCmd) const { return WindowRef(::GetWindow(m_hWnd, nCmd)); }
     WindowRef GetFocus() const { return WindowRef(::GetFocus()); }
-    bool HasFocus() const noexcept { return ::GetFocus() == m_hWnd; }
+    bool HasFocus() const noexcept { return m_hWnd && ::GetFocus() == m_hWnd; }
     WindowRef ChildWindowFromPoint(const POINT pt) const { return WindowRef(::ChildWindowFromPoint(m_hWnd, pt)); }
     WindowRef ChildWindowFromPoint(const POINT pt, const UINT flags) const { return WindowRef(ChildWindowFromPointEx(m_hWnd, pt, flags)); }
-    bool HasCapture() const noexcept { return ::GetCapture() == m_hWnd; }
+    bool HasCapture() const noexcept { return m_hWnd && ::GetCapture() == m_hWnd; }
 
     LRESULT SendMessage(const UINT msg, const WPARAM wParam = 0, const LPARAM lParam = 0) const noexcept { return ::SendMessageW(m_hWnd, msg, wParam, lParam); }
     template <typename T>
@@ -833,7 +813,10 @@ public:
     {
         return SendMessage(msg, wParam, reinterpret_cast<LPARAM>(lParam));
     }
-    bool PostMessage(const UINT msg, const WPARAM wParam = 0, const LPARAM lParam = 0) const noexcept { return ::PostMessageW(m_hWnd, msg, wParam, lParam); }
+    bool PostMessage(const UINT msg, const WPARAM wParam = 0, const LPARAM lParam = 0) const noexcept
+    {
+        return m_hWnd && ::PostMessageW(m_hWnd, msg, wParam, lParam);
+    }
     void SetText(const LPCWSTR psz) const noexcept { SetWindowTextW(m_hWnd, psz); }
     void SetText(const std::wstring& text) const noexcept { SetWindowTextW(m_hWnd, text.c_str()); }
     std::wstring GetText() const

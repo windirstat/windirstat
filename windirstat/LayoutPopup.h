@@ -8,7 +8,9 @@
 
 #include "pch.h"
 
-// CLayoutPopup - 3x4 grid of layout cards, anchored to a toolbar button.
+// -----------------------------------------------------------------------------
+// CLayoutPopup - 3x4 grid of layout cards anchored to a toolbar button
+// -----------------------------------------------------------------------------
 class CLayoutPopup final : public MessageTarget<CLayoutPopup, CWnd>
 {
 public:

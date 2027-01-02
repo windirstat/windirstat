@@ -82,8 +82,7 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
             return false;
         }
 
-        // Visible depth depends on pixel width, so a scrollbar transition must
-        // recompute height for the width that will actually be laid out.
+        // Recompute height for the post-scrollbar width because visible depth depends on pixel width.
         fullHeight = ComputeFlameFullHeight(rect.Width());
 
         // A narrow layout can lose the deep one-pixel branch that made the
@@ -104,8 +103,7 @@ bool CFlameGraphView::PrepareDrawing(CDC* pDC, CRect& rect)
 
     if (const CSize size = rect.Size(); m_size != size)
     {
-        // OnSize normally keeps this synchronized. This fallback also ensures
-        // a cache can never survive an unexpected non-client geometry change.
+        // Fallback sync in case a non-client geometry change bypassed OnSize.
         ClearHover();
         DiscardBase(false);
         m_size = size;
@@ -144,8 +142,7 @@ void CFlameGraphView::RenderViewport(CDC* pDC, CRect clip) const
         const ScopedDcState graphState(pDC);
         pDC->IntersectClipRect(graphClip);
 
-        // Layout coordinates cover the full graph; the cached bitmap contains
-        // only the visible client-sized viewport below the sticky header.
+        // Cache only the visible client viewport below the sticky header in full layout coordinates.
         pDC->SetViewportOrg(0, -m_scrollPos);
         m_flameGraph.Draw(pDC, false);
     }
@@ -170,33 +167,30 @@ void CFlameGraphView::DrawHighlightExtension(CDC* pdc)
 
     const CRect rcClip = pdc->GetClipBox().value_or(client);
 
+    const Highlight highlight(pdc);
     m_flameGraph.VisitItemsIntersecting(rcClip, CPoint(0, -m_scrollPos),
         [&](const CItem* item, const CRect& itemRectangle)
     {
-        if (IsExtensionHighlighted(item))
-        {
-            CRect rc = itemRectangle;
-            RenderHighlightRectangle(pdc, rc);
-        }
+        if (IsExtensionHighlighted(item)) highlight.Draw(itemRectangle);
     });
 }
 
 void CFlameGraphView::DrawHover(CDC* pdc)
 {
-    HighlightSelectedItem(pdc, GetDisplayItem(m_hoverItem), false, true);
+    HighlightSelectedItem(Highlight(pdc, true), GetDisplayItem(m_hoverItem), false);
 }
 
 void CFlameGraphView::DrawSelection(CDC* pdc)
 {
+    const Highlight highlight(pdc);
     const auto items = CWinDirStatModel::Get()->GetSelectedItemsView();
     for (const CItem* item : items)
     {
-        HighlightSelectedItem(pdc, GetDisplayItem(item), items.size() == 1);
+        HighlightSelectedItem(highlight, GetDisplayItem(item), items.size() == 1);
     }
 }
 
-void CFlameGraphView::HighlightSelectedItem(CDC* pdc, const CItem* item, const bool single,
-    const bool hover) const
+void CFlameGraphView::HighlightSelectedItem(const Highlight& highlight, const CItem* item, const bool single) const
 {
     const auto* entry = m_flameGraph.FindLayoutEntry(item);
     if (!entry) return;
@@ -219,9 +213,9 @@ void CFlameGraphView::HighlightSelectedItem(CDC* pdc, const CItem* item, const b
     CRect visible;
     if (rc.IsEmpty() || !visible.Intersect(rc, clip)) return;
 
-    const ScopedDcState dcState(pdc);
-    pdc->IntersectClipRect(visible);
-    RenderHighlightRectangle(pdc, rc, hover);
+    const ScopedDcState dcState(highlight.dc);
+    highlight.dc->IntersectClipRect(visible);
+    highlight.Draw(rc);
 }
 
 CItem* CFlameGraphView::FindItemAtPoint(CPoint point)
@@ -287,8 +281,7 @@ void CFlameGraphView::SetScrollPosition(const int position)
     const int newPosition = std::clamp(position, 0, maxScroll);
     if (newPosition == m_scrollPos) return;
 
-    // The status-pane item beneath the cursor becomes stale when the logical
-    // viewport moves, so clear it before updating the scroll position.
+    // Clear the cursor's status item before scrolling invalidates it.
     ClearHover();
     CancelZoomTransition();
     const int oldPosition = std::exchange(m_scrollPos, newPosition);

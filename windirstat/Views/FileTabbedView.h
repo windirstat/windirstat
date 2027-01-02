@@ -8,7 +8,6 @@
 
 #include "pch.h"
 #include "WinDirStatPane.h"
-#include "FileTreeView.h"
 
 enum class FileTab { Tree, Largest, Duplicates, Search, Watcher, Permissions, StorageAnalytics };
 

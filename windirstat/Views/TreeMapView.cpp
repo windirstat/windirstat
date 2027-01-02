@@ -80,43 +80,48 @@ void CTreeMapView::DrawHighlightExtension(CDC* pdc)
 {
     CWaitCursor wc;
 
-    const CPoint offset = CWinDirStatModel::Get()->IsZoomed() ? CPoint(ZoomFrameWidth, ZoomFrameWidth) : CPoint();
-    for (const CTreeMap::VisibleItem& visible : m_treeMap.GetVisibleItems())
+    const Highlight highlight(pdc);
+    const CRect clip = pdc->GetClipBox().value_or(GetClientRect()) - m_layoutOrigin;
+    m_treeMap.VisitTiles(clip, [&](const CTreeMap::VisibleItem& tile)
     {
-        if (IsExtensionHighlighted(visible.item))
-            RenderHighlightRectangle(pdc, visible.rectangle + offset);
-    }
+        if (IsExtensionHighlighted(tile.item)) highlight.Draw(tile.rectangle + m_layoutOrigin);
+    });
 }
 
 void CTreeMapView::DrawHover(CDC* pdc)
 {
-    HighlightSelectedItem(pdc, GetDisplayItem(m_hoverItem), false, true);
+    HighlightSelectedItem(Highlight(pdc, true), GetDisplayItem(m_hoverItem), false);
+}
+
+void CTreeMapView::InvalidateHover(const CItem* previous)
+{
+    // Repair the previous outline and draw the new one without repainting the full graph.
+    for (const CItem* item : { previous, m_hoverItem })
+    {
+        if (item == nullptr) continue;
+        const CRect rect = GetTransitionRect(GetDisplayItem(item));
+        if (!rect.IsEmpty()) ::InvalidateRect(Handle(), &rect, FALSE);
+    }
 }
 
 void CTreeMapView::DrawSelection(CDC* pdc)
 {
+    const Highlight highlight(pdc);
     auto* model = CWinDirStatModel::Get();
     const CItem* zoom = model->GetZoomItem();
     const auto selectedItems = model->GetSelectedItemsView();
     for (const CItem* item : selectedItems)
     {
         // Only highlight descendants of the current zoom root.
-        if (zoom->IsAncestorOf(item)) HighlightSelectedItem(pdc, GetDisplayItem(item), selectedItems.size() == 1);
+        if (zoom->IsAncestorOf(item)) HighlightSelectedItem(highlight, GetDisplayItem(item), selectedItems.size() == 1);
     }
 }
 
 // Expand a single selection around its tile. Multiple selections stay inside their tiles.
-void CTreeMapView::HighlightSelectedItem(CDC* pdc, const CItem* item, const bool single,
-    const bool hover) const
+void CTreeMapView::HighlightSelectedItem(const Highlight& highlight, const CItem* item, const bool single) const
 {
-    CRect rc;
-    if (!m_treeMap.TryGetItemRectangle(item, rc)) return;
-
-    // Offset the display rectangle if zoomed
-    if (CWinDirStatModel::Get()->IsZoomed())
-    {
-        rc.Offset(ZoomFrameWidth, ZoomFrameWidth);
-    }
+    CRect rc = GetTransitionRect(item);
+    if (rc.IsEmpty()) return;
 
     if (single)
     {
@@ -133,7 +138,7 @@ void CTreeMapView::HighlightSelectedItem(CDC* pdc, const CItem* item, const bool
         if (rc.bottom < rcClient.bottom) rc.bottom++;
     }
 
-    RenderHighlightRectangle(pdc, rc, hover);
+    highlight.Draw(rc);
 }
 
 CItem* CTreeMapView::FindItemAtPoint(CPoint point)

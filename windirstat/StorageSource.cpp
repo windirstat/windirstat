@@ -9,10 +9,6 @@
 #include "RemoteStorage.h"
 #include <wincred.h>
 
-#ifdef NDEBUG
-#pragma optimize("s", on)
-#endif
-
 _Use_decl_annotations_
 void RemoteCheck(const bool success, const DWORD error)
 {
@@ -69,6 +65,7 @@ std::wstring RemoteDecode(const std::wstring_view value)
         if (c >= 'A' && c <= 'F') return c - 'A' + 10;
         return -1;
     };
+
     // An escape consumes three bytes and emits one, so the write cursor never overtakes the read cursor.
     std::string bytes = RemoteUtf8(value);
     size_t written = 0;
@@ -203,10 +200,11 @@ std::optional<RemoteTarget> StorageSource::Parse(const std::wstring_view path)
             !std::ranges::all_of(target.bucket,
             [&](wchar_t c) { return isLowerOrDigit(c) || c == L'-' || (!azure && c == L'.'); }))) return {};
         if (slash != address.npos) target.prefix = RemoteDecode(address.substr(slash + 1));
+
         // S3 counts UTF-8 bytes. Azure checks the wide name length.
         const size_t prefixLength = azure ? target.prefix.size() : RemoteUtf8(target.prefix).size();
         if (prefixLength > 1024) return {};
-        for (const auto& part : std::views::split(options.substr(1), L'&'))
+        for (const auto part : std::views::split(options.substr(1), L'&'))
         {
             const std::wstring_view field(part);
             const auto equal = field.find(L'=');
@@ -243,6 +241,7 @@ std::wstring StorageSource::ItemPath(const CItem* item)
     for (const auto* part : parts | std::views::reverse)
     {
         result += part->GetNameView();
+
         // Each stored component is already escaped. Only directory boundaries need a literal slash.
         if (part->IsTypeOrFlag(IT_DIRECTORY)) result += L'/';
     }
@@ -265,7 +264,7 @@ RemoteCredentials StorageSource::GetCredentials(const RemoteTarget& target)
 {
     // Credentials are scoped to a connection and never form part of an item URI.
     const auto name = RemoteCredentialName(target);
-    std::lock_guard guard(remoteCredentialsMutex);
+    std::scoped_lock guard(remoteCredentialsMutex);
     if (const auto found = remoteCredentials.find(name); found != remoteCredentials.end()) return found->second;
     SmartPointer credential(CredFree, PCREDENTIALW{});
     if (!CredRead(name.c_str(), CRED_TYPE_GENERIC, 0, &credential)) return {};
@@ -313,7 +312,7 @@ DWORD StorageSource::SetCredentials(const RemoteTarget& target, const RemoteCred
         credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
         if (!CredWrite(&credential, 0)) return GetLastError();
     }
-    std::lock_guard guard(remoteCredentialsMutex);
+    std::scoped_lock guard(remoteCredentialsMutex);
     remoteCredentials.insert_or_assign(std::move(name), credentials);
     return ERROR_SUCCESS;
 }
@@ -325,7 +324,7 @@ void StorageSource::ForgetCredentials(const RemoteTarget& target, const std::spa
     for (const auto& path : retained)
         if (auto other = Parse(path); other && RemoteCredentialName(std::move(*other)) == name) return;
     CredDelete(name.c_str(), CRED_TYPE_GENERIC, 0);
-    std::lock_guard guard(remoteCredentialsMutex);
+    std::scoped_lock guard(remoteCredentialsMutex);
     remoteCredentials.erase(name);
 }
 

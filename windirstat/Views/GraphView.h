@@ -9,9 +9,9 @@
 #include "pch.h"
 #include "WinDirStatPane.h"
 
-// Shared window, interaction, and bitmap-cache lifecycle for the disk-usage
-// visualizations. Derived classes supply only their renderer-specific drawing
-// and geometry operations.
+// -----------------------------------------------------------------------------
+// CGraphView - Shared window and cache base for disk-usage views
+// -----------------------------------------------------------------------------
 class CGraphView : public MessageTarget<CGraphView, CWinDirStatPane>
 {
 public:
@@ -28,14 +28,13 @@ public:
     HoverInfo GetHoverInfo() const final;
 
 protected:
-    bool PreCreateWindow(CREATESTRUCT& cs) final;
     void OnUpdate(CWnd* sender, MODEL_CHANGE change, CItem* item) override;
     void OnDraw(CDC* pDC) final;
 
-    virtual const wchar_t* GetWindowClassName() const = 0;
     virtual void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) = 0;
     virtual bool CreateRenderBitmap(CDC* pDC, CSize size);
     virtual bool PrepareDrawing(CDC* pDC, CRect& rect);
+
     // Draws the graph, and again without text into previewDc, if any
     virtual void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) = 0;
     virtual void DrawSelection(CDC* pDC) = 0;
@@ -51,13 +50,16 @@ protected:
     virtual void OnInputStateReset() {}
     virtual void OnRenderCacheTrimmed() {}
     virtual bool UpdateHoverDetails(const CItem* item, bool itemChanged);
+    virtual void InvalidateHover(const CItem* /*previous*/) { Invalidate(false); }
     virtual bool CanReuseVisualizationLayout(MODEL_CHANGE /*change*/) const
     {
         return false;
     }
+
     // Area of an item in the current layout, empty when it is not drawn
     virtual CRect GetTransitionRect(const CItem* /*item*/) const { return {}; }
-    // Whether children are drawn below their folder rather than inside it. If so, the preview starts at the folder.
+
+    // True when children appear below their folder instead of inside it (so previews start at the folder).
     virtual bool StacksChildren() const { return false; }
     virtual void OnVisualizationChanged(MODEL_CHANGE change, const CItem* previousZoom);
     virtual void DrillDown(CItem* item);
@@ -82,7 +84,22 @@ protected:
     void ClearHover();
     static bool IsExtensionHighlighted(const CItem* item);
     static const CItem* GetDisplayItem(const CItem* item);
-    static void RenderHighlightRectangle(CDC* pDC, CRect rect, bool hover = false);
+
+    // Share DPI and contrast calculations across the rectangles in one overlay.
+    class Highlight
+    {
+    public:
+        explicit Highlight(CDC* target, bool hover = false);
+        void Draw(CRect rect) const;
+
+        CDC* const dc;
+
+    private:
+        int m_scale;
+        bool m_hover;
+        COLORREF m_color;
+        COLORREF m_outer;
+    };
 
 private:
     void PaintEmptyView(CDC* pDC);
@@ -106,8 +123,7 @@ protected:
     CSize m_dimmedSize{ 0, 0 };
     CBitmap m_dimmed;
 
-    // Graph shown before a zoom, the new graph without text, and the areas of the zoomed folder and the highlight
-    // in both. The text appears after the folder has moved.
+    // Pre-zoom and textless target graphs plus their folder/highlight rects; text appears after moving.
     static constexpr UINT_PTR ZoomTimerId = 1;
     static constexpr int ZoomTextLength = 100;
     CBitmap m_zoomBitmap;

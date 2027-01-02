@@ -9,9 +9,9 @@
 #include "pch.h"
 #include "WinDirStatPane.h"
 
-//
-// CCenteredEdit. Custom edit control that vertically centers its text.
-//
+// -----------------------------------------------------------------------------
+// CCenteredEdit - Edit control with vertically centered text
+// -----------------------------------------------------------------------------
 class CCenteredEdit final : public MessageTarget<CCenteredEdit, CEdit>
 {
 public:
@@ -25,9 +25,9 @@ public:
 
 };
 
-//
-// CStorageAnalyticsView. Shows storage tier analytics and cloud cost estimations.
-//
+// -----------------------------------------------------------------------------
+// CStorageAnalyticsView - Storage tier analytics and cloud cost pane
+// -----------------------------------------------------------------------------
 class CStorageAnalyticsView final : public MessageTarget<CStorageAnalyticsView, CWinDirStatPane>
 {
 public:

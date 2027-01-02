@@ -17,8 +17,8 @@
 template<LCTYPE Type>
 static wchar_t GetLocaleSeparator() noexcept
 {
-    static thread_local LCID cachedLocale = static_cast<LCID>(-1);
-    static thread_local wchar_t separator{};
+    thread_local LCID cachedLocale = static_cast<LCID>(-1);
+    thread_local wchar_t separator{};
     const LCID locale = COptions::GetLocaleForFormatting();
     if (locale != cachedLocale)
     {
@@ -76,6 +76,7 @@ std::wstring FormatBytes(const ULONGLONG n) noexcept
 std::wstring FormatSizeSuffixes(const ULONGLONG n) noexcept
 {
     using namespace wds;
+
     // Promote to MiB, GiB or TiB half a smaller unit below the boundary.
     static constexpr struct {
         ULONGLONG bytes;
@@ -112,9 +113,9 @@ std::wstring FormatDouble(const double d) noexcept
 
 std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
 {
-    SYSTEMTIME st;
-    FILETIME ft;
-    if (FileTimeToLocalFileTime(&t, &ft) == 0 || FileTimeToSystemTime(&ft, &st) == 0)
+    // Convert with the UTC offset of the date itself. FileTimeToLocalFileTime always applies today's offset.
+    SYSTEMTIME utc, st;
+    if (FileTimeToSystemTime(&t, &utc) == 0 || SystemTimeToTzSpecificLocalTime(nullptr, &utc, &st) == 0)
     {
         return {};
     }
@@ -159,6 +160,13 @@ std::wstring FormatFileTime(const FILETIME& t, const bool seconds) noexcept
         }
     }
     const wchar_t* format = timeFormat.empty() ? nullptr : timeFormat.c_str();
+
+    // Most localized times fit on the stack, including the terminator.
+    std::array<WCHAR, 64> clock;
+    if (GetTimeFormat(lcid, timeFlags, &st, format, clock.data(), std::ssize(clock)) > 0)
+        return std::wstring(date.data(), dateSize - 1) + L"  " + clock.data();
+
+    // Custom formats may need a larger buffer.
     std::wstring time(GetTimeFormat(lcid, timeFlags, &st, format, nullptr, 0), L'\0');
     if (time.empty() || GetTimeFormat(lcid, timeFlags, &st, format, time.data(), static_cast<int>(time.size())) == 0)
     {
@@ -370,7 +378,7 @@ std::wstring QuoteArgument(const std::wstring_view argument)
 std::vector<std::wstring> SplitString(const std::wstring_view text, const WCHAR delim, const bool trim)
 {
     std::vector<std::wstring> selections;
-    for (const auto& part : std::views::split(text, delim))
+    for (const auto part : std::views::split(text, delim))
     {
         auto& selection = selections.emplace_back(std::from_range, part);
         if (trim) TrimString(selection);
@@ -406,6 +414,7 @@ std::vector<std::wstring> NormalizeScanPaths(const std::wstring& pathSpec)
         if (!isMtp)
         {
             if (path.back() == L':') path += L'\\';
+
             // Preserve literal trailing dots and spaces instead of resolving a different folder.
             if (!path.starts_with(LR"(\\?\)"))
             {
@@ -568,7 +577,7 @@ std::wstring GetLocalizedMenuText(const std::wstring_view textId, const std::wst
 {
     static const std::wregex decorations(LR"(\s*\(&[^&]\)(?=\.{3}|…|\t|$)|\t.*$|&(&?))",
         std::regex_constants::optimize);
-    std::wstring text = std::regex_replace(Localization::Lookup(textId), decorations, L"$1");
+    std::wstring text = ReplaceRegex(Localization::Lookup(textId), decorations, L"$1");
     if (detail.empty()) return text;
     return std::format(L"{} ({})", text, detail);
 }
@@ -608,8 +617,7 @@ CComPtr<IShellItemArray> CreateShellItemArray(const std::vector<CItem*>& items, 
     pidlHolders.reserve(items.size());
     pidls.reserve(items.size());
 
-    // Share one parent binding across consecutive sibling files. Parse folders in full to preserve
-    // the shell identity of known folders.
+    // Share one parent binding across consecutive sibling files; parse folders in full for shell identity.
     const CItem* boundParent = nullptr;
     SmartPointer<LPITEMIDLIST, decltype(&CoTaskMemFree)> parentPidl(CoTaskMemFree);
     CComPtr<IShellFolder> folder;
@@ -718,8 +726,7 @@ HRESULT PerformFileOperation(IFileOperation* operation, const DWORD flags, const
                 const std::wstring target = Finder::MakeLongPathCompatible(path.m_pData);
                 auto [first, last] = m_files->equal_range(MakeLower(target));
 
-                // The shell can shorten deep descendants to 8.3 paths. Expand only for the lookup and
-                // still verify the identity of the path the shell is about to delete.
+                // Expand 8.3 descendant paths only for lookup while still verifying the path being deleted.
                 std::wstring expanded;
                 if (first == last && target.contains(L'~'))
                 {
@@ -832,8 +839,7 @@ std::wstring GetTextResource(const UINT id)
         static_cast<const BYTE*>(LockResource(LoadResource(nullptr, resource))) : nullptr;
     if (data == nullptr) return {};
 
-    // FDI callbacks take no context and FDI opens the cabinet more than once, so
-    // per-thread state holds the cabinet, a read position per handle, and the output
+    // FDI callbacks have no context and open the cabinet repeatedly, so hold state per thread.
     thread_local std::span<const BYTE> cabinet;
     thread_local std::vector<size_t> positions;
     thread_local std::string output;

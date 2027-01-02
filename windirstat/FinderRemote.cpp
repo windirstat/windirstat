@@ -11,10 +11,6 @@
 #include <winhttp.h>
 #include <xmllite.h>
 
-#ifdef NDEBUG
-#pragma optimize("s", on)
-#endif
-
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "xmllite.lib")
 
@@ -99,7 +95,7 @@ public:
 
     HINTERNET Connect(const URL_COMPONENTS& url)
     {
-        std::lock_guard guard(m_mutex);
+        std::scoped_lock guard(m_mutex);
         if (m_connection != nullptr) return m_connection;
 
         // Follow the user's proxy configuration and current TLS versions wherever the system offers them.
@@ -141,7 +137,7 @@ struct RemoteResponse
     std::wstring errorCode, contentType;
 };
 
-static std::wstring RemoteErrorBody(const std::string_view body);
+static std::wstring RemoteErrorBody(std::string_view body);
 
 static RemoteResponse RemoteRequest(StorageSource& source, const std::wstring& endpoint, const std::wstring& resource,
     const wchar_t* method, const std::wstring& headers, const std::string& payload,
@@ -496,7 +492,7 @@ static std::wstring RemoteEncodePath(const std::wstring_view path)
     std::string encoded;
     encoded.reserve(path.size());
     bool first = true;
-    for (const auto& part : std::views::split(path, L'/'))
+    for (const auto part : std::views::split(path, L'/'))
     {
         if (!first) encoded += '/';
         first = false;
@@ -567,7 +563,7 @@ static RemoteAzureSpec RemoteAzureAuthorize(StorageSource& source, const RemoteT
     if (const auto sas = RemoteSasToken(secret); !sas.empty())
     {
         std::set<std::wstring> fields;
-        for (const auto& part : std::views::split(sas, L'&'))
+        for (const auto part : std::views::split(sas, L'&'))
         {
             const std::wstring_view field(part);
             const auto equal = field.find(L'=');
@@ -650,6 +646,7 @@ FinderRemote::Page FinderRemote::ReadAzurePage(const bool recursive, const bool 
             if (!entry.directory) entry.size = RemoteSize(properties->Child(L"Content-Length"));
             entry.modified = RemoteTime(properties->Child(L"Last-Modified"));
         }
+
         // A recursive probe accepts only the selected concrete directory.
         if (recursive && probe && (!entry.directory || entry.key != prefix)) continue;
         if (!recursive && entry.directory)
@@ -856,7 +853,7 @@ bool FinderRemote::PrepareRefresh(std::vector<CItem*>& items, std::unordered_set
             }
         }
     }).ShowModal();
-    if (result == IDCANCEL) return false;
+    if (result != IDOK) return false;
 
     // Prune the highest vanished prefix and clear its old contribution before workers publish new timestamps.
     for (auto*& item : items) if (remote(item))
@@ -1028,7 +1025,7 @@ static bool RemoteAzureDeleteBatch(StorageSource& source, const RemoteTarget& ta
     if (const auto sas = RemoteSasToken(source.credentials.secret); !sas.empty())
     {
         bool writable = false;
-        for (const auto& part : std::views::split(sas, L'&'))
+        for (const auto part : std::views::split(sas, L'&'))
         {
             const std::wstring_view field(part);
             if (field.starts_with(L"sp=")) writable = RemoteDecode(field.substr(3)).contains(L'w');
@@ -1193,6 +1190,7 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
                     catch (const RemoteFailure& failure) { if (!failure.missing) throw; }
                     return std::nullopt;
                 };
+
                 // A server may weaken the tag of a version changed within the last second. Once that second passes,
                 // the strong form of the tag names the same version, which a deletion can then require exactly.
                 const auto settle = [&]
@@ -1233,6 +1231,7 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
                             if (status < 200 || status >= 300) RemoteStatus(status, 204);
                         }
                     }
+
                     // A failed precondition means the entry changed after its listing, so it stays
                     else if (response.status != 200 && response.status != 404 && response.status != 412)
                         RemoteStatus(response, 204);
@@ -1301,7 +1300,7 @@ RemoteDeleteResult FinderRemote::Delete(const std::span<CItem* const> items,
                 continue;
             }
 
-            // Decode only the current batch. Never retry an ambiguous destructive response.
+            // Delete only the current batch. Never retry an ambiguous destructive response.
             const auto limit = group.target.protocol == RemoteProtocol::S3 ? 1000 : 256;
             for (const auto chunk : group.files | std::views::chunk(limit))
             {

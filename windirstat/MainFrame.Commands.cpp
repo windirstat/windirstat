@@ -5,7 +5,6 @@
 // Distributed WITHOUT ANY WARRANTY; see LICENSE.md for details.
 
 #include "pch.h"
-#include "FinderRemote.h"
 #include "Filtering.h"
 #include "TreeMap.h"
 #include "VisualizationPane.h"
@@ -14,9 +13,10 @@
 #include "DrawTextCache.h"
 #include "ExtensionView.h"
 #include "ProgressDlg.h"
+#include "PageShared.h"
 #include "RecoveryDlg.h"
 
-static const int UdcMenuTag = 0;
+static constexpr int UdcMenuTag = 0;
 
 void CMainFrame::OnToolsRecovery()
 {
@@ -28,9 +28,10 @@ void CMainFrame::OnUpdateToolsRecovery(CCmdUI* pCmdUI) const
     pCmdUI->Enable(IsElevationActive());
 }
 
-void CMainFrame::OnInitMenuPopup(MenuRef pPopupMenu, const UINT nIndex, const bool bSysMenu)
+void CMainFrame::OnInitMenuPopup(MenuRef pPopupMenu, UINT, const bool bSysMenu)
 {
-    CFrameWnd::OnInitMenuPopup(pPopupMenu, nIndex, bSysMenu);
+    if (bSysMenu || !pPopupMenu) return;
+    UpdateMenuCommands(pPopupMenu);
 
     if (const auto [explorerMenu, explorerMenuPos] = LocateNamedMenu(pPopupMenu,
         Localization::Lookup(IDS_MENU_EXPLORER_MENU), false); explorerMenu != nullptr)
@@ -42,7 +43,7 @@ void CMainFrame::OnInitMenuPopup(MenuRef pPopupMenu, const UINT nIndex, const bo
                 Localization::Lookup(IDS_PROGRESS).c_str());
         }
 
-        pPopupMenu.SetItemEnabled(explorerMenuPos, true);
+        pPopupMenu.SetItemEnabled(explorerMenuPos, !CWinDirStatModel::Get()->IsDeleting());
     }
 
     // If the menu being opened is a placeholder, populate it
@@ -108,7 +109,7 @@ void CMainFrame::UpdateCleanupMenu(MenuRef menu, const bool triggerAsync)
             result[0] = bin.i64NumItems;
             result[1] = bin.i64Size;
         }
-        QueryShadowCopies(result[2], result[3]);
+        std::tie(result[2], result[3]) = QueryShadowCopies();
         return result;
     });
     m_cleanupQuery = query.get_future();
@@ -136,28 +137,19 @@ std::pair<MenuRef,int> CMainFrame::LocateNamedMenu(MenuRef menu, const std::wstr
     return { subMenu, subMenuPos };
 }
 
-void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader) const
+void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader)
 {
-    CWinDirStatModel* model = CWinDirStatModel::Get();
-    const auto& items = model->GetAllSelected();
-    const bool scanReady = model->IsScanSettled();
-
     // locate compress menu
     auto [compressMenu, compressMenuPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_COMPRESS_MENU), false);
     if (compressMenu && compressMenuPos >= 0)
     {
-        // Check if any submenu items are enabled
-        const int menuItemCount = compressMenu.GetItemCount();
-        const bool anyEnabled = std::ranges::any_of(std::views::iota(0, menuItemCount), [&](const int i)
+        // Only the parent needs updating until the compression submenu opens.
+        bool anyEnabled = false;
+        for (int i = 0; i < compressMenu.GetItemCount() && !anyEnabled; ++i)
         {
-            CCmdUI state;
-            state.m_nIndex = i;
-            state.m_nID = compressMenu.GetItemId(i);
-            state.m_menu = compressMenu;
-            state.Update(const_cast<CMainFrame*>(this), false);
-            return compressMenu.IsItemEnabled(i);
-        });
-
+            const UINT id = compressMenu.GetItemId(i);
+            if (id != 0 && id != static_cast<UINT>(-1)) anyEnabled = GetCommandState(id).enabled;
+        }
         menu.SetItemEnabled(compressMenuPos, anyEnabled);
     }
 
@@ -177,26 +169,25 @@ void CMainFrame::UpdateDynamicMenuItems(MenuRef menu, MenuRef menuHeader) const
         .dwMenuData = reinterpret_cast<ULONG_PTR>(&UdcMenuTag) };
     ::SetMenuInfo(customMenu.Handle(), &customMenuInfo);
 
-    for (auto&& [iCurrent, udc] : std::views::enumerate(COptions::UserDefinedCleanups))
+    auto* model = CWinDirStatModel::Get();
+    bool anyCleanup = false;
+    for (const auto [iCurrent, udc] : std::views::enumerate(COptions::UserDefinedCleanups))
     {
         if (!udc.Enabled) continue;
 
-        const std::wstring string = iCurrent < USERDEFINEDCLEANUPACCELERATORCOUNT ?
+        const std::wstring string = std::cmp_less(iCurrent, USERDEFINEDCLEANUPACCELERATORCOUNT) ?
             Localization::Format(IDS_UDCsCTRLd, udc.Title.Obj(), iCurrent) : udc.Title.Obj();
 
-        const bool udcValid = scanReady && GetLogicalFocus() == LF_FILETREE && !items.empty() &&
-            std::ranges::all_of(items,
-                [&](const auto& item) { return model->UserDefinedCleanupWorksForItem(&udc, item); });
-
+        const bool enabled = model->CanRunUserDefinedCleanup(iCurrent);
+        anyCleanup |= enabled;
         const int position = customMenu.GetItemCount();
         customMenu.Append(MF_STRING, 0, string);
         MENUITEMINFOW itemInfo{ .cbSize = sizeof(itemInfo), .fMask = MIIM_DATA, .dwItemData = static_cast<ULONG_PTR>(iCurrent) };
         customMenu.SetItemInfo(position, &itemInfo);
-        customMenu.SetItemEnabled(position, udcValid);
+        customMenu.SetItemEnabled(position, enabled);
     }
 
-    // conditionally disable menu if empty
-    menu.SetItemEnabled(customMenuPos, customMenu.GetItemCount() > 0 && scanReady);
+    menu.SetItemEnabled(customMenuPos, anyCleanup);
 }
 
 LRESULT CMainFrame::OnMenuCommand(const WPARAM position, const LPARAM menuHandle)
@@ -225,9 +216,7 @@ void CMainFrame::OnAdvancedShadowCopy(const UINT nID)
     {
         success = CreateShadowCopy(drive);
     });
-    dlg.ShowModal();
-
-    if (!success)
+    if (dlg.ShowModal() == IDOK && !success)
     {
         const std::wstring msg = Localization::Format(IDS_SHADOW_COPY_FAILED, GetDrive(drive));
         ShowMessageBox(*this, msg, wds::strWinDirStat, MB_ICONERROR | MB_OK);
@@ -248,8 +237,7 @@ void CMainFrame::OnAdvancedChkdsk(const UINT nID)
 
 void CMainFrame::UpdateToolsMenu(MenuRef menu) const
 {
-    // menu is the Tools popup menu itself
-    // Find each operation submenu and populate with drives
+    // Populate each operation submenu of the Tools popup with available drives.
     auto [shadowCopyMenu, shadowCopyPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_SHADOW_COPY), true);
     auto [defragMenu, defragPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_DEFRAGMENT), true);
     auto [chkdskMenu, chkdskPos] = LocateNamedMenu(menu, Localization::Lookup(IDS_MENU_CHKDSK), true);
@@ -388,9 +376,10 @@ void CMainFrame::UpdatePaneText()
     LayoutProgress();
 }
 
-void CMainFrame::OnSize(const UINT nType, const int cx, const int cy)
+void CMainFrame::OnSize(UINT, int, int)
 {
-    CFrameWnd::OnSize(nType, cx, cy);
+    UpdateLayout();
+    CallDefaultHandler();
     LayoutProgress();
     LayoutWatcherFilter();
 }
@@ -465,8 +454,7 @@ GraphPane CMainFrame::GetGraphPaneType() const
 
 void CMainFrame::SelectGraphPane(const GraphPane pane)
 {
-    // Accelerators still dispatch WM_COMMAND while the corresponding menu
-    // item is disabled. Do not switch away from the pane suspended for a scan.
+    // Accelerators still fire for disabled menu items; do not leave a pane suspended for a scan.
     if (CWinDirStatModel::Get()->IsScanRunning()) return;
     if (GetGraphPaneType() == pane && IsVisualizationShown()) return;
 
@@ -650,8 +638,33 @@ static void PaintWatcherAutoScroll(Gdiplus::Graphics& g, const bool enabled)
     }
 }
 
+void CMainFrame::OnToggleViewBar(const UINT id)
+{
+    const WindowRef bar = id == ID_VIEW_TOOLBAR ? WindowRef(&m_wndToolBar) : WindowRef(&m_wndStatusBar);
+    bar.ShowWindow((bar.GetStyle() & WS_VISIBLE) ? SW_HIDE : SW_SHOW);
+    UpdateLayout();
+    LayoutProgress();
+    LayoutWatcherFilter();
+}
+
+void CMainFrame::OnUpdateViewBarMenu(CCmdUI* state) const
+{
+    const auto style = state->m_nID == ID_VIEW_TOOLBAR ? m_wndToolBar.GetStyle() : m_wndStatusBar.GetStyle();
+    state->SetCheck((style & WS_VISIBLE) != 0);
+}
+
+void CMainFrame::UpdateToolBarLayout()
+{
+    m_wndToolBar.UpdateLayout();
+    UpdateLayout();
+    UpdateToolBarCommands();
+    m_wndToolBar.RedrawWindow(RDW_INVALIDATE | RDW_UPDATENOW);
+    LayoutWatcherFilter();
+}
+
 void CMainFrame::RebuildToolBar(const bool rebuildButtons)
 {
+    constexpr UINT ID_SEPARATOR = 0;
     constexpr int baseImageSize = 20;
     const int imageSize = ScaleForToolBarDpi(baseImageSize, m_wndToolBar);
     const SIZE buttonSize
@@ -660,7 +673,7 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
         ScaleForToolBarDpi(m_defaultButtonSize.cy, m_wndToolBar)
     };
 
-    if (CDirStatApp::Get()->m_pMainWnd == nullptr) return;
+    if (!m_wndToolBar.Handle()) return;
     m_wndToolBar.SetFont(GetAppFont(m_wndToolBar));
     m_watcherFilter.SetFont(GetAppFont(m_wndToolBar));
     const auto toolTip = reinterpret_cast<HWND>(m_wndToolBar.SendNativeMessage(TB_GETTOOLTIPS));
@@ -668,16 +681,12 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
     if (!rebuildButtons)
     {
         m_wndToolBar.SetButtonSize(buttonSize);
-        m_wndToolBar.UpdateLayout();
-        LayoutWatcherFilter();
+        UpdateToolBarLayout();
         return;
     }
 
-    // Remove all existing buttons
-    m_wndToolBar.ClearButtons();
-
-    // Resize buttons and images to match the selected toolbar size
-    m_wndToolBar.SetMetrics(buttonSize, imageSize);
+    // Resize buttons and images to match the selected toolbar size.
+    m_wndToolBar.ResetButtons(buttonSize, imageSize);
 
     using Painter = std::function<void(Gdiplus::Graphics&)>;
     static const auto toolbarButtons = std::to_array<std::tuple<UINT, std::wstring_view, Painter>>({
@@ -727,7 +736,7 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
 
         if (id == ID_WATCHER_LABEL)
         {
-            m_wndToolBar.AddButton(CToolBarButton(id, Localization::Lookup(text) + L":"));
+            m_wndToolBar.AddButton(id, I_IMAGENONE, Localization::Lookup(text) + L":");
             continue;
         }
 
@@ -748,16 +757,14 @@ void CMainFrame::RebuildToolBar(const bool rebuildButtons)
             index = m_wndToolBar.AddImage(bitmap);
         }
 
-        m_wndToolBar.AddButton(CToolBarButton(id, index,
-            text.empty() ? std::wstring{} : Localization::Lookup(text)));
+        m_wndToolBar.AddButton(id, index, Localization::Lookup(text));
     }
 
     // The watcher buttons are contextual and only shown while its tab is active
     SetWatcherToolBarButtons(m_fileTabbedView != nullptr &&
         m_fileTabbedView->IsActive(FileTab::Watcher), false);
 
-    m_wndToolBar.UpdateLayout();
-    LayoutWatcherFilter();
+    UpdateToolBarLayout();
 }
 
 void CMainFrame::SetWatcherToolBarButtons(const bool visible, const bool updateLayout)
@@ -772,10 +779,8 @@ void CMainFrame::SetWatcherToolBarButtons(const bool visible, const bool updateL
     for (const int index : std::views::iota(labelIndex - 1, labelIndex + 5))
         changed |= m_wndToolBar.SetButtonVisible(index, visible);
 
-    // Recompute button locations and repaint; a size-only adjustment does
-    // not refresh the layout when the docked toolbar extents are unchanged
-    if (changed && updateLayout) m_wndToolBar.UpdateLayout();
-    LayoutWatcherFilter();
+    // Recompute button locations and repaint even when docked toolbar extents stay unchanged.
+    if (changed && updateLayout) UpdateToolBarLayout();
 }
 
 void CMainFrame::LayoutWatcherFilter()
@@ -789,7 +794,7 @@ void CMainFrame::LayoutWatcherFilter()
     rect.Deflate(ScaleForToolBarDpi(4, m_wndToolBar), ScaleForToolBarDpi(2, m_wndToolBar));
     rect.left = button.right + ScaleForToolBarDpi(6, m_wndToolBar);
     rect.right = std::min<LONG>(rect.right, rect.left + ScaleForToolBarDpi(220, m_wndToolBar));
-    const bool visible = active && hasButton && rect.Height() > 0 &&
+    const bool visible = (m_wndToolBar.GetStyle() & WS_VISIBLE) && active && hasButton && rect.Height() > 0 &&
         rect.Width() >= ScaleForToolBarDpi(80, m_wndToolBar);
     if (!visible && m_watcherFilter.HasFocus()) m_fileTabbedView->FocusActiveTabContent();
     m_watcherFilter.ShowWindow(visible ? SW_SHOWNA : SW_HIDE);
@@ -943,9 +948,6 @@ void CMainFrame::OnConfigure()
 {
     const bool restart = CSettingsSheet::ShowSettings();
 
-    // Rebuild the toolbar so icons (e.g. the filter indicator) reflect the new settings
-    RebuildToolBar();
-
     // Save settings in case the application exits abnormally
     PersistedSetting::WritePersistedProperties();
 
@@ -967,6 +969,7 @@ void CMainFrame::OnFontSizeChanged(const int oldPercent, const int newPercent)
     const int fontPercent = ResolveTextScalePercent(COptions::FontSizePercent);
     const int toolBarPercent = ResolveTextScalePercent(COptions::ToolBarSizePercent);
     const bool toolBarChanged = toolBarPercent != GetToolBarSizePercent();
+
     // Menu item measurements remain cached until the menu closes.
     if (fontPercent != previousPercent) EndMenu();
     COptions::RescaleFontDependentState(previousPercent, fontPercent);
@@ -981,7 +984,7 @@ void CMainFrame::OnFontSizeChanged(const int oldPercent, const int newPercent)
 
 void CMainFrame::OnSysColorChange()
 {
-    // Redraw menus for dark mode
+    // Reapply theme, caches, toolbar, and window appearance after system color changes
     if (DarkMode::SetAppDarkMode()) EndMenu();
     DrawTextCache::Get().ClearCache();
     RebuildToolBar();
@@ -1030,21 +1033,6 @@ bool CMainFrame::OnNcActivate(bool /*bActive*/)
     return ret;
 }
 
-bool CMainFrame::CreateFromResource(const UINT nIDResource)
-{
-    if (!CFrameWnd::CreateFromResource(nIDResource))
-    {
-        return false;
-    }
-
-    Localization::UpdateMenu(GetMenu());
-    ApplyMenuFont(m_hWnd);
-    Localization::UpdateDialogs(*this);
-    UpdateFrameTitleForScan();
-
-    return true;
-}
-
 void CMainFrame::OnToolsWatcher() const
 {
     const bool visible = !GetFileTabbedView()->IsTabVisible(FileTab::Watcher);
@@ -1064,6 +1052,7 @@ void CMainFrame::OnToolsTab(const UINT commandId) const
 {
     const FileTab tab = ToolTabForCommand(commandId);
     m_fileTabbedView->SetTabVisible(tab, !m_fileTabbedView->IsTabVisible(tab));
+
     // A canceled permissions scan leaves the tab hidden.
     if (m_fileTabbedView->IsTabVisible(tab)) m_fileTabbedView->SetActiveTab(tab);
 }
@@ -1091,10 +1080,8 @@ void CMainFrame::BuildSplitterLayout()
     m_splitter.SetOrientation(layout.orientation);
     m_subSplitter.SetOrientation(layout.subOrientation);
     SetWindowLongPtrW(m_subSplitter.Handle(), GWLP_ID, m_splitter.PaneId(layout.subPane));
-    m_splitter.ClearPaneTracking();
-    m_subSplitter.ClearPaneTracking();
 
-    // Attach each stable view and its visibility action to the owning splitter.
+    // Attach each stable view to its owning splitter.
     const std::array<CWinDirStatPane*, 3> views{ GetFileTabbedView(), GetExtensionView(), GetVisualizationPane() };
     for (const auto [slot, viewType] : std::views::enumerate(layout.views))
     {
@@ -1103,17 +1090,6 @@ void CMainFrame::BuildSplitterLayout()
         const HWND window = views[viewType]->Handle();
         SetParent(window, splitter.Handle());
         SetWindowLongPtrW(window, GWLP_ID, splitter.PaneId(pane));
-        if (viewType == VT_ALLFILES) continue;
-
-        splitter.TrackPane(pane, [this, viewType](const bool visible)
-        {
-            if (viewType == VT_VISUALIZATION) ShowVisualization(visible);
-            else
-            {
-                GetExtensionView()->ShowTypes(visible);
-                COptions::ShowFileTypes = visible;
-            }
-        }, [this] { ApplyPaneVisibility(); });
     }
 }
 
@@ -1126,8 +1102,6 @@ void CMainFrame::RebuildLayout(const bool resetPositions)
     }
 
     BuildSplitterLayout();
-    m_splitter.SetStorage(COptions::MainSplitterPos.Ptr());
-    m_subSplitter.SetStorage(COptions::SubSplitterPos.Ptr());
 
     // The reused splitters may keep their size, so lay out their reassigned panes explicitly.
     UpdateLayout();

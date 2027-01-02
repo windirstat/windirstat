@@ -12,9 +12,7 @@
 
 inline constexpr UINT WM_WDS_SELECT_DRIVES_OK = WM_APP + 0x110;
 
-//
-// The dialog has these three radio buttons.
-//
+// Radio button choices for the drive selection dialog.
 enum RADIO : std::uint8_t
 {
     RADIO_TARGET_DRIVES_ALL,
@@ -24,10 +22,9 @@ enum RADIO : std::uint8_t
 
 class CDrivesList;
 
-//
-// CDriveItem. An item in the CDrivesList Control.
-// All methods are called by the gui thread.
-//
+// -----------------------------------------------------------------------------
+// CDriveItem - Row item in CDrivesList (GUI thread only)
+// -----------------------------------------------------------------------------
 class CDriveItem final : public CWdsListItem
 {
 public:
@@ -74,9 +71,9 @@ private:
     std::shared_future<DriveInformation> m_query;
 };
 
-//
-// CDrivesList.
-//
+// -----------------------------------------------------------------------------
+// CDrivesList - Drive selection list control
+// -----------------------------------------------------------------------------
 class CDrivesList final : public MessageTarget<CDrivesList, CWdsListControl>
 {
     friend class CSelectDrivesDlg;
@@ -98,10 +95,9 @@ private:
     bool m_sortInProgress = false;
 };
 
-//
-// CSelectDrivesDlg. The initial dialog, where the user can select
-// one or more drives or folders for scanning.
-//
+// -----------------------------------------------------------------------------
+// CSelectDrivesDlg - Drive and folder selection dialog
+// -----------------------------------------------------------------------------
 class CSelectDrivesDlg final : public MessageTarget<CSelectDrivesDlg, CLayoutDialog>
 {
 public:
@@ -159,7 +155,9 @@ protected:
     void OnSelchangeBrowseFolder();
 };
 
-// Recent cloud connections and their editor keep local scan preferences independent.
+// -----------------------------------------------------------------------------
+// CSelectCloudDlg - Cloud storage connection selection and editor dialog
+// -----------------------------------------------------------------------------
 class CSelectCloudDlg final : public MessageTarget<CSelectCloudDlg, CLayoutDialog>
 {
 public:

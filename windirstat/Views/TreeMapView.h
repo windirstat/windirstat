@@ -13,9 +13,9 @@
 class CWinDirStatModel;
 class CItem;
 
-//
-// CTreeMapView. The treemap window.
-//
+// -----------------------------------------------------------------------------
+// CTreeMapView - Treemap visualization view pane
+// -----------------------------------------------------------------------------
 class CTreeMapView final : public CGraphView
 {
 public:
@@ -23,10 +23,6 @@ public:
 
     ~CTreeMapView() override = default;
 
-    const wchar_t* GetWindowClassName() const override
-    {
-        return L"WinDirStatTreeMapClass";
-    }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
     bool CreateRenderBitmap(CDC* pDC, CSize size) override;
     void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;
@@ -35,8 +31,9 @@ public:
     void DrawHighlightExtension(CDC* pdc) override;
     void DrawSelection(CDC* pdc) override;
     void DrawHover(CDC* pdc) override;
+    void InvalidateHover(const CItem* previous) override;
 
-    void HighlightSelectedItem(CDC* pdc, const CItem* item, bool single, bool hover = false) const;
+    void HighlightSelectedItem(const Highlight& highlight, const CItem* item, bool single) const;
     CItem* FindItemAtPoint(CPoint point) override;
     bool HasValidLayout() const override;
     void ClearVisualizationLayout() override;

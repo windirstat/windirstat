@@ -17,9 +17,9 @@ class CWinDirStatPane;
 class CProgressDlg;
 enum LOGICAL_FOCUS : uint8_t;
 
-//
-// Data stored for each extension.
-//
+// -----------------------------------------------------------------------------
+// SExtensionRecord - Per-extension statistics and color data
+// -----------------------------------------------------------------------------
 struct alignas(std::hardware_destructive_interference_size) SExtensionRecord
 {
     std::atomic<ULONGLONG> files = 0;
@@ -43,9 +43,7 @@ struct alignas(std::hardware_destructive_interference_size) SExtensionRecord
     ULONGLONG GetBytes() const noexcept { return bytes.load(std::memory_order_relaxed); }
 };
 
-//
 // Maps an extension to an SExtensionRecord.
-//
 using CExtensionData = std::unordered_map<std::wstring, SExtensionRecord>;
 
 struct SExtensionGroup
@@ -57,27 +55,24 @@ struct SExtensionGroup
 
 using CExtensionGroups = std::unordered_map<std::wstring, SExtensionGroup>;
 
-//
 // Model changes that panes can respond to.
-//
 enum MODEL_CHANGE : std::uint8_t
 {
     MODEL_CHANGE_NONE,                // General update
     MODEL_CHANGE_NEW_ROOT,            // Root item has changed - clear everything.
     MODEL_CHANGE_SELECTION_ACTION,    // Inform central selection handler to update selection (uses item)
     MODEL_CHANGE_SELECTION_REFRESH,   // Inform all views to redraw based on current selections
-    MODEL_CHANGE_SELECTION_STYLE,     // Only update selection in TreeMapView
+    MODEL_CHANGE_SELECTION_STYLE,     // Update selection styling in the active graph view
     MODEL_CHANGE_EXTENSION_SELECTION, // Type list selected a new extension
     MODEL_CHANGE_ZOOM,                // Only zoom item has changed (item is the previous one)
     MODEL_CHANGE_LIST_STYLE,          // Options: List style (grid/stripes) or treelist colors changed
-    MODEL_CHANGE_TREEMAP_STYLE,       // Options: Treemap style (grid, colors etc.) changed
+    MODEL_CHANGE_TREEMAP_STYLE,       // Options: Graph/extension style (grid, colors, overlays, grouping) changed
     MODEL_CHANGE_SIZE_MODE            // Options: Size mode (logical vs physical) changed
 };
 
-//
-// CWinDirStatModel. The application model.
-// Owner of the root item and various other data (see data members).
-//
+// -----------------------------------------------------------------------------
+// CWinDirStatModel - Root tree owner and application model
+// -----------------------------------------------------------------------------
 class CWinDirStatModel final : public MessageTarget<CWinDirStatModel, CCmdTarget>
 {
     friend class CWinDirStatPane;
@@ -121,7 +116,7 @@ public:
     const SExtensionGroup* GetHighlightGroup() const { return m_highlightGroup; }
 
     void UnlinkRoot();
-    bool UserDefinedCleanupWorksForItem(const USERDEFINEDCLEANUP* udc, const CItem* item) const;
+    bool CanRunUserDefinedCleanup(size_t index);
     void RunUserDefinedCleanup(size_t index);
     void StartScanningEngine(std::vector<CItem*> items);
     enum StopReason : uint8_t { Default, Stop, Failed, Abort };
@@ -165,8 +160,7 @@ private:
     void RemoveLocalProfiles(std::wstring_view whereClause) const;
     void NotifyPanesExcept(CWnd* sender, MODEL_CHANGE change = MODEL_CHANGE_NONE, CItem* item = nullptr);
 
-    // Deletions queue in batches that one worker runs in order while the user selects more to delete; the scanned
-    // tree stays unchanged until the last batch ends and its items are refreshed
+    // One worker runs queued deletion batches in order; the tree updates once the last batch finishes.
     enum class DeletionKind : std::uint8_t { Remote, Shell, Native };
     struct DeletionBatch
     {
@@ -177,7 +171,7 @@ private:
         std::vector<CItem*> items;
     };
     void RunDeletions(CProgressDlg& progress);
-    void FinishDeletions();
+    void FinishDeletions(DWORD workerError = ERROR_SUCCESS);
     std::mutex m_deletionMutex;
     std::deque<DeletionBatch> m_deletions;
     std::vector<CItem*> m_deletionRefresh;
@@ -223,8 +217,7 @@ private:
     std::jthread m_thread; // Wrapper thread so we do not occupy the UI thread
     std::vector<std::wstring> m_requestedWslDisks; // Distributions whose virtual disks the next scan opens
 
-    // Cache selected items so command-update handlers can use a non-owning view
-    // without repeated queries or copies
+    // Cache selected items so command-update handlers can use a non-owning view without copies.
     LOGICAL_FOCUS m_cachedFocus{};
     std::vector<CItem*> m_cachedSelection;
     bool m_selectionCacheValid = false;

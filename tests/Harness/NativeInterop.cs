@@ -103,7 +103,8 @@ public static class WdsShellVerb
             var contextMenu = (IContextMenu)handler;
             int result = contextMenu.QueryContextMenu(menu, 0, 1, 0x7FFF, 0);
             if (result < 0) return result;
-            // CMIC_MASK_FLAG_NO_UI returns failures instead of showing a blocking shell error
+
+            // CMIC_MASK_FLAG_NO_UI returns failures instead of showing a blocking shell error.
             var info = new InvokeInfo { Size = Marshal.SizeOf<InvokeInfo>(), Mask = 0x400, Verb = verb, Show = 1 };
             return contextMenu.InvokeCommand(ref info);
         }
@@ -739,6 +740,7 @@ public static class NativeListViewHelper
     private static IntPtr SendBounded(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam)
     {
         UIntPtr result;
+
         // SendMessageTimeout may return zero on timeout without setting an
         // error. Clear the P/Invoke slot so a stale error cannot make us free
         // remote buffers that the receiver might still reference.

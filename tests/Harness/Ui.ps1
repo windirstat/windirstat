@@ -156,16 +156,27 @@ function Wait-AppIdle {
 
 function Wait-AppScanning {
     param([object] $App)
-    Wait-Until { (Get-AppCommandState $App 'ID_SCAN_SUSPEND').Enabled } 'The active scan can be suspended' | Out-Null
+    Wait-Until { (Get-AppCommandState $App 'ID_SCAN_SUSPEND').Enabled } 'The active scan can be suspended' `
+        -PollMilliseconds 15 | Out-Null
+}
+
+function Get-DialogButton {
+    param([IntPtr] $Dialog, [string] $Name)
+    foreach ($control in [TestDesktop]::Children($Dialog)) {
+        if ([TestDesktop]::Class($control) -eq 'Button' -and [TestDesktop]::IsWindowVisible($control) -and
+            [TestDesktop]::ControlText($control).Replace('&', '').Trim() -eq $Name) { return $control }
+    }
 }
 
 function Get-AppDialog {
-    param([object] $App, [string] $Control, [switch] $IncludeHidden)
+    param([object] $App, [string] $Control, [switch] $IncludeHidden, [string] $ButtonName)
     $id = if ($Control) { Get-ResourceId $Control } else { 0 }
     foreach ($window in [TestDesktop]::Windows($App.Process.Id)) {
         if ([TestDesktop]::Class($window) -ne '#32770') { continue }
         if (-not $IncludeHidden -and -not [TestDesktop]::IsWindowVisible($window)) { continue }
-        if (-not $id -or [TestDesktop]::GetDlgItem($window, $id) -ne [IntPtr]::Zero) { return $window }
+        if ($id -and [TestDesktop]::GetDlgItem($window, $id) -eq [IntPtr]::Zero) { continue }
+        if ($ButtonName -and -not (Get-DialogButton $window $ButtonName)) { continue }
+        return $window
     }
 }
 
@@ -178,12 +189,11 @@ function Open-AppDialog {
 function Close-AppDialog {
     param([IntPtr] $Dialog, [int] $Button = 2, [string] $ButtonName)
     $buttonWindow = if ($ButtonName) {
-        @([TestDesktop]::Children($Dialog) | Where-Object {
-            [TestDesktop]::Class($_) -eq 'Button' -and [TestDesktop]::IsWindowVisible($_) -and
-            [TestDesktop]::ControlText($_).Replace('&', '').Trim() -eq $ButtonName
-        } | Select-Object -First 1)
+        Get-DialogButton $Dialog $ButtonName
     } else { [TestDesktop]::GetDlgItem($Dialog, $Button) }
-    if (-not $buttonWindow -or $buttonWindow -eq [IntPtr]::Zero) { throw "Dialog does not expose button $Button" }
+    if (-not $buttonWindow -or $buttonWindow -eq [IntPtr]::Zero) {
+        throw "Dialog does not expose button $($ButtonName ? $ButtonName : $Button)"
+    }
     [void] [TestDesktop]::PostMessage($buttonWindow, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Wait-Until { -not [TestDesktop]::IsWindow($Dialog) } 'The dialog closes after the requested action' -Seconds 20 |
         Out-Null
@@ -448,22 +458,27 @@ function Set-DialogCheck {
     [void] [TestDesktop]::Message($control, 0x00F5)
 }
 
-function Save-AppReport {
-    param([object] $App, [string] $Name = 'ui-export', [string] $Command = 'ID_SAVE_RESULTS', [string] $Format = 'csv')
-    $path = Join-Path $script:Context.Root "$Name.$Format"
-    if (Test-Path -LiteralPath $path) { throw "Report already exists: $path" }
+function Select-AppReportPath {
+    param([object] $App, [string] $Command, [string] $Path)
     $dialog = Open-AppDialog $App $Command
     $edit = Wait-Until {
         @([TestDesktop]::Children($dialog) | Where-Object {
             [TestDesktop]::Class($_) -eq 'Edit' -and [TestDesktop]::IsWindowVisible($_) -and
-            [TestDesktop]::GetDlgCtrlID($_) -in @(1001, 1152)
+            [TestDesktop]::GetDlgCtrlID($_) -in @(1001, 1148, 1152)
         } | Select-Object -First 1)
     } 'The file picker exposes its native filename field'
-    [TestDesktop]::SetText($edit, $path)
-    Wait-Until { [TestDesktop]::ControlText($edit) -eq $path } `
-        'The file picker accepts the exact output path' | Out-Null
+    [TestDesktop]::SetText($edit, $Path)
+    Wait-Until { [TestDesktop]::ControlText($edit) -eq $Path } `
+        'The file picker accepts the exact report path' | Out-Null
     Close-AppDialog $dialog 1
     Wait-AppIdle $App
+}
+
+function Save-AppReport {
+    param([object] $App, [string] $Name = 'ui-export', [string] $Command = 'ID_SAVE_RESULTS', [string] $Format = 'csv')
+    $path = Join-Path $script:Context.Root "$Name.$Format"
+    if (Test-Path -LiteralPath $path) { throw "Report already exists: $path" }
+    Select-AppReportPath $App $Command $path
     Wait-Until { Test-Path -LiteralPath $path -PathType Leaf } 'The UI export writes its report' | Out-Null
     return Read-ScanReport $path
 }
@@ -495,8 +510,7 @@ function Get-StableFrame {
     param([IntPtr] $Window, [string] $Name = 'render', [switch] $AllowOcclusion)
     $state = @{ Previous = $null }
     Wait-Until {
-        if (-not $AllowOcclusion) { [TestDesktop]::Expose($Window) }
-        $frame = [TestDesktop]::Capture($Window)
+        $frame = [TestDesktop]::Capture($Window, $AllowOcclusion.IsPresent)
         $stable = $state.Previous -and [TestDesktop]::Difference($state.Previous, $frame) -eq 0
         $state.Previous = $frame
         return $stable

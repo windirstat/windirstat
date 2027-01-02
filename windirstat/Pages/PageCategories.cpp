@@ -7,7 +7,7 @@
 #include "pch.h"
 #include "PageCategories.h"
 
-CPageCategories::CPageCategories() : MessageTarget(IDD, L"IDS_PAGE_CATEGORIES_TITLE") {}
+CPageCategories::CPageCategories() : MessageTarget(IDD) {}
 
 void CPageCategories::InitializePage()
 {
@@ -158,7 +158,7 @@ void CPageCategories::OnReset()
     SetModified();
 }
 
-std::optional<CPropertyPage::ValidationError> CPageCategories::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPageCategories::PrepareSettings()
 {
     DialogToCurrent();
     const auto checkboxes = ReadBinds(CheckboxBindings).value();

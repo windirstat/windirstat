@@ -79,7 +79,7 @@ function Write-TestNote {
 function Wait-Until {
     param(
         [scriptblock] $Probe, [string] $Because, [int] $Seconds = $TimeoutSeconds,
-        [int] $StableMilliseconds = 0
+        [int] $StableMilliseconds = 0, [int] $PollMilliseconds = 75
     )
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $readyAt = $null
@@ -95,7 +95,7 @@ function Wait-Until {
             if ($null -eq $readyAt) { $readyAt = $watch.ElapsedMilliseconds }
             if ($watch.ElapsedMilliseconds - $readyAt -ge $StableMilliseconds) { return $value }
         } else { $readyAt = $null }
-        Start-Sleep -Milliseconds 75
+        Start-Sleep -Milliseconds $PollMilliseconds
     }
     throw [System.TimeoutException]::new("Timed out after ${Seconds}s: $Because.")
 }
@@ -212,7 +212,8 @@ function Save-FailureEvidence {
             continue
         }
         try {
-            Save-Frame ([TestDesktop]::Capture($window)) (Join-Path $Context.Root "window-$($window.ToInt64()).png")
+            $frame = [TestDesktop]::Capture($window, $true)
+            Save-Frame $frame (Join-Path $Context.Root "window-$($window.ToInt64()).png")
         } catch { $Context.Notes.Add("Screenshot unavailable for ${window}: $($_.Exception.Message)") }
     }
 }

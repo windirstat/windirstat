@@ -8,9 +8,9 @@
 
 class CExtensionView;
 
-//
-// CExtensionListControl.
-//
+// -----------------------------------------------------------------------------
+// CExtensionListControl - File extension list control
+// -----------------------------------------------------------------------------
 class CExtensionListControl final : public MessageTarget<CExtensionListControl, CWdsListControl>
 {
 protected:

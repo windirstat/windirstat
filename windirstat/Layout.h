@@ -8,9 +8,30 @@
 
 #include "pch.h"
 
-//
-// Control movement and stretching are fractions of the dialog's change in size.
-//
+// Recompute every placement if Windows discards a batch, including controls already submitted.
+template<typename Controls, typename Placement>
+void PositionDialogControls(const Controls& controls, const UINT flags, Placement placement)
+{
+    if (controls.empty()) return;
+    HDWP batch = BeginDeferWindowPos(static_cast<int>(controls.size()));
+    for (const auto& item : controls)
+    {
+        if (!batch) break;
+        const auto [control, rect] = placement(item);
+        batch = DeferWindowPos(batch, control, nullptr, rect.left, rect.top, rect.Width(), rect.Height(), flags);
+    }
+    if (batch && EndDeferWindowPos(batch)) return;
+
+    for (const auto& item : controls)
+    {
+        const auto [control, rect] = placement(item);
+        SetWindowPos(control, nullptr, rect.left, rect.top, rect.Width(), rect.Height(), flags);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// CLayout - Fractional control move/stretch layout manager
+// -----------------------------------------------------------------------------
 class CLayout final
 {
     struct SControlInfo
@@ -28,7 +49,6 @@ class CLayout final
         CSizeGripper() = default;
         void Create(CWnd* parent, CRect rc);
 
-    public:
         static std::span<const RouteEntry> Routes();
 
     protected:
@@ -54,11 +74,9 @@ protected:
     CSizeGripper m_sizeGripper;
 };
 
-//
-// CLayoutDialog. A class that provides automatic layout management
-// for dialogs. Inherit from this class instead of CDialog to get automatic
-// m_layout support with OnSize, OnGetMinMaxInfo, and OnDestroy handling.
-//
+// -----------------------------------------------------------------------------
+// CLayoutDialog - Dialog base with automatic CLayout resizing
+// -----------------------------------------------------------------------------
 class CLayoutDialog : public MessageTarget<CLayoutDialog, CDialog>
 {
 protected:

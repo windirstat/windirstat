@@ -54,8 +54,8 @@ void CSunburstView::RenderVisualization(CDC* pDC, const CRect rect, CDC* /*previ
 {
     m_sunburst.DrawSunburst(pDC, rect,
         CWinDirStatModel::Get()->GetZoomItem(), COptions::TreeMapMaxDepth);
-    // A base render may have rebuilt geometry because of DPI or sizing, even
-    // when the view deliberately retained the logical layout cache.
+
+    // Base rendering may rebuild geometry for DPI or sizing even when the layout cache is retained.
     ClearExtensionHighlightCache();
 }
 

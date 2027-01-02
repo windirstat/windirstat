@@ -10,19 +10,23 @@
 #include "HelpersInterface.h"
 #include "Options.h"
 
-// --- Static member definitions ---
+// -----------------------------------------------------------------------------
+// Static member definitions
+// -----------------------------------------------------------------------------
 
-std::vector<std::wregex> CFiltering::ExcludeDirsRegex;
-std::vector<std::wregex> CFiltering::ExcludeFilesRegex;
-std::vector<std::wregex> CFiltering::IncludeDirsRegex;
-std::vector<std::wregex> CFiltering::IncludeFilesRegex;
+std::vector<CFiltering::Pattern> CFiltering::ExcludeDirsRegex;
+std::vector<CFiltering::Pattern> CFiltering::ExcludeFilesRegex;
+std::vector<CFiltering::Pattern> CFiltering::IncludeDirsRegex;
+std::vector<CFiltering::Pattern> CFiltering::IncludeFilesRegex;
 std::vector<CFiltering::IncludeAnchor> CFiltering::IncludeDirsAnchors;
 bool CFiltering::IncludeDirsMatchDescendants = true;
 ULONGLONG CFiltering::SizeThreshold = 0;
 FILETIME  CFiltering::MaxAgeFileTimeCutoff  = {};
 bool      CFiltering::FilterActive          = false;
 
-// --- Private helpers ---
+// -----------------------------------------------------------------------------
+// Private helpers
+// -----------------------------------------------------------------------------
 
 static bool HasUnescapedTrailingDollar(const std::wstring_view pattern)
 {
@@ -45,7 +49,7 @@ static std::vector<std::wstring_view> FilterPatterns(const std::wstring_view tex
 {
     if (text.empty()) return {};
     std::vector<std::wstring_view> patterns;
-    for (const auto& line : std::views::split(text, L'\n'))
+    for (const auto line : std::views::split(text, L'\n'))
     {
         std::wstring_view pattern(line);
         while (pattern.starts_with(L' ')) pattern.remove_prefix(1);
@@ -55,12 +59,18 @@ static std::vector<std::wstring_view> FilterPatterns(const std::wstring_view tex
     return patterns;
 }
 
-static bool MatchesAny(const std::wstring_view value, const std::vector<std::wregex>& patterns)
+bool CFiltering::MatchesAny(const std::wstring_view value, const std::vector<Pattern>& patterns)
 {
-    return std::ranges::any_of(patterns, [value](const auto& pattern)
+    for (const auto& pattern : patterns)
     {
-        return std::regex_match(value.begin(), value.end(), pattern);
-    });
+        // Check literal glob boundaries and leave non-ASCII case folding to the matcher.
+        if (pattern.first && (value.empty() || (value.front() < 128 && AsciiLower(value.front()) != pattern.first)))
+            continue;
+        if (pattern.last && (value.empty() || (value.back() < 128 && AsciiLower(value.back()) != pattern.last)))
+            continue;
+        if (MatchesRegex(value, pattern.expression, true)) return true;
+    }
+    return false;
 }
 
 // A scan must descend through the fixed directory prefix even when the parent fails the pattern.
@@ -119,8 +129,7 @@ CFiltering::IncludeAnchor CFiltering::ExtractIncludeAnchor(const std::wstring_vi
     return { std::move(literal), depth };
 }
 
-// In path filters, treat single backslashes as Windows separators even in regex
-// mode, except for valid regex escapes, which retain their regex meaning.
+// Treat single backslashes as Windows separators even in regex mode, preserving valid regex escapes.
 std::wstring CFiltering::NormalizePathRegex(const std::wstring_view pattern)
 {
     constexpr std::wstring_view preservedEscapes = LR"(\.+*?()[]{}^$|/bBdDsSwWfnrtv0cux123456789)";
@@ -142,7 +151,9 @@ std::wstring CFiltering::NormalizePathRegex(const std::wstring_view pattern)
     return result;
 }
 
-// --- Public methods ---
+// -----------------------------------------------------------------------------
+// Public methods
+// -----------------------------------------------------------------------------
 
 std::wregex CFiltering::CompilePattern(const std::wstring_view pattern, const bool useRegex, const bool pathFilter)
 {
@@ -188,10 +199,10 @@ std::wstring CFiltering::CompileFilters()
     IncludeDirsMatchDescendants = true;
 
     // Only directory inclusions supply anchors for descending into unmatched parents.
-    enum class Target { File, Directory, IncludedDirectory };
+    enum class Target : std::uint8_t { File, Directory, IncludedDirectory };
     const bool useRegex = COptions::FilteringUseRegex;
     std::wstring invalid;
-    const auto compile = [&](const std::wstring_view text, std::vector<std::wregex>& patterns, Target target)
+    const auto compile = [&](const std::wstring_view text, std::vector<Pattern>& patterns, Target target)
     {
         patterns.clear();
         const auto tokens = FilterPatterns(text);
@@ -201,7 +212,14 @@ std::wstring CFiltering::CompileFilters()
         {
             try
             {
-                patterns.push_back(CompilePattern(token, useRegex, target != Target::File));
+                Pattern pattern{ CompilePattern(token, useRegex, target != Target::File) };
+                if (!useRegex && target == Target::File)
+                {
+                    const auto literal = [](wchar_t c) { return c < 128 && std::iswalnum(c) ? AsciiLower(c) : L'\0'; };
+                    pattern.first = literal(token.front());
+                    pattern.last = literal(token.back());
+                }
+                patterns.push_back(std::move(pattern));
             }
             catch (const std::regex_error&)
             {
@@ -257,7 +275,7 @@ std::wstring_view CFiltering::TrimDirectoryPath(std::wstring_view path)
     return path;
 }
 
-bool CFiltering::MatchesAnyPath(const std::wstring_view path, const std::vector<std::wregex>& patterns)
+bool CFiltering::MatchesAnyPath(const std::wstring_view path, const std::vector<Pattern>& patterns)
 {
     if (patterns.empty()) return false;
 
@@ -321,7 +339,6 @@ bool CFiltering::CanReuseDirectoryMatch(const std::wstring_view childPrefix)
     // Only children filtered by this prefix plus their names can share the directory match.
     if (childPrefix.empty() || !HasDirectoryIncludes() || !IncludeDirsMatchDescendants) return false;
 
-    // Appending a separator to the trimmed path preserves word-boundary assertions.
     return MatchesAnyPath(TrimDirectoryPath(childPrefix), IncludeDirsRegex);
 }
 
@@ -342,13 +359,13 @@ bool CFiltering::IsFilteredOut(const std::wstring_view fileName, const std::wstr
     }
 
     // Exclude files matching name filter
-    if (MatchesAny(fileName, ExcludeFilesRegex)) return true;
+    [[msvc::forceinline_calls]] if (MatchesAny(fileName, ExcludeFilesRegex)) return true;
 
     // Skip the full file path match when the parent already covers all descendants.
     if (!directoryIncluded && HasDirectoryIncludes() && !MatchesAnyPath(filePath, IncludeDirsRegex)) return true;
 
     // Include only files whose name matches the include name filter
-    return !IncludeFilesRegex.empty() && !MatchesAny(fileName, IncludeFilesRegex);
+    [[msvc::forceinline_calls]] return !IncludeFilesRegex.empty() && !MatchesAny(fileName, IncludeFilesRegex);
 }
 
 bool CFiltering::IsFilteredOut(const CItem* item)
@@ -356,10 +373,11 @@ bool CFiltering::IsFilteredOut(const CItem* item)
     if (!FilterActive) return false;
     if (item->IsTypeOrFlag(IT_FILE))
     {
-        const bool remote = item->IsTypeOrFlag(ITF_REMOTE);
-        const std::wstring decoded = remote ? item->GetName() : std::wstring{};
-        return IsFilteredOut(remote ? std::wstring_view(decoded) : item->GetNameView(),
-            HasDirectoryIncludes() ? item->GetPath() : std::wstring{}, item->GetSizeLogical(), item->GetLastChange());
+        // Materialize remote names and full paths only when the filter needs them.
+        [[msvc::forceinline_calls]]
+        return IsFilteredOut(item->IsTypeOrFlag(ITF_REMOTE) ? std::wstring_view(item->GetName()) : item->GetNameView(),
+            HasDirectoryIncludes() ? std::wstring_view(item->GetPath()) : std::wstring_view{},
+            item->GetSizeLogical(), item->GetLastChange());
     }
     return HasDirectoryFilters() &&
         IsFilteredOut(item->GetPath(), item->IsTypeOrFlag(ITF_REMOTE) && item->IsScanRoot());

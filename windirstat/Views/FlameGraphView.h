@@ -13,10 +13,9 @@
 class CWinDirStatModel;
 class CItem;
 
-//
-// CFlameGraphView. The flame graph (icicle plot) window.
-// A standalone pane that parallels CTreeMapView.
-//
+// -----------------------------------------------------------------------------
+// CFlameGraphView - Flame graph (icicle plot) view pane
+// -----------------------------------------------------------------------------
 class CFlameGraphView final : public MessageTarget<CFlameGraphView, CGraphView>
 {
 public:
@@ -25,10 +24,6 @@ public:
     ~CFlameGraphView() override = default;
 
 protected:
-    const wchar_t* GetWindowClassName() const override
-    {
-        return L"WinDirStatFlameGraphClass";
-    }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
     bool PrepareDrawing(CDC* pDC, CRect& rect) override;
     void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;
@@ -36,7 +31,7 @@ protected:
     void DrawHighlightExtension(CDC* pdc) override;
     void DrawSelection(CDC* pdc) override;
     void DrawHover(CDC* pdc) override;
-    void HighlightSelectedItem(CDC* pdc, const CItem* item, bool single, bool hover = false) const;
+    void HighlightSelectedItem(const Highlight& highlight, const CItem* item, bool single) const;
 
     CItem* FindItemAtPoint(CPoint point) override;
     bool HasValidLayout() const override;

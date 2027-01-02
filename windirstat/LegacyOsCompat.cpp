@@ -4,9 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Distributed WITHOUT ANY WARRANTY; see LICENSE.md for details.
 
-// This file provides implementations of certain Windows API functions that are
-// only available on Windows 8 and later. The implementations here are compatible
-// with Windows 7 and earlier, allowing the application to run on those versions
+// Windows 7-compatible implementations of newer Windows API functions.
 
 #define CreateFile2 CreateFile2_SdkDeclarationOnly
 #define GetSystemTimePreciseAsFileTime GetSystemTimePreciseAsFileTime_SdkDeclarationOnly

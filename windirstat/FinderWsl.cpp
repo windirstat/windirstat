@@ -8,7 +8,9 @@
 #include "FinderWsl.h"
 #include "FinderWslProtocol.h"
 
-// --- Distribution and path helpers ---
+// -----------------------------------------------------------------------------
+// Distribution and path helpers
+// -----------------------------------------------------------------------------
 
 static constexpr std::wstring_view WslPrefixes[] =
     { L"\\\\wsl.localhost\\", L"\\\\wsl$\\", L"\\\\?\\UNC\\wsl.localhost\\", L"\\\\?\\UNC\\wsl$\\" };
@@ -197,12 +199,11 @@ public:
         return true;
     }
 
-    // Reads standard output; returns 0 at its end, -1 if the read failed, and -2 if pause or cancellation
-    // interrupted it.
+    // Read stdout; return 0 at EOF, -1 on failure, and -2 on pause or cancellation.
     int Read(BYTE* buffer, const DWORD size, BlockingQueue<CItem*>* queue = nullptr)
     {
         // Wait in short slices so a silent helper or a full error pipe cannot prevent pause and cancellation;
-        // an exited process leaves no output beyond what the pipe holds, which completes a read at once
+        // an exited process leaves no output beyond what the pipe holds, which completes a read at once.
         OVERLAPPED overlapped{ .hEvent = m_outputReady };
         if (!ReadFile(m_output, buffer, size, nullptr, &overlapped) && GetLastError() != ERROR_IO_PENDING)
             return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
@@ -388,7 +389,9 @@ std::vector<WslDistro> FinderWsl::GetDistros()
         if (distro.name.empty() || basePath.empty()) continue;
         if (vhdName.empty()) vhdName = L"ext4.vhdx";
         while (basePath.ends_with(L'\\')) basePath.pop_back();
-        distro.vhdPath = ExpandShortNames(basePath + L'\\' + vhdName);
+        basePath.push_back(L'\\');
+        basePath += vhdName;
+        distro.vhdPath = ExpandShortNames(std::move(basePath));
         distros.emplace_back(std::move(distro));
     }
     return distros;
@@ -441,7 +444,9 @@ bool FinderWsl::IsDistroRunning(const std::wstring_view name)
     return std::ranges::any_of(GetRunningDistros(), [&](const auto& running) { return EqualsNoCase(running, name); });
 }
 
-// --- Tree loading ---
+// -----------------------------------------------------------------------------
+// Tree loading
+// -----------------------------------------------------------------------------
 
 std::unique_ptr<FinderWslContext::Tree> FinderWslContext::Load(const std::wstring& path,
     BlockingQueue<CItem*>* queue, std::wstring& error)
@@ -457,8 +462,7 @@ std::unique_ptr<FinderWslContext::Tree> FinderWslContext::Load(const std::wstrin
     const std::wstring_view distro = rest->substr(0, separator);
     const std::wstring linuxPath = ToLinuxPath(separator == std::wstring_view::npos ? L"" : rest->substr(separator));
 
-    // Copy the helper from standard input into the first temporary directory that permits execution;
-    // exit code 126 from the shell means a directory refused to run it, so the next one is tried.
+    // Copy the helper from stdin to the first executable temp directory (exit code 126 tries the next).
     constexpr std::wstring_view script =
         L"s=; for d in \"${TMPDIR:-/tmp}\" /dev/shm /run /root; do "
         L"f=$(mktemp \"$d/wds-wsl-scan.XXXXXX\" 2>/dev/null) || continue; "
@@ -637,7 +641,8 @@ const FinderWslContext::Tree* FinderWslContext::Resolve(CItem* item, BlockingQue
             if (!ancestor->IsTypeOrFlag(ITF_WSL) || ancestor->GetParent() == nullptr) break;
         }
     }
-    // A mount point stays unentered when it is refreshed on its own, as it was when it was first listed
+
+    // A mount point stays unentered when refreshed on its own, matching its initial listing.
     static const Tree unentered;
     if (index == FinderWsl::MountIndex && !item->IsWslRoot()) return &unentered;
 
@@ -658,7 +663,9 @@ const FinderWslContext::Tree* FinderWslContext::Resolve(CItem* item, BlockingQue
     return m_trees.insert_or_assign(item, std::move(tree)).first->second.get();
 }
 
-// --- Enumeration ---
+// -----------------------------------------------------------------------------
+// Enumeration
+// -----------------------------------------------------------------------------
 
 bool FinderWsl::Resolve(CItem* item, BlockingQueue<CItem*>* queue)
 {

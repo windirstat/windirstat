@@ -10,7 +10,9 @@
 #include "GraphView.h"
 #include "Sunburst.h"
 
-// Drill-down view for the multi-layer Sunburst chart.
+// -----------------------------------------------------------------------------
+// CSunburstView - Drill-down radial sunburst chart view pane
+// -----------------------------------------------------------------------------
 class CSunburstView final : public CGraphView
 {
 public:
@@ -18,10 +20,6 @@ public:
     ~CSunburstView() override = default;
 
 protected:
-    const wchar_t* GetWindowClassName() const override
-    {
-        return L"WinDirStatSunburstClass";
-    }
     void DrawEmptyPlaceholder(CDC* pDC, const CRect& rect) override;
     void RenderVisualization(CDC* pDC, CRect rect, CDC* previewDc) override;
     void DrawHighlightExtension(CDC* pDC) override;

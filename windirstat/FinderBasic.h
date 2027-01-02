@@ -100,6 +100,7 @@ public:
     ULONGLONG GetFileSizePhysical() const override { return m_currentInfo->AllocationSize.QuadPart; }
     ULONGLONG GetFileSizeLogical() const override { return m_currentInfo->EndOfFile.QuadPart; }
     FILETIME GetLastWriteTime() const override { return std::bit_cast<FILETIME>(m_currentInfo->LastWriteTime); }
+
     // Keep the NT namespace in m_baseNt so callers receive a Win32 path.
     std::wstring GetFilePath() const override { return m_base + m_name; }
     ULONGLONG GetIndex() const override;

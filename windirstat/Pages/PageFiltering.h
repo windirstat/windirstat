@@ -9,9 +9,9 @@
 #include "pch.h"
 #include "PageShared.h"
 
-//
-// CPageFiltering. "Settings" property page "Filtering".
-//
+// -----------------------------------------------------------------------------
+// CPageFiltering - Settings page: Filtering
+// -----------------------------------------------------------------------------
 class CPageFiltering final : public MessageTarget<CPageFiltering, CSettingsPage>
 {
 public:

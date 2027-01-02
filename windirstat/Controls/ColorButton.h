@@ -10,8 +10,9 @@
 
 constexpr auto COLBN_CHANGED = 0x87;
 
-// Right-align the label to leave the left third of the button for the color preview.
-// Accepting the color picker sends COLBN_CHANGED to the parent via WM_NOTIFY.
+// -----------------------------------------------------------------------------
+// CColorButton - Color picker button with preview swatch
+// -----------------------------------------------------------------------------
 class CColorButton final : public MessageTarget<CColorButton, CButton>
 {
 public:

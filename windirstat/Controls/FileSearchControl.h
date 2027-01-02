@@ -25,7 +25,7 @@ struct SearchCriteria
     std::wstring owner;
     std::unordered_set<std::wstring> extensions;
     std::optional<std::wregex> termRegex;
-    wchar_t regexInitial = 0;
+    std::wstring requiredText;
 
     bool CompilePattern();
     bool MatchesSize(const CItem* item) const;
@@ -40,7 +40,7 @@ public:
     bool GetAscendingDefault(int column) override;
     static CFileSearchControl* Get() { return m_singleton; }
     CItemSearch* GetRootItem() const { return m_rootItem; }
-    void ProcessSearch(CItem* item, SearchCriteria criteria);
+    void ProcessSearch(SearchCriteria criteria);
     void RemoveItems(std::span<CItem* const> items);
     void RestoreItems();
     void AfterDeleteAllItems() override;

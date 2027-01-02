@@ -6,7 +6,7 @@
     <WslRunnerDirectory>$(MSBuildProjectDirectory)\..\Build\Temp\WSL\$(Platform)\$(Configuration)\</WslRunnerDirectory>
     <WslHeadersDirectory>$(MSBuildProjectDirectory)\..\contrib\linux-headers</WslHeadersDirectory>
     <WslHeadersScript>$(MSBuildThisFileDirectory)Download Linux Headers.ps1</WslHeadersScript>
-    <WslCompilerOptions>-std=c++23 -O2 -ffreestanding -nostdinc++ -fno-exceptions -fno-rtti -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -nostdlib -static -fuse-ld=lld -Wall -Wextra -Werror -Wl,--build-id=none,-z,noexecstack,-s</WslCompilerOptions>
+    <WslCompilerOptions>-std=c++23 -Oz -ffreestanding -nostdinc++ -fno-exceptions -fno-rtti -fno-stack-protector -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-pie -nostdlib -static -fuse-ld=lld -Wall -Wextra -Werror -Wl,--build-id=none,-z,noexecstack,-s</WslCompilerOptions>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ResourceCompile>

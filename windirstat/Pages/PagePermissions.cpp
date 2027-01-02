@@ -8,7 +8,7 @@
 #include "PagePermissions.h"
 #include "ItemPerm.h"
 
-CPagePermissions::CPagePermissions() : MessageTarget(IDD, L"IDS_PAGE_PERMS_TITLE")
+CPagePermissions::CPagePermissions() : MessageTarget(IDD)
 {
 }
 
@@ -37,7 +37,7 @@ void CPagePermissions::InitializePage()
     SetText(IDC_PERMS_EXCLUDE, COptions::PermsExcludeRegex.Obj());
 }
 
-std::optional<CPropertyPage::ValidationError> CPagePermissions::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPagePermissions::PrepareSettings()
 {
     for (const auto [i, accountOpt, levelOpt, colorOpt, colorButton] :
         std::views::zip(std::views::iota(0, PERMSRULECOUNT),

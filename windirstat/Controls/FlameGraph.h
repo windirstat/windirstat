@@ -9,17 +9,16 @@
 #include "pch.h"
 #include "TreeMap.h"
 
-// The root fills the first graph row below any pinned breadcrumbs.
-// Each deeper row divides its parents' spans in proportion to child size.
+// -----------------------------------------------------------------------------
+// CFlameGraph - Flame graph layout and renderer
+// -----------------------------------------------------------------------------
 class CFlameGraph final
 {
 public:
     // Logical row height at 96 DPI. The view scales this before drawing.
     static constexpr int ROW_HEIGHT = 24;
 
-    // Prepare width-dependent geometry and return its full logical height.
-    // Rendering and hit testing reuse this layout until the root, width, or
-    // DPI-scaled row height changes.
+    // Prepare width-dependent geometry (reused until root, width, or scaled row height changes) and return height.
     int PrepareLayout(const CItem* root, int width, int rowHeight);
 
     // Draw the prepared graph rows. Breadcrumbs are drawn separately so a view
@@ -82,8 +81,8 @@ private:
     static void ComputeChildSpans(const CItem* item, ULONGLONG totalSize,
         LONG left, LONG right, std::vector<ChildSpan>& spans);
 
-    void RenderItem(CDC* pdc, const CItem* item, const CRect& rectangle, bool details) const;
-    void RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rectangle) const;
+    void RenderItem(CDC* pdc, const CItem* item, const CRect& rc, bool details) const;
+    void RenderBreadcrumb(CDC* pdc, const CItem* item, const CRect& rc) const;
     void RenderLabel(CDC* pdc, const CItem* item, const CRect& rc, COLORREF background) const;
 
     template<typename Visitor>

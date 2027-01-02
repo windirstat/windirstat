@@ -24,10 +24,9 @@ int CFileTabbedView::OnCreate(const LPCREATESTRUCT lpCreateStruct)
     {
         const int index = std::to_underlying(tab);
         assert(index == m_tabControl.GetTabCount());
-        if (!pane->Create(nullptr, nullptr, WS_CHILD | WS_VISIBLE, CRect(), &m_tabControl,
-            static_cast<UINT>(WDS_PANE_ID_BASE + index))) return false;
+        if (!pane->CreateChild(0, CRect(), &m_tabControl, WDS_PANE_ID_BASE + index)) return false;
         m_panes.push_back(std::move(pane));
-        m_tabControl.AddTab(m_panes.back().get(), label);
+        m_tabControl.AddTab(m_panes.back().get(), label, tab == FileTab::Tree || tab == FileTab::Largest);
         return true;
     };
     if (!addPane(FileTab::Tree, std::make_unique<CFileTreeView>(), IDS_ALL_FILES) ||
@@ -39,8 +38,6 @@ int CFileTabbedView::OnCreate(const LPCREATESTRUCT lpCreateStruct)
         !addPane(FileTab::StorageAnalytics, std::make_unique<CStorageAnalyticsView>(), IDS_STORAGE_ANALYTICS))
         return -1;
 
-    Localization::UpdateTabControl(m_tabControl);
-    ResetOptionalTabVisibility();
     return 0;
 }
 
@@ -104,9 +101,7 @@ LRESULT CFileTabbedView::OnChangeActiveTab(const WPARAM wp, LPARAM)
         CMainFrame::Get()->SetWatcherToolBarButtons(wp == static_cast<WPARAM>(FileTab::Watcher));
     }
 
-    // Route keyboard focus to the newly active tab's content when focus is
-    // already inside this container (tab clicked while app is focused, or
-    // programmatic switch from within this pane).
+    // Move keyboard focus to the new tab's content when focus is already inside this container.
     if (const auto focused = GetFocus(); focused != nullptr &&
         (focused.Handle() == m_hWnd || IsChild(focused)))
     {

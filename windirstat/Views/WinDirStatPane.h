@@ -18,10 +18,9 @@ struct HoverInfo
     bool logicalSize = false;
 };
 
-//
-// CWinDirStatPane. A plain child window base for splitter/tab panes.
-// It supplies the small subset of pane behavior this UI uses.
-//
+// -----------------------------------------------------------------------------
+// CWinDirStatPane - Base child window for splitter and tab panes
+// -----------------------------------------------------------------------------
 class CWinDirStatPane : public MessageTarget<CWinDirStatPane, CWnd>
 {
 public:

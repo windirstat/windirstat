@@ -7,12 +7,7 @@
 #include "pch.h"
 #include "RecoveryExFat.h"
 
-#ifdef NDEBUG
-#pragma optimize("s", on)
-#endif
-
-// exFAT boot-sector and directory-entry layouts, including their reserved byte ranges.
-// https://learn.microsoft.com/windows/win32/fileio/exfat-specification
+// exFAT boot-sector and directory-entry layouts (https://learn.microsoft.com/windows/win32/fileio/exfat-specification).
 #pragma pack(push, 1)
 struct ExFatBootSector
 {
@@ -284,7 +279,7 @@ ExFatRecovery::ExFatRecovery(const std::wstring& volumeName, Progress* const pro
     DWORD returned = 0;
     if (!DeviceIoControl(m_volume, IOCTL_DISK_GET_LENGTH_INFO, nullptr, 0, &length, sizeof(length),
         &returned, nullptr)) throw Failure{ {}, GetLastError() };
-    if (returned < sizeof(length) || length.Length.QuadPart < ExFatMinVolumeBytes)
+    if (returned < sizeof(length) || std::cmp_less(length.Length.QuadPart, ExFatMinVolumeBytes))
         throw Failure{ {}, ERROR_INVALID_DATA };
     m_length = static_cast<ULONGLONG>(length.Length.QuadPart);
     Initialize(progress);

@@ -8,48 +8,47 @@
 
 #include "UiPanes.h"
 
-// -----------------------------------------------------------------------------
-//  Application command and resource IDs
-// -----------------------------------------------------------------------------
-#include "resource.h"
+void RunTaskWithUiUpdates(const std::function<void()>& task);
+bool WaitForHandleWithUiUpdates(HANDLE handle) noexcept;
+bool PreTranslateWindowTree(HWND stop, MSG* message);
+HWND GetDialogOwner(WindowRef parent = {}) noexcept;
 
-inline constexpr UINT ID_SEPARATOR = 0;
-
-// CWinApp's routes are defined here because ID_APP_EXIT must be visible first.
-// It is inline because this header is included by multiple translation units.
-inline std::span<const RouteEntry> CWinApp::Routes()
+class CDialog : public MessageTarget<CDialog, CWnd>
 {
-    static constexpr std::array entries
+public:
+    explicit CDialog(const UINT templateId, WindowRef parent = {}) : m_parent(parent), m_templateId(templateId) {}
+
+    static std::optional<std::wstring> PickFolder(WindowRef parent = nullptr);
+    static std::vector<std::wstring> PickFolders(WindowRef parent = nullptr, bool multiSelect = true);
+    static std::optional<COLORREF> PickColor(COLORREF initial, WindowRef parent = nullptr);
+
+    virtual INT_PTR ShowModal() { return ShowModalTemplate(); }
+
+    bool CreateModeless(HWND parent);
+    bool PreprocessMessage(MSG* pMsg) override;
+
+    virtual void InitializeLayout() { InitializeDialogFontAndSize(m_hWnd); }
+    virtual bool OnInitDialog() { return true; }
+    virtual void OnOK() { CloseModal(IDOK); }
+    virtual void OnCancel() { CloseModal(IDCANCEL); }
+    void CloseModal(const int result) { EndDialog(m_hWnd, result); }
+    HBRUSH OnCtlColor(CDC* pDC, WindowRef pWnd, UINT nCtlColor);
+
+    static std::span<const RouteEntry> Routes()
     {
-        Route::Command<&OnAppExit>(ID_APP_EXIT),
-    };
-    return entries;
-}
+        static constexpr std::array entries
+        {
+            Route::Command<&OnOK>(IDOK),
+            Route::Command<&OnCancel>(IDCANCEL),
+            Route::Window<&OnCtlColor>(WM_CTLCOLOR),
+        };
+        return entries;
+    }
 
-// CFrameWnd's routes handle ID_VIEW_TOOLBAR and ID_VIEW_STATUS_BAR.
-// It is inline for the same reason as CWinApp's table above.
-inline std::span<const RouteEntry> CFrameWnd::Routes()
-{
-    static constexpr std::array entries
-    {
-        Route::Command<&OnToggleViewBar>(ID_VIEW_TOOLBAR, ID_VIEW_STATUS_BAR),
-        Route::Update<&OnUpdateViewBarMenu>(ID_VIEW_TOOLBAR, ID_VIEW_STATUS_BAR),
-    };
-    return entries;
-}
+protected:
+    INT_PTR ShowModalTemplate(const DLGTEMPLATE* layout = nullptr);
+    WindowRef m_parent;
 
-inline void CFrameWnd::OnToggleViewBar(const UINT nID)
-{
-    CWnd* bar = nID == ID_VIEW_TOOLBAR ? m_topBar : nID == ID_VIEW_STATUS_BAR ? m_bottomBar : nullptr;
-    if (bar == nullptr) return;
-    bar->ShowWindow(bar->IsWindowVisible() ? SW_HIDE : SW_SHOW);
-    UpdateLayout();
-}
-
-inline void CFrameWnd::OnUpdateViewBarMenu(CCmdUI* pCmdUI) const
-{
-    const CWnd* bar = pCmdUI->m_nID == ID_VIEW_TOOLBAR ? m_topBar :
-        pCmdUI->m_nID == ID_VIEW_STATUS_BAR ? m_bottomBar : nullptr;
-    pCmdUI->Enable(bar != nullptr);
-    if (bar != nullptr) pCmdUI->SetCheck(bar->IsWindowVisible() ? 1 : 0);
-}
+private:
+    UINT m_templateId;
+};

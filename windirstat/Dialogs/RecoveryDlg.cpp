@@ -8,10 +8,6 @@
 #include "RecoveryDlg.h"
 #include "IconHandler.h"
 
-#ifdef NDEBUG
-#pragma optimize("s", on)
-#endif
-
 void RecoveryDlg::ProgressAnimation::DrawItem(LPDRAWITEMSTRUCT item)
 {
     auto target = CDC::Borrow(item->hDC);
@@ -65,9 +61,9 @@ bool RecoveryDlg::OnInitDialog()
     m_list.SubclassDlgItem(IDC_RECOVERY_LIST, this);
     m_animation.SubclassDlgItem(IDC_RECOVERY_PROGRESS, this);
     m_list.SetExtendedStyle(LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP);
-    const std::array columns{ IDS_COL_NAME, IDS_RECOVERY_PATH, IDS_COL_SIZE_LOGICAL,
+    constexpr std::array columns{ IDS_COL_NAME, IDS_RECOVERY_PATH, IDS_COL_SIZE_LOGICAL,
         IDS_COL_LAST_CHANGE, IDS_RECOVERY_CONDITION, IDS_RECOVERY_RESULT };
-    const std::array widths{ 160, 220, 85, 120, 180, 210 };
+    constexpr std::array widths{ 160, 220, 85, 120, 180, 210 };
     for (size_t i = 0; i < columns.size(); ++i)
         m_list.InsertColumn(static_cast<int>(i), Localization::Lookup(columns[i]), LVCFMT_LEFT, ScaleForDpi(widths[i]));
     m_list.SetBkColor(DarkMode::SystemColor(COLOR_WINDOW));
@@ -91,8 +87,8 @@ bool RecoveryDlg::OnInitDialog()
     m_icons.emplace_back(&DestroyIcon, Icons::MakeIcon(iconSize, Icons::PaintPause));
     m_icons.emplace_back(&DestroyIcon, Icons::MakeIcon(iconSize, Icons::Char(L'■', RGB(220, 20, 60))));
     m_tooltips.Create(this);
-    const std::array tipIds{ IDC_RECOVERY_BROWSE, IDC_RECOVERY_PLAY, IDC_RECOVERY_PAUSE, IDC_RECOVERY_STOP };
-    const std::array tipKeys{ IDS_MENU_SELECT, IDS_RESUME, IDS_SUSPEND, IDS_STOP };
+    constexpr std::array tipIds{ IDC_RECOVERY_BROWSE, IDC_RECOVERY_PLAY, IDC_RECOVERY_PAUSE, IDC_RECOVERY_STOP };
+    constexpr std::array tipKeys{ IDS_MENU_SELECT, IDS_RESUME, IDS_SUSPEND, IDS_STOP };
     for (size_t i = 0; i < tipIds.size(); ++i)
     {
         GetDlgItem(tipIds[i]).SendMessage(BM_SETIMAGE, IMAGE_ICON, m_icons[i].Get());
@@ -225,7 +221,7 @@ void RecoveryDlg::OnSourceChanged()
     const int selection = GetComboSelection(IDC_RECOVERY_SOURCE);
     m_root = selection >= 0 && static_cast<size_t>(selection) < m_roots.size() ? m_roots[selection] : L"";
 
-    const auto title = std::regex_replace(Localization::Lookup(IDS_MENU_RECOVERY),
+    const auto title = ReplaceRegex(Localization::Lookup(IDS_MENU_RECOVERY),
         std::wregex(LR"(\(&.\)|&|\.{3}$|…$)"), L"");
     SetText(title + (m_root.empty() ? L"" : L" — " + m_root));
     if (m_root.empty()) DisplayError(ErrorText({ {}, ERROR_NOT_READY }));
@@ -257,7 +253,7 @@ void RecoveryDlg::OnScan()
             preview.data.size = record.data.size;
             preview.modified = record.modified;
             preview.confidence = record.confidence;
-            const std::lock_guard lock(m_resultMutex);
+            const std::scoped_lock lock(m_resultMutex);
             m_pendingRecords.push_back(std::move(preview));
         });
     });
@@ -273,6 +269,7 @@ void RecoveryDlg::OnPause()
 void RecoveryDlg::OnStop()
 {
     if (!m_busy) return;
+
     // Release paused work and interrupt synchronous reads so cancellation can finish.
     m_progress.cancel = true;
     m_progress.paused = false;
@@ -283,6 +280,7 @@ void RecoveryDlg::OnStop()
 void RecoveryDlg::OnCancel()
 {
     if (!m_busy) { CLayoutDialog::OnCancel(); return; }
+
     // Defer closing until the timer confirms the worker has stopped.
     m_closing = true;
     OnStop();
@@ -309,7 +307,7 @@ void RecoveryDlg::OnTimer(const UINT_PTR timer)
         // Move queued results out of the lock before updating visible rows.
         std::vector<std::pair<size_t, std::wstring>> outcomes;
         {
-            const std::lock_guard lock(m_resultMutex);
+            const std::scoped_lock lock(m_resultMutex);
             outcomes.swap(m_pendingOutcomes);
         }
         for (auto& [index, outcome] : outcomes) m_outcomes[index] = std::move(outcome);
@@ -323,7 +321,7 @@ void RecoveryDlg::OnTimer(const UINT_PTR timer)
     {
         std::vector<RecoveryShared::Record> records;
         {
-            const std::lock_guard lock(m_resultMutex);
+            const std::scoped_lock lock(m_resultMutex);
             records.swap(m_pendingRecords);
         }
         if (!records.empty())
@@ -342,6 +340,7 @@ void RecoveryDlg::OnTimer(const UINT_PTR timer)
         m_animation.Invalidate(false);
         return;
     }
+
     // Join before reading final worker state or closing the dialog.
     if (m_worker.joinable()) m_worker.join();
     ::KillTimer(Handle(), 1);
@@ -402,7 +401,7 @@ void RecoveryDlg::UpdateList(const size_t first, const bool append)
         for (size_t i = first; i < m_scan.records.size(); ++i)
         {
             const auto& record = m_scan.records[i];
-            if (pattern ? !std::regex_search(record.path, *pattern) : (!filter.empty() &&
+            if (pattern ? !MatchesRegex(record.path, *pattern) : (!filter.empty() &&
                 StrStrIW(record.path.c_str(), filter.c_str()) == nullptr &&
                 !PathMatchSpecW(record.name.c_str(), filter.c_str()))) continue;
             visible.push_back(i);
@@ -430,6 +429,7 @@ void RecoveryDlg::UpdateList(const size_t first, const bool append)
         if (previous <= last) m_list.RedrawItems(previous, last);
         return;
     }
+
     // Preserve selected file identities when filtering and sorting change row positions.
     const int top = m_list.GetTopIndex();
     const auto anchor = top > 0 && static_cast<size_t>(top) < m_visible.size() ? m_visible[top] : SIZE_MAX;
@@ -531,6 +531,7 @@ void RecoveryDlg::OnDisplayInfo(NMHDR* header, LRESULT* result)
     auto& item = reinterpret_cast<NMLVDISPINFO*>(header)->item;
     if (!(item.mask & LVIF_TEXT) ||
         item.iItem < 0 || static_cast<size_t>(item.iItem) >= m_visible.size()) return;
+
     // Retain callback text until the list view finishes consuming it.
     m_cell = CellText(m_visible[item.iItem], item.iSubItem);
     item.pszText = m_cell.data();
@@ -539,18 +540,20 @@ void RecoveryDlg::OnDisplayInfo(NMHDR* header, LRESULT* result)
 void RecoveryDlg::OnRecover()
 {
     if (m_busy || m_filterPending || !m_filterValid || !m_volume) return;
+
     // Snapshot record identities before the worker updates per-file results.
     std::vector<size_t> selected;
     for (int item = m_list.GetNextItem(-1, LVNI_SELECTED); item >= 0; item = m_list.GetNextItem(item, LVNI_SELECTED))
         selected.push_back(m_visible[item]);
     if (selected.empty()) return;
     std::wstring destination;
-    try { destination = m_volume->ValidateDestination(GetText(IDC_RECOVERY_DEST)); }
+    try { destination = RecoveryShared::ValidateDestination(GetText(IDC_RECOVERY_DEST)); }
     catch (const RecoveryShared::Failure& failure)
     {
         DisplayError(ErrorText(failure));
         return;
     }
+
     // A same-volume pair shares one volume GUID; remember approval for this dialog session.
     const auto& source = m_volume->Name();
     if (_wcsnicmp(destination.c_str(), source.c_str(), source.size()) == 0 &&
@@ -582,7 +585,7 @@ void RecoveryDlg::OnRecover()
                 if (m_error.empty()) m_error = outcome;
             }
             {
-                const std::lock_guard lock(m_resultMutex);
+                const std::scoped_lock lock(m_resultMutex);
                 m_pendingOutcomes.emplace_back(index, std::move(outcome));
             }
         }

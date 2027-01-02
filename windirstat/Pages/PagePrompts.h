@@ -9,9 +9,9 @@
 #include "pch.h"
 #include "PageShared.h"
 
-//
-// CPagePrompts. "Settings" property page "Prompts".
-//
+// -----------------------------------------------------------------------------
+// CPagePrompts - Settings page: Prompts
+// -----------------------------------------------------------------------------
 class CPagePrompts final : public MessageTarget<CPagePrompts, CSettingsPage>
 {
 public:

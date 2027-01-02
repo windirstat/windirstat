@@ -414,7 +414,7 @@ function Test-FilterWorkerFailure {
         # A valid wildcard can exceed the runtime's regex complexity limit during enumeration.
         $runner = New-TestRunner @{
             Options = @{ ScanningThreads = $threads; FilteringUseRegex = 0 }
-            DriveSelect = @{ FilteringExcludeFiles = '*-*-*-*-*-*-*-*-*.log' }
+            DriveSelect = @{ FilteringExcludeFiles = '*-*-*-*-*-*-*-*-*.lo?' }
         }
         $report = Join-Path $Context.Root "worker-$threads.csv"
         $result = Invoke-TestProcess $runner @('/saveto', $report, $Context.Fixture) -Seconds 10

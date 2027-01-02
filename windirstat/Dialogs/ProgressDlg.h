@@ -11,16 +11,19 @@ class CWdsProgressCtrl final : public MessageTarget<CWdsProgressCtrl, CProgressC
 {
 public:
     CWdsProgressCtrl() = default;
-
-protected:
-    void OnPaint();
-    bool OnEraseBkgnd(CDC*) { return true; }
-public:
+    void AdvanceMarquee();
+    void SetPercentage(int percent);
     static std::span<const RouteEntry> Routes();
 
+private:
+    float m_marqueePhase = 0;
+    void OnPaint();
+    bool OnEraseBkgnd(CDC*) { return true; }
 };
 
-// Run a task with progress feedback in a modal dialog or an owner-accessible modeless window.
+// -----------------------------------------------------------------------------
+// CProgressDlg - Modal or modeless progress dialog for background tasks
+// -----------------------------------------------------------------------------
 class CProgressDlg final : public MessageTarget<CProgressDlg, CDialog>
 {
 public:
@@ -34,13 +37,15 @@ public:
     ~CProgressDlg() override = default;
 
     INT_PTR ShowModal() override;
+
     // The task can show the initially hidden dialog. On completion the UI thread calls again
-    // to check for more work, then calls closed after the window has been destroyed.
-    bool ShowModeless(std::function<bool()> again, std::function<void()> closed);
+    // to check for more work on success, then reports the result after destroying the window.
+    bool ShowModeless(std::function<bool()> again, std::function<void(DWORD)> closed);
 
     // Methods for task lambda to interact with the dialog
     bool IsCancelled() const noexcept { return m_cancelRequested.load(); }
     void Increment() noexcept { ++m_current; }
+
     // Queuing increases the total immediately. Starting a new batch preserves completed work.
     void Queue(ULONGLONG estimate);
     void NextBatch(ULONGLONG estimate);
@@ -83,7 +88,9 @@ private:
     ULONGLONG m_queued = 0;
     const Flags m_flags = Flags::None;
     std::function<bool()> m_again;
-    std::function<void()> m_closed;
+    std::function<void(DWORD)> m_closed;
+    std::atomic<bool> m_workerComplete = false;
+    DWORD m_error = ERROR_SUCCESS;
 
     // Destroy the worker before the state accessed by its task.
     std::jthread m_workerThread;
@@ -98,7 +105,6 @@ inline std::span<const RouteEntry> CProgressDlg::Routes()
     {
         Route::Window<&OnTimer>(WM_TIMER),
         Route::Window<&OnWorkerComplete>(WM_WORKER_COMPLETE),
-        Route::Control<&OnCancel>(BN_CLICKED, IDCANCEL),
     };
     return entries;
 }

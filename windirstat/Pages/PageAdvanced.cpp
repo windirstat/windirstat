@@ -8,7 +8,7 @@
 #include "PageAdvanced.h"
 #include "FileTopControl.h"
 
-CPageAdvanced::CPageAdvanced() : MessageTarget(IDD, L"IDS_PAGE_ADVANCED_TITLE")
+CPageAdvanced::CPageAdvanced() : MessageTarget(IDD)
 {
 }
 
@@ -31,7 +31,7 @@ void CPageAdvanced::InitializePage()
     LoadBinds(NumberBindings);
 }
 
-std::optional<CPropertyPage::ValidationError> CPageAdvanced::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPageAdvanced::PrepareSettings()
 {
     auto numbers = ReadBinds(NumberBindings);
     if (!numbers) return numbers.error();

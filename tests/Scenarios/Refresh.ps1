@@ -35,9 +35,10 @@ function Assert-RefreshTimestamps {
 function Test-RefreshTimestamps {
     param($Context, $Case)
     $folder = Join-Path $Context.Fixture 'changed'
+    $now = [datetime]::UtcNow
     $paths = @(foreach ($index in 0..3) {
         $path = New-TestFile (Join-Path $folder "file-$index.bin") (16384 -shr $index)
-        [IO.File]::SetLastWriteTimeUtc($path, [datetime]::new(2030 - $index, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))
+        [IO.File]::SetLastWriteTimeUtc($path, $now.AddDays(4 - $index))
         $path
     })
     $app = Start-TestApp @($Context.Fixture) -Hidden -Settings @{
@@ -59,12 +60,12 @@ function Test-RefreshTimestamps {
             'Removing consecutive newest children updates the folder and ancestor timestamps'
     }
 
-    foreach ($year in 2031, 2020) {
+    foreach ($days in 5, -1) {
         Select-AppRows $app $list @($paths[2])
-        [IO.File]::SetLastWriteTimeUtc($paths[2], [datetime]::new($year, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))
+        [IO.File]::SetLastWriteTimeUtc($paths[2], $now.AddDays($days))
         Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
         $times = [NativeListViewHelper]::GetItemTexts($list, 8)
-        $newest = $year -eq 2031 ? $paths[2] : $paths[3]
+        $newest = $days -gt 0 ? $paths[2] : $paths[3]
         $latest = $times[(Find-AppRow $list $newest)]
         foreach ($path in $Context.Fixture, $folder) {
             Assert-Equal $times[(Find-AppRow $list $path)] $latest `
@@ -79,7 +80,7 @@ function Test-RefreshTimestamps {
         'Selected refresh removes a file that now falls below the size filter'
 
     Select-AppRows $app $list @($folder)
-    [IO.File]::SetLastWriteTimeUtc($paths[3], [datetime]::new(2021, 1, 1, 0, 0, 0, [DateTimeKind]::Utc))
+    [IO.File]::SetLastWriteTimeUtc($paths[3], $now.AddDays(-2))
     Invoke-AppCommand $app 'ID_REFRESH_SELECTED' -Wait
     Assert-RefreshTimestamps $app $list $Context.Fixture $folder 'Refreshed directory timestamps match a new scan'
     Assert-True (-not [TestDesktop]::IsWindowVisible($app.Window)) 'Timestamp checks leave the main window hidden'

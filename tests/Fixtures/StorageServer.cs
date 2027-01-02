@@ -389,6 +389,7 @@ public sealed class WdsStorageFixture
             new KeyValuePair<string, int>("a-good/file.txt", 3),
             new KeyValuePair<string, int>("z-denied/file.txt", 5)
         };
+
         // A null size denotes a common prefix. Zero is a valid object size.
         var entries = new SortedDictionary<string, int?>(StringComparer.Ordinal);
         foreach (var entry in objects)

@@ -52,12 +52,7 @@ int PersistedSettingStorage::ReadInt(const std::wstring& section, const std::wst
 bool PersistedSettingStorage::WriteInt(const std::wstring& section, const std::wstring& entry,
     const int value) const
 {
-    if (m_iniPath)
-    {
-        wchar_t buffer[32] = {};
-        if (_itow_s(value, buffer, 10) != 0) return false;
-        return WritePrivateProfileStringW(section.c_str(), entry.c_str(), buffer, m_iniPath->c_str());
-    }
+    if (m_iniPath) return WriteString(section, entry, std::to_wstring(value));
 
     CRegKey key;
     return key.Create(HKEY_CURRENT_USER, RegistryPath(section).c_str(), nullptr, REG_OPTION_NON_VOLATILE,
@@ -71,6 +66,7 @@ std::wstring PersistedSettingStorage::ReadString(const std::wstring& section, co
     {
         constexpr DWORD initialBufferSize = 8192;
         constexpr DWORD maximumValueLength = 1024 * 1024;
+
         // Allow a terminator and one spare character so a maximum-length value cannot look truncated.
         constexpr DWORD maximumBufferSize = maximumValueLength + 2;
         const size_t defaultBufferSize = std::min<size_t>(defaultValue.size(), maximumValueLength) + 1;
@@ -84,6 +80,7 @@ std::wstring PersistedSettingStorage::ReadString(const std::wstring& section, co
                     buffer, bufferSize, m_iniPath->c_str());
             });
             if (value.size() < bufferSize - 1) return value;
+
             // Do not return a truncated setting that could later be saved destructively.
             if (bufferSize == maximumBufferSize) return defaultValue;
             bufferSize = std::min(bufferSize * 2, maximumBufferSize);
@@ -114,6 +111,9 @@ bool PersistedSettingStorage::WriteString(const std::wstring& section, const std
 {
     if (m_iniPath)
     {
+        // Skip unchanged profile writes. A missing key must differ even when saving an empty string.
+        if (ReadString(section, entry, value.empty() ? L"1" : L"") == value) return true;
+
         // INI profile reads discard unquoted boundary spaces.
         const std::wstring stored = value.starts_with(L' ') || value.ends_with(L' ')
             ? std::format(L"\"{}\"", value) : value;
@@ -274,10 +274,11 @@ template <> void Setting<bool>::WritePersistedProperty()
 template <> void Setting<std::wstring>::ReadPersistedProperty()
 {
     m_value = GetPersistedSettingStorage().ReadString(m_section, m_entry, m_value);
+
     // Multiline settings store each line break as a record separator.
     if (!m_value.contains(L'\x1E')) return;
     static const std::wregex reRead(LR"(\x1E)");
-    m_value = std::regex_replace(m_value, reRead, L"\r\n");
+    m_value = ReplaceRegex(m_value, reRead, L"\r\n");
 }
 
 template <> void Setting<std::wstring>::WritePersistedProperty()
@@ -287,7 +288,7 @@ template <> void Setting<std::wstring>::WritePersistedProperty()
     else
     {
         static const std::wregex lineBreak(LR"(\r\n|\r|\n)");
-        storage.WriteString(m_section, m_entry, std::regex_replace(m_value, lineBreak, L"\x1E"));
+        storage.WriteString(m_section, m_entry, ReplaceRegex(m_value, lineBreak, L"\x1E"));
     }
 }
 

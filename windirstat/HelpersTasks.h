@@ -50,8 +50,7 @@ constexpr std::array HashAlgorithms = {
     HashAlgorithmInfo{ HASH_XXHASH, nullptr, L"xxHash" }
 };
 
-// Used at runtime to distinguish between mount points and junction points since they
-// share the same reparse tag on the file system.
+// Distinguish mount points from junction points, which share the same reparse tag.
 constexpr DWORD IO_REPARSE_TAG_JUNCTION_POINT = ~IO_REPARSE_TAG_MOUNT_POINT;
 
 template<typename T>
@@ -63,9 +62,11 @@ constexpr T* ByteOffset(void* ptr, const std::ptrdiff_t offset) noexcept
 // Task helpers declarations grouped by functionality
 
 // WMI helpers
-void QueryShadowCopies(ULONGLONG& count, ULONGLONG& bytesUsed);
-std::vector<std::wstring> QueryWmiStringProperty(const std::wstring& wmiClass, const std::wstring& property, const std::wstring& whereClause);
-void RemoveWmiInstances(const std::wstring& wmiClass, CProgressDlg* pdlg, const std::wstring& whereClause = L"__PATH IS NOT NULL");
+std::pair<ULONGLONG, ULONGLONG> QueryShadowCopies();
+std::vector<std::wstring> QueryWmiStringProperty(std::wstring_view wmiClass, const wchar_t* property,
+    std::wstring_view whereClause);
+HRESULT RemoveWmiInstances(std::wstring_view wmiClass, CProgressDlg* pdlg,
+    std::wstring_view whereClause = L"__PATH IS NOT NULL");
 bool CreateShadowCopy(const std::wstring& volumePath);
 
 // Disk utilities
@@ -113,7 +114,6 @@ DWORD CreateHardlinkFromFile(const std::wstring& sourcePath, const std::wstring&
     const CProgressDlg& progress);
 
 // File hashing
-class CItem;
 HRESULT OpenMtpStream(const CItem* item, CComPtr<IStream>& stream);
 HRESULT ReadFileContent(HANDLE file, IStream* stream, void* buffer, ULONG size, ULONG* bytesRead,
     std::optional<ULONGLONG> offset = std::nullopt);

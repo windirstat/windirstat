@@ -9,9 +9,9 @@
 #include "pch.h"
 #include "PageShared.h"
 
-//
-// CPageAdvanced. "Settings" property page "Advanced".
-//
+// -----------------------------------------------------------------------------
+// CPageAdvanced - Settings page: Advanced
+// -----------------------------------------------------------------------------
 class CPageAdvanced final : public MessageTarget<CPageAdvanced, CSettingsPage>
 {
 public:

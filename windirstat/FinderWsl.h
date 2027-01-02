@@ -9,16 +9,18 @@
 #include "pch.h"
 #include "Finder.h"
 
-// A registered WSL 2 distribution and the virtual disk that holds its root filesystem.
+// -----------------------------------------------------------------------------
+// WslDistro - Registered WSL 2 distribution and virtual disk
+// -----------------------------------------------------------------------------
 struct WslDistro
 {
     std::wstring name;
     std::wstring vhdPath;
 };
 
-// Loads WSL trees by running a static Linux helper inside the distribution, much as
-// FinderNtfsContext loads a volume from its MFT; each tree is rooted at the item that
-// requested it and is immutable once published.
+// -----------------------------------------------------------------------------
+// FinderWslContext - Loads immutable WSL trees via an in-distro Linux helper
+// -----------------------------------------------------------------------------
 class FinderWslContext final
 {
     friend class FinderWsl;
@@ -52,8 +54,7 @@ class FinderWslContext final
 
 public:
 
-    // Returns the tree listing this folder, loading one rooted at it when no loaded tree does;
-    // null means the helper failed for a selected distribution, whose folders need basic enumeration.
+    // Return the tree containing this folder (loading one if needed); null falls back to basic enumeration.
     const Tree* Resolve(CItem* item, BlockingQueue<CItem*>* queue);
 };
 

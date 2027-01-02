@@ -375,6 +375,7 @@ int wmain(const int argc, wchar_t** argv)
             for (auto directory = deep; directory.size() > base.size(); directory.resize(directory.rfind(L'\\')))
                 WinCheck(RemoveDirectoryW(directory.c_str()), "delete deep fixture directory");
         }
+
         // Flush filesystem metadata before the readers inspect the raw volume.
         WinCheck(FlushFileBuffers(OpenVolume(source)), "flush volume");
 

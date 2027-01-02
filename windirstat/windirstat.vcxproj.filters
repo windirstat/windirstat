@@ -343,6 +343,9 @@
     <ClInclude Include="HelpersInterface.h">
       <Filter>Header Files\Core\Helpers</Filter>
     </ClInclude>
+    <ClInclude Include="HelpersRegex.h">
+      <Filter>Header Files\Core\Helpers</Filter>
+    </ClInclude>
     <ClInclude Include="HelpersTasks.h">
       <Filter>Header Files\Core\Helpers</Filter>
     </ClInclude>
@@ -372,9 +375,6 @@
     </ClInclude>
     <ClInclude Include="..\contrib\xxhash\xxhash.h">
       <Filter>Header Files\Contrib</Filter>
-    </ClInclude>
-    <ClInclude Include="UiApplication.h">
-      <Filter>Header Files\User Interface\Framework</Filter>
     </ClInclude>
     <ClInclude Include="UiControls.h">
       <Filter>Header Files\User Interface\Framework</Filter>
@@ -607,6 +607,9 @@
       <Filter>Source Files\Core\Finders</Filter>
     </ClCompile>
     <ClCompile Include="HelpersInterface.cpp">
+      <Filter>Source Files\Core\Helpers</Filter>
+    </ClCompile>
+    <ClCompile Include="HelpersRegex.cpp">
       <Filter>Source Files\Core\Helpers</Filter>
     </ClCompile>
     <ClCompile Include="HelpersTasks.cpp">

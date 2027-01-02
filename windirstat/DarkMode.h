@@ -25,7 +25,7 @@ public:
         Edge = COLOR_3DHIGHLIGHT, Desktop = COLOR_BACKGROUND
     };
 
-    // Check if dark mode is supported on this system
+    // Check if dark mode is currently active
     static bool IsDarkModeActive() noexcept { return s_darkModeEnabled; }
     static bool IsHighContrastActive() noexcept { return s_highContrastEnabled; }
     static COLORREF Color(ColorRole role);

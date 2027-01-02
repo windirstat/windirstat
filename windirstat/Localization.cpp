@@ -19,7 +19,7 @@ std::wstring Localization::FormatImpl(const std::wstring_view format, const std:
     }
     catch (const std::format_error&)
     {
-        // Display the untranslated placeholders if a custom format string is malformed.
+        // Return the raw format string if formatting fails (e.g., malformed custom translation).
         return formatString;
     }
 }
@@ -35,7 +35,7 @@ bool Localization::CrackStrings(const std::wstring_view data)
 {
     // Read the data line by line
     bool loaded = false;
-    for (const auto& range : std::views::split(data, L'\n'))
+    for (const auto range : std::views::split(data, L'\n'))
     {
         // Parse the string after the first equals
         std::wstring line(std::from_range, range);
@@ -152,12 +152,10 @@ void Localization::UpdateMenu(MenuRef menu)
     }
 }
 
-void Localization::UpdateTabControl(CTabControl& tab)
+std::wstring Localization::TabLabel(const std::wstring_view name)
 {
-    for (const int i : std::views::iota(0, tab.GetTabCount()))
-    {
-        if (const auto* label = FindLabel(tab.GetTabLabel(i))) tab.SetTabLabel(i, L" " + *label + L" ");
-    }
+    if (const auto* label = FindLabel(name)) return L" " + *label + L" ";
+    return std::wstring(name);
 }
 
 void Localization::UpdateWindowText(WindowRef wnd)

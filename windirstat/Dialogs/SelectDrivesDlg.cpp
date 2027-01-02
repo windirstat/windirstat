@@ -7,6 +7,7 @@
 #include "pch.h"
 #include "Filtering.h"
 #include "SelectDrivesDlg.h"
+#include "PageShared.h"
 #include "FinderBasic.h"
 #include "FinderMtp.h"
 #include "FinderWsl.h"
@@ -54,7 +55,7 @@ private:
     int m_footerSpace = 0;
 };
 
-class CStorageSelectionPage final : public MessageTarget<CStorageSelectionPage, CPropertyPage>
+class CStorageSelectionPage final : public MessageTarget<CStorageSelectionPage, CDialog>
 {
 public:
     CStorageSelectionPage(CCloudConnectionDlg* owner, const RemoteProtocol protocol) :
@@ -66,7 +67,6 @@ public:
 
     bool OnInitDialog() override
     {
-        CPropertyPage::OnInitDialog();
         Localization::UpdateDialogs(*this);
         DarkMode::AdjustControls(Handle());
         m_headingFont.Attach(CFont(GetDlgItem(IDC_REMOTE_CREDENTIALS).GetFont(), FW_BOLD).Detach());
@@ -179,12 +179,12 @@ public:
 
     bool OnCommand(const WPARAM wParam, const LPARAM lParam) override
     {
-        if (m_loading || lParam == 0) return CPropertyPage::OnCommand(wParam, lParam);
+        if (m_loading || lParam == 0) return CDialog::OnCommand(wParam, lParam);
         const auto notification = HIWORD(wParam);
         if (notification == EN_SETFOCUS || notification == BN_SETFOCUS)
         {
             ScrollIntoView(reinterpret_cast<HWND>(lParam));
-            return CPropertyPage::OnCommand(wParam, lParam);
+            return CDialog::OnCommand(wParam, lParam);
         }
         if (notification == EN_CHANGE)
         {
@@ -215,7 +215,7 @@ public:
             if (LOWORD(wParam) == IDC_REMOTE_CHANGE) FocusInput();
             return true;
         }
-        return CPropertyPage::OnCommand(wParam, lParam);
+        return CDialog::OnCommand(wParam, lParam);
     }
 
     static std::span<const RouteEntry> Routes()
@@ -361,7 +361,7 @@ bool CCloudConnectionDlg::OnInitDialog()
     for (const auto protocol : providers)
     {
         auto page = std::make_unique<CStorageSelectionPage>(this, protocol);
-        if (!page->Create(this)) { CloseModal(-1); return false; }
+        if (!page->CreateModeless(m_hWnd)) { CloseModal(-1); return false; }
         providerList.SendMessage(CB_ADDSTRING, 0, page->GetText().c_str());
         page->ShowWindow(SW_HIDE);
         page->EnableWindow(false);
@@ -427,6 +427,7 @@ void CCloudConnectionDlg::FitEditor()
 {
     const auto* page = ActivePage();
     if (!page) return;
+
     // Move a tall editor up to keep its footer on screen.
     const CRect workArea = GetWorkArea(Handle());
     const int height = EditorHeight(*page, workArea);
@@ -673,11 +674,11 @@ void CDrivesList::SelectItem(const CDriveItem* item)
     SetItemState(i, LVIS_SELECTED, LVIS_SELECTED);
 }
 
-void CDrivesList::OnDoubleClick(NMHDR* /*pNMHDR*/, LRESULT* pResult)
+void CDrivesList::OnDoubleClick(NMHDR* pNMHDR, LRESULT* pResult)
 {
     *pResult = false;
 
-    const int i = HitTest(ToClient(CurrentMessage().pt));
+    const int i = HitTest(reinterpret_cast<NMITEMACTIVATE*>(pNMHDR)->ptAction);
     if (i < 0) return;
 
     constexpr UINT selection = LVIS_SELECTED | LVIS_FOCUSED;
@@ -740,8 +741,7 @@ static bool HandleFolderPaste(const HWND edit)
 
         // Keep each nonblank line without its outer whitespace and quotes.
         static const std::wregex path(LR"([^\s"](?:[^\r\n]*[^\s"])?)");
-        for (std::wcregex_iterator it(text, text + input.size(), path), end; it != end; ++it)
-            paths.push_back(it->str());
+        paths = FindRegexMatches(input, path);
     }
 
     // Leave the selection intact if no usable paths remain.
@@ -986,8 +986,7 @@ bool CSelectDrivesDlg::SaveSelection()
         // Persist manual selection independently of the active scan mode.
         if (selected) selectedDrives.emplace_back(item->GetDrive());
 
-        // m_drives is the set of paths actually handed to the scanner
-        // Keep "All Local Drives" limited to direct filesystem volumes
+        // Keep m_drives ("All Local Drives") limited to direct filesystem volumes passed to the scanner.
         if ((m_radio == RADIO_TARGET_DRIVES_ALL && item->IsLocalVolume()) ||
             (m_radio == RADIO_TARGET_DRIVES_SUBSET && selected))
         {
@@ -1252,7 +1251,7 @@ bool CSelectCloudDlg::OnInitDialog()
     const auto heading = GetDlgItem(IDC_REMOTE_RECENT_LABEL);
     m_headingFont.Attach(CFont(heading.GetFont(), FW_BOLD).Detach());
     heading.SetFont(m_headingFont);
-    const std::array columns{ IDS_REMOTE_TARGET, IDS_REMOTE_PROVIDER, IDS_S3_ENDPOINT };
+    constexpr std::array columns{ IDS_REMOTE_TARGET, IDS_REMOTE_PROVIDER, IDS_S3_ENDPOINT };
     for (const auto [index, key] : std::views::enumerate(columns))
     {
         auto label = Localization::Lookup(key);

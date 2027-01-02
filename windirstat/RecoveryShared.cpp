@@ -10,10 +10,6 @@
 #include "RecoveryExFat.h"
 #include "RecoveryFat.h"
 
-#ifdef NDEBUG
-#pragma optimize("s", on)
-#endif
-
 // Recycle Bin $I layouts have no padding between their on-disk fields.
 #pragma pack(push, 1)
 struct RecycleHeader

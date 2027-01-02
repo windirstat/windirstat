@@ -9,7 +9,7 @@
 #include "UiWindow.h"
 
 // -----------------------------------------------------------------------------
-//  Standard controls
+// Standard controls
 // -----------------------------------------------------------------------------
 class CStatic : public CWnd
 {
@@ -29,12 +29,13 @@ public:
         return CreateEx(0, WC_BUTTONW, lpszCaption, dwStyle, rect, pParentWnd, nID);
     }
     HICON SetIcon(HICON hIcon) { return reinterpret_cast<HICON>(SendNativeMessage(BM_SETIMAGE, IMAGE_ICON, hIcon)); }
+
     // Offset in 96-DPI units, also scaled with the application font size.
     void SetTextOffset(const CPoint& offset);
     static std::span<const RouteEntry> Routes();
 
 private:
-    bool OnCustomDraw(UINT id, NMHDR* header, LRESULT* result);
+    bool OnCustomDraw(NMHDR* header, LRESULT* result);
     CPoint m_textOffset;
     HDC m_textDrawDc = nullptr;
     CPoint m_textDrawOrigin;
@@ -115,7 +116,6 @@ public:
     std::pair<int, int> GetRange() const { PBRANGE range{}; SendNativeMessage(PBM_GETRANGE, true, &range); return { range.iLow, range.iHigh }; }
     void SetRange(const int nMin, const int nMax) { SendNativeMessage(PBM_SETRANGE32, static_cast<WPARAM>(nMin), static_cast<LPARAM>(nMax)); }
     COLORREF SetBkColor(const COLORREF c) { return static_cast<COLORREF>(SendNativeMessage(PBM_SETBKCOLOR, 0, static_cast<LPARAM>(c))); }
-    void SetMarquee(const bool on, const int ms) { SendNativeMessage(PBM_SETMARQUEE, static_cast<WPARAM>(on), static_cast<LPARAM>(ms)); }
 };
 
 class CSliderCtrl final : public MessageTarget<CSliderCtrl, CWnd>
@@ -128,7 +128,7 @@ public:
     static std::span<const RouteEntry> Routes();
 
 private:
-    bool OnCustomDraw(UINT id, NMHDR* header, LRESULT* result);
+    bool OnCustomDraw(NMHDR* header, LRESULT* result);
 };
 
 class CRichEditCtrl final : public CWnd
@@ -240,8 +240,8 @@ public:
     {
         LVITEMW it{}; it.state = state; it.stateMask = mask; return static_cast<bool>(SendNativeMessage(LVM_SETITEMSTATE, static_cast<WPARAM>(i), &it));
     }
-    int  GetNextItem(const int i, const int flags) const { return static_cast<int>(SendNativeMessage(LVM_GETNEXTITEM, static_cast<WPARAM>(i), (LPARAM)flags)); }
-    int  GetSelectionMark() const { return static_cast<int>(SendNativeMessage(LVM_GETSELECTIONMARK)); }
+    int  GetNextItem(const int i, const int flags) const { return m_hWnd ? static_cast<int>(SendNativeMessage(LVM_GETNEXTITEM, static_cast<WPARAM>(i), (LPARAM)flags)) : -1; }
+    int  GetSelectionMark() const { return m_hWnd ? static_cast<int>(SendNativeMessage(LVM_GETSELECTIONMARK)) : -1; }
     int  SetSelectionMark(const int i) { return static_cast<int>(SendNativeMessage(LVM_SETSELECTIONMARK, 0, (LPARAM)i)); }
     UINT GetSelectedCount() const { return static_cast<UINT>(SendNativeMessage(LVM_GETSELECTEDCOUNT)); }
     int  GetTopIndex() const { return static_cast<int>(SendNativeMessage(LVM_GETTOPINDEX)); }
@@ -346,7 +346,7 @@ class CDarkHeaderListCtrl final : public CListCtrl
 };
 
 // -----------------------------------------------------------------------------
-//  CWaitCursor
+// CWaitCursor
 // -----------------------------------------------------------------------------
 class CWaitCursor final
 {
@@ -361,47 +361,58 @@ private:
 class ScopedRedrawPause final
 {
 public:
-    explicit ScopedRedrawPause(CWnd* window) : m_window(window) { m_window->SetRedraw(false); }
-    ~ScopedRedrawPause() { m_window->SetRedraw(true); m_window->Invalidate(); }
+    explicit ScopedRedrawPause(CWnd* window) noexcept
+    {
+        // WM_SETREDRAW can make a hidden control visible when drawing resumes.
+        if (!window->m_redrawDepth && !(window->GetStyle() & WS_VISIBLE)) return;
+        m_window = window;
+        if (window->m_redrawDepth++ == 0) window->SetRedraw(false);
+    }
+
+    ~ScopedRedrawPause()
+    {
+        if (!m_window || --m_window->m_redrawDepth != 0) return;
+        m_window->SetRedraw(true);
+        m_window->Invalidate();
+    }
 
     ScopedRedrawPause(const ScopedRedrawPause&) = delete;
     ScopedRedrawPause& operator=(const ScopedRedrawPause&) = delete;
 
 private:
-    CWnd* m_window;
+    CWnd* m_window = nullptr;
 };
 
 class CBufferedDC final : public CDC
 {
 public:
     CBufferedDC(CDC& target, WindowRef window)
-        : CDC(&target), m_target(target), m_bitmap(&target, window.GetClientRect().Width(),
-            window.GetClientRect().Height()), m_rect(window.GetClientRect())
+        : CBufferedDC(target, window.GetClientRect()) {}
+
+    CBufferedDC(CDC& target, const CRect& rect)
+        : CDC(target.Handle(), false), m_target(target), m_rect(rect), m_buffer(&target),
+        m_bitmap(&target, m_rect.Width(), m_rect.Height()), m_selection(&m_buffer, &m_bitmap),
+        m_restore(m_selection ? nullptr : &target)
     {
-        if (!*this || !m_bitmap) return;
-        const HGDIOBJ previousBitmap = SelectObject(m_hDC, m_bitmap);
-        if (previousBitmap == nullptr || previousBitmap == HGDI_ERROR) return;
-        m_previousBitmap = static_cast<HBITMAP>(previousBitmap);
-        SetViewportOrg(-m_rect.left, -m_rect.top);
+        // Paint directly into the caller's DC if a back buffer is unavailable.
+        if (m_selection)
+        {
+            m_hDC = m_buffer.Handle();
+            SetViewportOrg(-m_rect.left, -m_rect.top);
+        }
     }
     ~CBufferedDC()
     {
-        if (m_previousBitmap == nullptr) return;
+        if (!m_selection) return;
         SetViewportOrg(0, 0);
         m_target.BitBlt(m_rect.left, m_rect.top, m_rect.Width(), m_rect.Height(), this, 0, 0, SRCCOPY);
-        SelectObject(m_hDC, m_previousBitmap);
     }
-
-    CBufferedDC(const CBufferedDC&) = delete;
-    CBufferedDC& operator=(const CBufferedDC&) = delete;
 
 private:
     CDC& m_target;
-    CBitmap m_bitmap;
-    HBITMAP m_previousBitmap = nullptr;
     CRect m_rect;
+    CDC m_buffer;
+    CBitmap m_bitmap;
+    GdiObjectSelection m_selection;
+    ScopedDcState m_restore;
 };
-
-// -----------------------------------------------------------------------------
-//  Native common-dialog helpers
-// -----------------------------------------------------------------------------

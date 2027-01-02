@@ -14,8 +14,7 @@ void CGraphView::SuspendRecalculationDrawing(const bool suspend)
 
     if (suspend)
     {
-        // Refresh scans can remove items immediately after this call. Drop all
-        // cached item pointers and renderer geometry before mutation starts.
+        // Drop cached item pointers and geometry before refresh scans can remove items.
         ResetInputState();
         OnSuspending();
         Inactivate();
@@ -23,25 +22,6 @@ void CGraphView::SuspendRecalculationDrawing(const bool suspend)
 
     m_drawingSuspended = suspend;
     if (!suspend) Invalidate();
-}
-
-bool CGraphView::PreCreateWindow(CREATESTRUCT& cs)
-{
-    if (!CWinDirStatPane::PreCreateWindow(cs)) return false;
-
-    const wchar_t* className = GetWindowClassName();
-    WNDCLASSW wc{};
-    if (!GetClassInfoW(GetAppInstance(), className, &wc))
-    {
-        if (!GetClassInfoW(GetAppInstance(), cs.lpszClass, &wc)) return false;
-        wc.hbrBackground = nullptr;
-        wc.lpszClassName = className;
-        if (RegisterClassW(&wc) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-            return false;
-    }
-
-    cs.lpszClass = className;
-    return true;
 }
 
 void CGraphView::TrimRenderCache()
@@ -93,6 +73,8 @@ void CGraphView::OnDraw(CDC* pDC)
 
     CRect rect = GetClientRect();
     if (!PrepareDrawing(pDC, rect)) return;
+    CRect paint = rect;
+    if (const auto clip = pDC->GetClipBox(); clip && !paint.Intersect(rect, *clip)) return;
 
     CDC memoryDc(pDC);
     if (!memoryDc)
@@ -108,15 +90,13 @@ void CGraphView::OnDraw(CDC* pDC)
         const CSize size = rect.Size();
         if (m_dimmed && m_dimmedSize == size)
         {
-            // Rendering is synchronous, so the dimmed bitmap can be recycled
-            // instead of briefly retaining two full-window device bitmaps.
+            // Rendering is synchronous, so recycle the dimmed bitmap instead of holding two full bitmaps.
             m_bitmap.Attach(m_dimmed.Detach());
             m_dimmedSize = { 0, 0 };
         }
         else
         {
-            // Do not retain a stale full-window bitmap while allocating its
-            // differently sized replacement.
+            // Release the old full-window bitmap before allocating its differently sized replacement.
             m_dimmed.Reset();
             m_dimmedSize = { 0, 0 };
             if (!CreateRenderBitmap(pDC, size))
@@ -152,7 +132,7 @@ void CGraphView::OnDraw(CDC* pDC)
     }
 
     // Present the cached graph and its overlays together to avoid highlight flicker.
-    CBufferedDC frameDc(*pDC, this);
+    CBufferedDC frameDc(*pDC, paint);
     if (m_zoomBitmap || m_zoomPreview)
     {
         DrawZoomTransition(&frameDc, &memoryDc, rect);
@@ -160,8 +140,8 @@ void CGraphView::OnDraw(CDC* pDC)
     }
     {
         GdiObjectSelection selectBitmap(&memoryDc, &m_bitmap);
-        frameDc.BitBlt(rect.left, rect.top, rect.Width(), rect.Height(),
-            &memoryDc, 0, 0, SRCCOPY);
+        frameDc.BitBlt(paint.left, paint.top, paint.Width(), paint.Height(),
+            &memoryDc, paint.left, paint.top, SRCCOPY);
     }
 
     DrawHighlights(&frameDc);
@@ -236,25 +216,30 @@ const CItem* CGraphView::GetDisplayItem(const CItem* item)
     return item->IsTypeOrFlag(ITF_HARDLINK) ? item->FindHardlinksIndexItem() : item;
 }
 
-void CGraphView::RenderHighlightRectangle(CDC* pDC, CRect rect, const bool hover)
+CGraphView::Highlight::Highlight(CDC* target, const bool hover)
+    : dc(target),
+    m_scale(std::max(1, MulDiv(dc->GetDeviceCaps(LOGPIXELSX), GetFontSizePercent(), USER_DEFAULT_SCREEN_DPI * 100))),
+    m_hover(hover),
+    m_color(hover ? DarkMode::SystemColor(COLOR_WINDOWTEXT) : COptions::TreeMapHighlightColor),
+    m_outer(hover ? m_color : CColorSpace::GetContrastingColor(m_color))
+{
+}
+
+void CGraphView::Highlight::Draw(CRect rect) const
 {
     if (rect.IsEmpty()) return;
-
-    const COLORREF color = hover ? DarkMode::SystemColor(COLOR_WINDOWTEXT) : COptions::TreeMapHighlightColor;
-    const int scale = std::max(1, MulDiv(pDC->GetDeviceCaps(LOGPIXELSX), GetFontSizePercent(),
-        USER_DEFAULT_SCREEN_DPI * 100));
-    if (!hover && std::min(rect.Width(), rect.Height()) <= 2 * scale)
+    if (!m_hover && std::min(rect.Width(), rect.Height()) <= 2 * m_scale)
     {
-        pDC->FillSolidRect(rect, color);
+        dc->FillSolidRect(rect, m_color);
         return;
     }
-    const int thickness = (hover ? 1 : 2) * scale;
+
     const auto brush = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
-    const COLORREF outer = hover ? color : CColorSpace::GetContrastingColor(color);
+    const int thickness = (m_hover ? 1 : 2) * m_scale;
     for (int inset = 0; inset < thickness && !rect.IsEmpty(); ++inset)
     {
-        pDC->SetDCBrushColor(inset < scale ? outer : color);
-        FrameRect(pDC->Handle(), &rect, brush);
+        dc->SetDCBrushColor(inset < m_scale ? m_outer : m_color);
+        FrameRect(dc->Handle(), &rect, brush);
         rect.Deflate(1, 1);
     }
 }
@@ -281,6 +266,12 @@ void CGraphView::OnSize(UINT /*nType*/, const int cx, const int cy)
 
     // Preparing a zoomed graph can toggle its scroll bar, which must not end the pending transition
     if (m_zoomBitmap && !IsDrawn()) ClearVisualizationLayout();
+    else if (IsDrawn() && IsReadyToDraw())
+    {
+        // A ready graph replaces the resized bitmap immediately, so no dimmed preview is needed.
+        CancelZoomTransition();
+        DiscardRenderCache();
+    }
     else Inactivate();
     m_size = size;
     if (!m_drawingSuspended) Invalidate();
@@ -545,7 +536,7 @@ void CGraphView::DrawZoomTransition(CDC* pDC, CDC* memoryDc, const CRect& rect)
         return;
     }
     if (stacked) pDC->IntersectClipRect(graph);
-    RenderHighlightRectangle(pDC, lerp(m_highlightBefore, m_highlightAfter));
+    Highlight(pDC).Draw(lerp(m_highlightBefore, m_highlightAfter));
 }
 
 void CGraphView::CancelZoomTransition()
@@ -636,10 +627,10 @@ void CGraphView::OnMouseMove(UINT /*nFlags*/, const CPoint point)
     }
 
     const CItem* item = ResolveItemAtPoint(point);
-    const bool itemChanged = item != m_hoverItem;
-    if (itemChanged) m_hoverItem = item;
+    const CItem* previous = std::exchange(m_hoverItem, item);
+    const bool itemChanged = item != previous;
     const bool detailsChanged = UpdateHoverDetails(item, itemChanged);
-    if (itemChanged || detailsChanged) Invalidate(false);
+    if (itemChanged || detailsChanged) InvalidateHover(previous);
     if (detailsChanged) CMainFrame::Get()->UpdatePaneText();
 }
 

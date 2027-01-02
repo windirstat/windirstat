@@ -115,7 +115,7 @@ bool DarkMode::EnhancedDarkModeSupport()
     if (key.QueryStringValue(L"CurrentBuild", buildString.data(), &buildLen) != ERROR_SUCCESS ||
         key.QueryDWORDValue(L"UBR", ubr) != ERROR_SUCCESS) return false;
 
-    // Support for dark mode checkboxes and other controls added in KB5072033
+    // Require a Windows build revision that supports dark mode checkboxes and related controls (KB5072033).
     const DWORD buildVal = std::wcstoul(buildString.data(), nullptr, 10);
     return buildVal > 26200 || ((buildVal == 26100 || buildVal == 26200) && ubr >= 7462);
 }
@@ -124,52 +124,52 @@ void DarkMode::AdjustControls(const HWND hWnd)
 {
     if (!IsWindow(hWnd)) return;
 
-    static const auto ProcessWindow = [](const HWND hWnd, const LPARAM) -> BOOL
+    static const auto ProcessWindow = [](const HWND child, const LPARAM) -> BOOL
     {
         std::array<WCHAR, MAX_CLASS_NAME> classNameBuffer{};
-        const int length = GetClassName(hWnd, classNameBuffer.data(), static_cast<int>(classNameBuffer.size()));
+        const int length = GetClassName(child, classNameBuffer.data(), static_cast<int>(classNameBuffer.size()));
         const std::wstring_view className(classNameBuffer.data(), length);
 
         // Control whether the window is allowed for dark mode
-        if (s_darkModeSupported) AllowDarkModeForWindow(hWnd, s_darkModeEnabled);
+        if (s_darkModeSupported) AllowDarkModeForWindow(child, s_darkModeEnabled);
 
         // Set toplevel theme
-        if ((GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_CHILD) == 0)
+        if ((GetWindowLongPtrW(child, GWL_STYLE) & WS_CHILD) == 0)
         {
             const BOOL dark = s_darkModeEnabled;
-            if (DwmSetWindowAttribute(hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark)) == E_INVALIDARG)
+            if (DwmSetWindowAttribute(child, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark)) == E_INVALIDARG)
             {
                 // Fallback for older operating systems
-                DwmSetWindowAttribute(hWnd, DWMWA_USE_IMMERSIVE_DARK_MODE - 1, &dark, sizeof(dark));
+                DwmSetWindowAttribute(child, DWMWA_USE_IMMERSIVE_DARK_MODE - 1, &dark, sizeof(dark));
             }
         }
 
-        if (!s_darkModeEnabled) SetWindowTheme(hWnd, nullptr, nullptr);
+        if (!s_darkModeEnabled) SetWindowTheme(child, nullptr, nullptr);
         else if (className == WC_BUTTON)
         {
             static const bool enhancedButtons = EnhancedDarkModeSupport();
-            if (const auto style = GetWindowLong(hWnd, GWL_STYLE) & BS_TYPEMASK;
+            if (const auto style = GetWindowLong(child, GWL_STYLE) & BS_TYPEMASK;
                 style == BS_PUSHBUTTON || style == BS_DEFPUSHBUTTON ||
                 style == BS_SPLITBUTTON || style == BS_DEFSPLITBUTTON ||
                 (enhancedButtons && (style == BS_CHECKBOX || style == BS_AUTOCHECKBOX)))
             {
-                SetWindowTheme(hWnd, L"DarkMode_Explorer", nullptr);
+                SetWindowTheme(child, L"DarkMode_Explorer", nullptr);
             }
             else
             {
                 // Disable theme for other buttons to force classic rendering
-                SetWindowTheme(hWnd, L"", L"");
+                SetWindowTheme(child, L"", L"");
             }
         }
-        else if (className == WC_HEADER) SetWindowTheme(hWnd, L"DarkMode_ItemsView", nullptr);
-        else if (className == WC_COMBOBOX) SetWindowTheme(hWnd, L"DarkMode_CFD", nullptr);
-        else SetWindowTheme(hWnd, L"DarkMode_Explorer", nullptr);
+        else if (className == WC_HEADER) SetWindowTheme(child, L"DarkMode_ItemsView", nullptr);
+        else if (className == WC_COMBOBOX) SetWindowTheme(child, L"DarkMode_CFD", nullptr);
+        else SetWindowTheme(child, L"DarkMode_Explorer", nullptr);
 
         if (className == WC_LISTVIEW)
         {
-            SendMessageW(hWnd, LVM_SETBKCOLOR, 0, Color(ColorRole::Window));
-            SendMessageW(hWnd, LVM_SETTEXTBKCOLOR, 0, Color(ColorRole::Window));
-            SendMessageW(hWnd, LVM_SETTEXTCOLOR, 0, Color(ColorRole::WindowText));
+            SendMessageW(child, LVM_SETBKCOLOR, 0, Color(ColorRole::Window));
+            SendMessageW(child, LVM_SETTEXTBKCOLOR, 0, Color(ColorRole::Window));
+            SendMessageW(child, LVM_SETTEXTCOLOR, 0, Color(ColorRole::WindowText));
         }
         else if (className == MSFTEDIT_CLASS)
         {
@@ -177,13 +177,13 @@ void DarkMode::AdjustControls(const HWND hWnd)
             format.cbSize = sizeof(format);
             format.dwMask = CFM_COLOR;
             format.crTextColor = Color(ColorRole::WindowText);
-            SendMessageW(hWnd, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
-            SendMessageW(hWnd, EM_SETBKGNDCOLOR, 0, Color(ColorRole::Window));
+            SendMessageW(child, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
+            SendMessageW(child, EM_SETBKGNDCOLOR, 0, Color(ColorRole::Window));
         }
         else if (className == TOOLTIPS_CLASSW || className == TOOLBARCLASSNAMEW)
         {
             // Re-apply the application font since SetWindowTheme resets fonts on these controls.
-            SendMessageW(hWnd, WM_SETFONT, reinterpret_cast<WPARAM>(GetAppFont(hWnd)), true);
+            SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(GetAppFont(child)), true);
         }
         return TRUE;
     };
@@ -243,7 +243,7 @@ void DarkMode::DrawMenuClientArea(CWnd& wnd)
     const CRect rcWindow(wnd.Handle());
     rcClient.Offset(-rcWindow.left, -rcWindow.top);
 
-    // the rcBar is offset by the window rect
+    // Paint the 1 px seam above the client area in window coordinates
     CRect lineToPaint = rcClient;
     lineToPaint.bottom = lineToPaint.top;
     lineToPaint.top--;
@@ -279,7 +279,7 @@ LRESULT DarkMode::HandleMenuMessage(const UINT message, const WPARAM wParam, con
 
         const CRect rcWindow(hWnd);
 
-        // the rcBar is offset by the window rect
+        // The rcBar is offset by the window rect
         OffsetRect(&mbi.rcBar, -rcWindow.left, -rcWindow.top);
         mbi.rcBar.top -= 1;
 
@@ -299,11 +299,12 @@ LRESULT DarkMode::HandleMenuMessage(const UINT message, const WPARAM wParam, con
         // Use structured bindings and lambda for state determination
         auto [txtId, bgId] = [&]() -> std::pair<int, int>
         {
-            if (const auto itemState = pUDMI->dis.itemState; itemState & ODS_SELECTED)
+            const auto itemState = pUDMI->dis.itemState;
+            if (itemState & ODS_SELECTED)
                 return { MBI_PUSHED, MBI_PUSHED };
-            else if (itemState & ODS_HOTLIGHT)
+            if (itemState & ODS_HOTLIGHT)
                 return { (itemState & ODS_INACTIVE) ? MBI_DISABLEDHOT : MBI_HOT, MBI_HOT };
-            else if (itemState & (ODS_GRAYED | ODS_DISABLED | ODS_INACTIVE))
+            if (itemState & (ODS_GRAYED | ODS_DISABLED | ODS_INACTIVE))
                 return { MBI_DISABLED, MBI_DISABLED };
 
             return { MBI_NORMAL, MBI_NORMAL };
@@ -331,8 +332,14 @@ LRESULT DarkMode::HandleMenuMessage(const UINT message, const WPARAM wParam, con
         dttopts.crText = textColor;
 
         const SmartPointer menuTheme(CloseThemeData, OpenThemeData(hWnd, VSCLASS_MENU));
-        DrawThemeTextEx(menuTheme, pUDMI->um.hdc, MENU_BARITEM, txtId,
-            menuString.data(), mii.cch, dwFlags, &pUDMI->dis.rcItem, &dttopts);
+        if (!menuTheme.IsValid() || FAILED(DrawThemeTextEx(menuTheme, dc, MENU_BARITEM, txtId,
+            menuString.data(), mii.cch, dwFlags, &pUDMI->dis.rcItem, &dttopts)))
+        {
+            // Keep the label visible when themed text cannot be drawn.
+            ScopedTextColor color(&dc, textColor);
+            ScopedBkMode background(&dc, TRANSPARENT);
+            dc.DrawText(menuString.data(), static_cast<int>(mii.cch), &pUDMI->dis.rcItem, dwFlags);
+        }
     }
 
     return 1;
@@ -346,8 +353,7 @@ void DarkMode::DrawFocusRect(CDC* pdc, const CRect& rc)
         return;
     }
 
-    // In dark mode, draw a dotted rectangle with a visible light color
-    // Standard DrawFocusRect uses XOR which is nearly invisible on dark backgrounds
+    // Draw a visible light dotted focus rectangle in dark mode instead of low-contrast XOR DrawFocusRect.
     const CPen pen(PS_DOT, 1, RGB(120, 120, 120));
     GdiObjectSelection sopen(pdc, &pen);
     StockObjectSelection sobrush(pdc, NULL_BRUSH);

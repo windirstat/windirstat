@@ -3,7 +3,8 @@
     $app = Start-TestApp @($Context.Fixture) -Settings @{
         Options = @{ ScanningThreads = 8 }; DupeView = @{ ScanForDuplicates = 1 }
     }
-    $root = New-StressTree
+    $count = $script:ExtendedStressFileCount
+    $root = New-StressTree -Count $count
     $first = Get-ChildItem -LiteralPath $root -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
     $duplicates = @($first, (Join-Path $root 'duplicate-a.bin'), (Join-Path $root 'duplicate-b.bin'))
     Copy-Item -LiteralPath $first -Destination $duplicates[1]
@@ -29,8 +30,8 @@
     Wait-Until { -not (Get-AppCommandState $app 'ID_SCAN_STOP').Enabled } `
         'Scan completion disables Stop without additional input' -Seconds 3 | Out-Null
     $rows = Save-AppReport $app 'resumed'
-    Assert-Equal @(Get-ReportFiles $rows).Count ($StressFileCount + 2) 'Resume completes every file exactly once'
-    Assert-Equal ([long]$rows[0].'Logical Size') (([long]$StressFileCount + 2) * 65536) `
+    Assert-Equal @(Get-ReportFiles $rows).Count ($count + 2) 'Resume completes every file exactly once'
+    Assert-Equal ([long]$rows[0].'Logical Size') (([long]$count + 2) * 65536) `
         'Resume preserves recursive byte totals'
     $dupeRows = Save-AppReport $app 'resumed-duplicates' -Command 'ID_SAVE_DUPLICATES'
     Assert-Sequence @($dupeRows.Name | Sort-Object) @($duplicates | Sort-Object) `
@@ -40,9 +41,53 @@
     Assert-GraphRendered $app | Out-Null
 }
 
+function Test-DriveScanProgress {
+    param($Context, $Case)
+
+    # Hashing sparse duplicates keeps a drive scan below one percent without filling the fixture volume.
+    foreach ($name in 'first.bin', 'second.bin') {
+        New-SparseTestFile (Join-Path $Context.Fixture $name) 1GB
+    }
+    $used = [IO.Directory]::GetLogicalDrives()
+    $drive = 90..68 | ForEach-Object { "$([char]$_):" } | Where-Object { "$_\" -notin $used } | Select-Object -First 1
+    if (-not $drive) { Skip-Scenario 'No unused drive letter is available.' }
+    subst.exe $drive $Context.Fixture
+    if ($LASTEXITCODE) { throw 'Cannot map the drive scan fixture.' }
+    Add-Cleanup 'Remove the fixture drive mapping' {
+        param($Drive)
+        subst.exe $Drive /D
+        if ($LASTEXITCODE) { throw 'Cannot remove the fixture drive mapping.' }
+    } @($drive)
+
+    $app = Start-TestApp @("$drive\") -Settings @{
+        Options = @{ PacmanAnimation = 0; ScanningThreads = 1; FileHashAlgorithm = 4 }
+        DupeView = @{ ScanForDuplicates = 1 }
+    } -DuringScan
+    Wait-AppScanning $app
+    $bar = [TestDesktop]::Children($app.Window) | Where-Object { [TestDesktop]::Class($_) -eq 'msctls_progress32' } |
+        Select-Object -First 1
+    Assert-True ([TestDesktop]::Text($app.Window) -like "* - Scanning $drive\") 'The title identifies the active scan'
+    Assert-True ($bar -and [TestDesktop]::IsWindowVisible($bar)) 'The status bar shows progress'
+    $first = [TestDesktop]::Capture($bar)
+    Wait-Until { [TestDesktop]::Difference($first, [TestDesktop]::Capture($bar)) -gt 0.02 } `
+        'The progress bar animates before the first percent' -Seconds 3 | Out-Null
+
+    Invoke-AppCommand $app 'ID_SCAN_SUSPEND'
+    Wait-Until { [TestDesktop]::Text($app.Window) -like '*(Suspended)*' } 'The scan suspends' | Out-Null
+    $paused = Get-StableFrame $bar
+    [TestDesktop]::Repaint($bar)
+    Assert-FrameEqual $paused (Get-StableFrame $bar) 'A repaint keeps the suspended marquee stationary'
+    Invoke-AppCommand $app 'ID_SCAN_RESUME'
+    Wait-Until { [TestDesktop]::Difference($paused, [TestDesktop]::Capture($bar)) -gt 0.02 } `
+        'The marquee resumes with the scan' -Seconds 3 | Out-Null
+    Invoke-AppCommand $app 'ID_SCAN_STOP' -Wait
+    Assert-True (-not [TestDesktop]::IsWindow($bar)) 'Stopping the scan removes the progress bar'
+}
+
 function Test-StopAndRescan {
     param($Context, $Case)
-    $root = New-StressTree
+    $count = if ($Case.Threads -gt 1) { $script:ExtendedStressFileCount } else { $StressFileCount }
+    $root = New-StressTree -Count $count
     $app = Start-TestApp @($root) -Settings @{
         Options = @{ ScanningThreads = $Case.Threads }; DupeView = @{ ScanForDuplicates = 1 }
     } -DuringScan
@@ -58,7 +103,7 @@ function Test-StopAndRescan {
     $new = New-TestFile (Join-Path $root 'after-stop.txt') 853
     Invoke-AppCommand $app 'ID_REFRESH_ALL' -Wait
     $rows = Save-AppReport $app 'rescanned'
-    Assert-Equal @(Get-ReportFiles $rows).Count ($StressFileCount + 1) `
+    Assert-Equal @(Get-ReportFiles $rows).Count ($count + 1) `
         'Rescanning replaces partial data without duplicate rows'
     Assert-Equal @($rows | Where-Object Name -IEQ $new).Count 1 'The new scan observes the external sentinel'
     Assert-GraphRendered $app | Out-Null
@@ -150,6 +195,8 @@ Register-Scenario lifecycle.extension-grouping Lifecycle 'Extension regrouping w
 
 Register-Scenario lifecycle.pause-resume Lifecycle 'Suspended workers resume enumeration and duplicate hashing' `
     Test-PauseResumeScan -Tags Race -Requires Windows,Desktop
+Register-Scenario lifecycle.drive-progress Lifecycle 'Drive scan progress animates and pauses before one percent' `
+    Test-DriveScanProgress -Tags Rendering -Requires Windows,Desktop,Ntfs
 Register-Scenario lifecycle.stop-rescan Lifecycle 'Stopping an active scan allows a clean rescan' `
     Test-StopAndRescan -Tags Race -Requires Windows,Desktop -Data @{ Threads = 1; Suspended = $false }
 Register-Scenario lifecycle.stop-suspended Lifecycle 'Cancellation of suspended workers permits a clean rescan' `

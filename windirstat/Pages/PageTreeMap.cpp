@@ -11,7 +11,7 @@ static constexpr UINT c_MaxHeight = 200;
 static constexpr int CustomPresetIndex = std::to_underlying(CTreeMap::Preset::HighContrast) + 1;
 
 CPageTreeMap::CPageTreeMap()
-    : MessageTarget(IDD, L"IDS_PAGE_GRAPHS_TITLE")
+    : MessageTarget(IDD)
 {
 }
 
@@ -23,6 +23,7 @@ bool CPageTreeMap::PreprocessMessage(MSG* pMsg)
         for (CSliderCtrl* slider : { &m_brightness, &m_cushionShading, &m_height, &m_scaleFactor })
         {
             if (control == nullptr || slider->Handle() != control.Handle()) continue;
+
             // Move one step per wheel event, with upward rotation increasing the value.
             const short delta = GET_WHEEL_DELTA_WPARAM(pMsg->wParam);
             slider->SetPos(slider->GetPos() + (delta > 0 ? 1 : -1));
@@ -71,7 +72,7 @@ void CPageTreeMap::InitializePage()
     m_preview.SetOptions(&m_options);
 }
 
-std::optional<CPropertyPage::ValidationError> CPageTreeMap::PrepareSettings()
+std::optional<CSettingsPage::ValidationError> CPageTreeMap::PrepareSettings()
 {
     int style = 0;
     if (auto error = ReadSelection(IDC_TREEMAPSTYLE, style,

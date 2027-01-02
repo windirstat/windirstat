@@ -6,9 +6,9 @@
 
 #pragma once
 
-// Own a Windows resource and store its cleanup callable directly.
-// The constructor deduces both types from calls such as SmartPointer handle(CloseHandle, rawHandle).
-// Both nullptr and INVALID_HANDLE_VALUE are exempt from cleanup.
+// -----------------------------------------------------------------------------
+// SmartPointer - RAII owner for Windows handles and cleanup callables
+// -----------------------------------------------------------------------------
 template <typename T, typename Cleanup = void(*)(T) noexcept>
 class SmartPointer final
 {
@@ -64,6 +64,7 @@ public:
 
     operator T() const noexcept { return m_data; }
     decltype(auto) operator*(this auto&& self) noexcept { return (self.m_data); }
+
     // Pass the address only to an output parameter after releasing any owned resource.
     T* operator&() noexcept { return &m_data; }
     T operator->() const noexcept { return m_data; }

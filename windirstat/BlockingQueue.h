@@ -107,8 +107,7 @@ public:
 
     std::optional<T> Pop()
     {
-        // Record that the worker is waiting for an item until
-        // the queue has something in it and we are not suspended
+        // Record that the worker is waiting until the queue is non-empty and not suspended.
         std::unique_lock lock(m_mutex);
         m_workersWaiting++;
         m_waiting.notify_all();

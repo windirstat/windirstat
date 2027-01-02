@@ -7,10 +7,6 @@
 #include "pch.h"
 #include "RecoveryFat.h"
 
-#ifdef NDEBUG
-#pragma optimize("s", on)
-#endif
-
 // FAT boot parameters and directory entries are packed on disk, including unaligned UTF-16 fields.
 #pragma pack(push, 1)
 struct FatBootHeader
