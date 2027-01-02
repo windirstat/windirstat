@@ -1372,12 +1372,731 @@ void CItem::ScanRemoteFlat(FinderRemote& finder, BlockingQueue<CItem*>* queue)
     }
 }
 
+void CItem::ScanNtfs(const FinderNtfsContext& contextNtfs, const ULONGLONG startRecordIndex,
+    BlockingQueue<CItem*>* queue, const std::vector<WslDistro>* wslDisks)
+{
+    const auto* volumePtr = contextNtfs.FindVolume(this);
+    if (volumePtr == nullptr) return;
+    const auto& volume = *volumePtr;
+
+    // Snapshot scan options once per subtree traversal to avoid repeated global loads in hot loops.
+    const bool updateViews = !CDirStatApp::Get()->GetReportCommand().IsExport();
+    const bool scanDuplicates = COptions::ScanForDuplicates;
+    const bool sortLogical = COptions::TreeMapUseLogical;
+    const bool filterActive = CFiltering::IsFilterActive();
+    const bool filterDirectories = CFiltering::HasDirectoryFilters();
+    const bool hasDirectoryIncludes = CFiltering::HasDirectoryIncludes();
+    const bool excludeHiddenDir = COptions::ExcludeHiddenDirectory;
+    const bool excludeProtectedDir = COptions::ExcludeProtectedDirectory;
+    const bool excludeHiddenFile = COptions::ExcludeHiddenFile;
+    const bool excludeProtectedFile = COptions::ExcludeProtectedFile;
+    const bool excludeSymlinksFile = COptions::ExcludeSymbolicLinksFile;
+    const bool excludeDropboxIgnored = COptions::ExcludeDropboxIgnored;
+    const bool hasWslDisks = wslDisks != nullptr && !wslDisks->empty();
+
+    static constexpr size_t DupeBatchSize = 128;
+    static constexpr size_t MaxBatchSize = 512;
+    static constexpr ULONGLONG UiFlushIntervalMs = 100;
+
+    // Record MFT ancestors above this subtree root so stolen subtrees remain cycle-safe.
+    std::vector<ULONGLONG> fixedAncestors;
+    if (!IsScanRoot())
+    {
+        const CItem* enumRoot = GetEnumRoot();
+        for (const CItem* p = GetParent(); p != nullptr; p = p->GetParent())
+        {
+            if (p == enumRoot)
+            {
+                fixedAncestors.push_back(FinderNtfsContext::NtfsNodeRoot);
+                break;
+            }
+            if (!p->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY) || p->IsTypeOrFlag(ITF_BASIC)) break;
+            fixedAncestors.push_back(p->GetIndex() & FinderNtfsContext::NtfsRecordMask);
+        }
+    }
+
+    struct Frame
+    {
+        CItem* dir = nullptr;
+        ULONGLONG recordIndex = 0;
+        std::vector<std::pair<CItem*, ULONGLONG>> subDirs;
+        std::vector<CItem*> externalDirs;
+        size_t nextSubDir = 0;
+        size_t pathPrefixLen = 0;
+        ULONGLONG pendingPhysical = 0;
+        ULONGLONG pendingLogical = 0;
+        ULONG pendingFiles = 0;
+        ULONG pendingFolders = 0;
+        FILETIME pendingLastChange{};
+        bool directoryIncluded = false;
+        bool hasLocalReadJob = false;
+        bool visitedChildren = false;
+    };
+
+    static constexpr auto compareTop = [](const CItem* lhs, const CItem* rhs) noexcept
+    {
+        const auto lhsSize = lhs->GetSizeLogical();
+        const auto rhsSize = rhs->GetSizeLogical();
+        return lhsSize != rhsSize ? lhsSize > rhsSize : std::less<const CItem*>{}(lhs, rhs);
+    };
+
+    // Keep worker-local caches and pending deltas in an RAII state so cancellation or filter errors unwind cleanly.
+    struct WalkState
+    {
+        const bool updateViews;
+        std::vector<Frame> frames;
+        std::vector<CItem*> batchChildren;
+        std::vector<CItem*> batchDuplicates;
+        std::unordered_map<std::wstring, std::pair<ULONGLONG, ULONGLONG>, string_hash, std::equal_to<>> extensions;
+        std::wstring extBuf;
+        std::vector<CItem*> topCandidates;
+        ULONGLONG topFloor = 0;
+        size_t topLimit = 0;
+        bool topHasFloor = false;
+        ULONGLONG lastUiFlushTick = GetTickCount64();
+
+        explicit WalkState(const bool updateViewsIn) : updateViews(updateViewsIn) {}
+
+        static void ApplyLocalStats(CItem* target, const ULONGLONG physical, const ULONGLONG logical,
+            const ULONG files, const ULONG folders, const FILETIME lastChange) noexcept
+        {
+            if (physical != 0) target->m_sizePhysical.fetch_add(physical, std::memory_order_relaxed);
+            if (logical != 0) target->m_sizeLogical.fetch_add(logical, std::memory_order_relaxed);
+            if (files != 0 || folders != 0)
+            {
+                auto* info = target->GetFolderInfo();
+                if (files != 0) info->m_files.fetch_add(files, std::memory_order_relaxed);
+                if (folders != 0) info->m_subdirs.fetch_add(folders, std::memory_order_relaxed);
+            }
+            if (const auto value = std::bit_cast<ULONGLONG>(lastChange); value != 0)
+            {
+                auto previous = target->m_lastChange.load(std::memory_order_relaxed);
+                while (previous < value && !target->m_lastChange.compare_exchange_weak(previous, value,
+                    std::memory_order_relaxed)) {}
+            }
+        }
+
+        void FlushPendingStats() noexcept
+        {
+            if (frames.empty()) return;
+
+            ULONGLONG carryPhysical = 0;
+            ULONGLONG carryLogical = 0;
+            ULONG carryFiles = 0;
+            ULONG carryFolders = 0;
+            FILETIME carryLastChange{};
+
+            for (size_t i = frames.size(); i-- > 0;)
+            {
+                auto& frame = frames[i];
+                carryPhysical += std::exchange(frame.pendingPhysical, 0);
+                carryLogical += std::exchange(frame.pendingLogical, 0);
+                carryFiles += std::exchange(frame.pendingFiles, 0);
+                carryFolders += std::exchange(frame.pendingFolders, 0);
+                carryLastChange = std::max(carryLastChange, std::exchange(frame.pendingLastChange, FILETIME{}));
+                if (carryPhysical != 0 || carryLogical != 0 || carryFiles != 0 ||
+                    carryFolders != 0 || std::bit_cast<ULONGLONG>(carryLastChange) != 0)
+                {
+                    ApplyLocalStats(frame.dir, carryPhysical, carryLogical, carryFiles, carryFolders, carryLastChange);
+                }
+            }
+
+            if (CItem* parent = frames.front().dir->GetParent(); parent != nullptr &&
+                (carryPhysical != 0 || carryLogical != 0 || carryFiles != 0 ||
+                    carryFolders != 0 || std::bit_cast<ULONGLONG>(carryLastChange) != 0))
+            {
+                parent->UpwardAddSizePhysical(carryPhysical);
+                parent->UpwardAddSizeLogical(carryLogical);
+                parent->UpwardAddCounts(carryFiles, carryFolders);
+                parent->UpwardUpdateLastChange(carryLastChange);
+            }
+        }
+
+        void AttachBatchChildren(CItem* parent)
+        {
+            if (batchChildren.empty()) return;
+            const auto append = [&]
+            {
+                auto& dest = parent->GetFolderInfo()->m_children;
+                if (dest.empty()) dest.reserve(batchChildren.size());
+                dest.append_range(batchChildren);
+            };
+            if (!parent->MutateHiddenChildren(append))
+            {
+                // Publish updated totals before notifying visible rows.
+                FlushPendingStats();
+                CMainFrame::Get()->InvokeInMessageThread([&]
+                {
+                    append();
+                    if (!updateViews || !parent->IsExpanded()) return;
+                    const std::vector<CTreeListItem*> rows(batchChildren.begin(), batchChildren.end());
+                    CFileTreeControl::Get()->OnChildrenAdded(parent, rows);
+                });
+            }
+            batchChildren.clear();
+        }
+
+        void FlushExtensions()
+        {
+            if (extensions.empty()) return;
+            for (const auto& [extension, totals] : extensions)
+            {
+                auto* record = CWinDirStatModel::Get()->GetExtensionDataRecord(extension);
+                record->files.fetch_add(totals.first, std::memory_order_relaxed);
+                record->bytes.fetch_add(totals.second, std::memory_order_relaxed);
+            }
+            extensions.clear();
+        }
+
+        void FlushTop()
+        {
+            if (topCandidates.empty()) return;
+            if (topLimit > 0 && topCandidates.size() >= topLimit)
+            {
+                topFloor = std::max(topFloor, topCandidates.front()->GetSizeLogical());
+                topHasFloor = true;
+            }
+            for (CItem* file : topCandidates) CFileTopControl::Get()->ProcessTop(file);
+            topCandidates.clear();
+        }
+
+        void FlushAll(const bool drivePacman)
+        {
+            FlushPendingStats();
+            FlushExtensions();
+            FlushTop();
+            if (drivePacman && !frames.empty()) frames.back().dir->UpwardDrivePacman();
+            lastUiFlushTick = GetTickCount64();
+        }
+
+        ~WalkState()
+        {
+            if (!batchChildren.empty())
+            {
+                if (!frames.empty())
+                {
+                    try { AttachBatchChildren(frames.back().dir); }
+                    catch (...)
+                    {
+                        for (const CItem* child : batchChildren) delete child;
+                        batchChildren.clear();
+                        topCandidates.clear();
+                    }
+                }
+                else
+                {
+                    for (const CItem* child : batchChildren) delete child;
+                    batchChildren.clear();
+                    topCandidates.clear();
+                }
+            }
+            FlushPendingStats();
+            try { FlushExtensions(); }
+            catch (...) {}
+            try { FlushTop(); }
+            catch (...) {}
+        }
+    } state(updateViews);
+
+    state.batchChildren.reserve(MaxBatchSize);
+    if (scanDuplicates) state.batchDuplicates.reserve(DupeBatchSize);
+    if (updateViews)
+    {
+        state.topLimit = 2 * static_cast<size_t>(std::max(0, COptions::LargeFileCount.Obj())) + 1;
+        state.topCandidates.reserve(std::min<size_t>(state.topLimit, 256));
+    }
+
+    const auto addExtension = [&](const std::wstring_view name, const ULONGLONG logicalSize)
+    {
+        std::wstring_view ext;
+        bool lowercase = true;
+        for (size_t i = name.size(); i > 0; --i)
+        {
+            const wchar_t c = name[i - 1];
+            if (c == L'.')
+            {
+                ext = name.substr(i - 1);
+                if (!lowercase)
+                {
+                    state.extBuf.assign(ext);
+                    _wcslwr_s(state.extBuf.data(), state.extBuf.size() + 1);
+                    ext = state.extBuf;
+                }
+                break;
+            }
+            if (c >= 128 || AsciiLower(c) != c) lowercase = false;
+        }
+        auto it = state.extensions.find(ext);
+        if (it == state.extensions.end())
+            it = state.extensions.emplace(std::wstring(ext), std::pair<ULONGLONG, ULONGLONG>{}).first;
+        ++it->second.first;
+        it->second.second += logicalSize;
+    };
+
+    const auto addTopCandidate = [&](CItem* file, const ULONGLONG logicalSize)
+    {
+        if (state.topHasFloor && logicalSize < state.topFloor) return;
+        if (state.topCandidates.size() < state.topLimit)
+        {
+            state.topCandidates.push_back(file);
+            std::ranges::push_heap(state.topCandidates, compareTop);
+        }
+        else if (compareTop(file, state.topCandidates.front()))
+        {
+            std::ranges::pop_heap(state.topCandidates, compareTop);
+            state.topCandidates.back() = file;
+            std::ranges::push_heap(state.topCandidates, compareTop);
+        }
+    };
+
+    const auto isAncestorRecord = [&](const ULONGLONG recordIndex) noexcept
+    {
+        for (const auto& frame : state.frames)
+            if (frame.recordIndex == recordIndex) return true;
+        for (const ULONGLONG ancestor : fixedAncestors)
+            if (ancestor == recordIndex) return true;
+        return false;
+    };
+
+    const auto buildChildDisplayPath = [](const CItem* parent, const std::wstring_view name)
+    {
+        std::wstring path = parent->GetPath();
+        if (!path.ends_with(L'\\')) path += L'\\';
+        path += name;
+        return path;
+    };
+
+    const auto processBatchDuplicates = [&]
+    {
+        if (state.batchDuplicates.empty()) return;
+        const auto duplicates = std::exchange(state.batchDuplicates, {});
+        for (CItem* file : duplicates) CFileDupeControl::Get()->ProcessDuplicate(file, queue);
+        state.lastUiFlushTick = GetTickCount64();
+    };
+
+    const auto ensureLocalReadJobs = [&](const size_t throughIndex)
+    {
+        for (size_t j = 1; j <= throughIndex; ++j)
+        {
+            if (!state.frames[j].hasLocalReadJob)
+            {
+                state.frames[j].dir->UpwardAddReadJobs(1);
+                state.frames[j].hasLocalReadJob = true;
+            }
+        }
+    };
+
+    // Maintain a single reusable path string only when directory filters need full child paths.
+    std::wstring currentPath;
+    Frame rootFrame;
+    rootFrame.dir = this;
+    rootFrame.recordIndex = startRecordIndex;
+    if (filterDirectories)
+    {
+        currentPath = GetPathWithoutSlash();
+        currentPath += L'\\';
+        rootFrame.pathPrefixLen = currentPath.size();
+        rootFrame.directoryIncluded = CFiltering::CanReuseDirectoryMatch(currentPath);
+    }
+    state.frames.push_back(std::move(rootFrame));
+
+    while (!state.frames.empty())
+    {
+        auto& frame = state.frames.back();
+
+        if (!frame.visitedChildren)
+        {
+            frame.visitedChildren = true;
+            const auto entries = volume.GetChildren(frame.recordIndex);
+            if (entries.empty())
+            {
+                if (GetTickCount64() - state.lastUiFlushTick >= UiFlushIntervalMs ||
+                    queue->IsPauseOrCancelRequested())
+                {
+                    state.FlushAll(true);
+                    queue->WaitIfSuspended();
+                }
+                frame.dir->SetScanResult({ ScanOutcome::Complete, {} });
+            }
+            else
+            {
+                ScanResult dirResult{ ScanOutcome::Complete, {} };
+                const bool parentReserved = frame.dir->IsTypeOrFlag(ITF_RESERVED);
+                const bool checkFilePath = !frame.directoryIncluded && hasDirectoryIncludes;
+                std::wstring wslDirPath;
+                bool chunked = false;
+                bool hasNonLeafSubdir = false;
+                size_t inspected = 0;
+
+                for (const auto& entry : entries)
+                {
+                    if ((++inspected & 0xFF) == 0 && queue->IsPauseOrCancelRequested())
+                    {
+                        chunked = true;
+                        state.AttachBatchChildren(frame.dir);
+                        state.FlushAll(true);
+                        queue->WaitIfSuspended();
+                        processBatchDuplicates();
+                    }
+
+                    const ULONGLONG recordIndex = entry.FileReference & FinderNtfsContext::NtfsRecordMask;
+                    const auto* record = volume.GetRecord(recordIndex);
+                    if (record == nullptr)
+                    {
+                        if (dirResult.error.empty())
+                            dirResult = { ScanOutcome::Partial,
+                                buildChildDisplayPath(frame.dir, volume.GetName(entry)) + L": " +
+                                TranslateError(ERROR_INVALID_DATA) };
+                        continue;
+                    }
+
+                    const DWORD attributes = record->Attributes;
+                    const bool isDirectory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                    const std::wstring_view name = volume.GetName(entry);
+                    const DWORD reparseTag = record->ReparsePointTag;
+                    const bool isHidden = (attributes & FILE_ATTRIBUTE_HIDDEN) != 0;
+                    const bool isHiddenSystem = (attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) ==
+                        (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM);
+
+                    if (isDirectory)
+                    {
+                        if (excludeHiddenDir && isHidden ||
+                            excludeProtectedDir && isHiddenSystem ||
+                            excludeDropboxIgnored && record->HasIgnoredStream)
+                        {
+                            continue;
+                        }
+                        if (filterDirectories)
+                        {
+                            currentPath.resize(frame.pathPrefixLen);
+                            currentPath += name;
+                            if (CFiltering::IsFilteredOut(currentPath)) continue;
+                        }
+
+                        const bool isProtectedReparse =
+                            (attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT)) ==
+                            (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | FILE_ATTRIBUTE_REPARSE_POINT);
+                        const bool follow = !isProtectedReparse && CDirStatApp::Get()->IsFollowingAllowed(reparseTag);
+                        const bool requiresBasic = reparseTag == IO_REPARSE_TAG_MOUNT_POINT ||
+                            reparseTag == IO_REPARSE_TAG_SYMLINK || reparseTag == IO_REPARSE_TAG_JUNCTION_POINT;
+                        const ITEMTYPE reservedFlag =
+                            (recordIndex < FinderNtfsContext::NtfsReservedMax || parentReserved) ? ITF_RESERVED : ITF_NONE;
+                        const ITEMTYPE basicFlag = (requiresBasic && follow) ? ITF_BASIC : ITF_NONE;
+
+                        auto* const child = CItem::Create(IT_DIRECTORY | reservedFlag | basicFlag, name,
+                            record->LastModifiedTime, 0, 0, entry.FileReference, attributes, 0, 0);
+                        if (reparseTag != 0) child->SetReparseTag(reparseTag);
+                        child->SetParent(frame.dir);
+                        state.batchChildren.push_back(child);
+                        ++frame.pendingFolders;
+                        frame.pendingLastChange = std::max(frame.pendingLastChange, record->LastModifiedTime);
+
+                        const auto markEmptyDirDone = [](CItem* dir, ScanResult result)
+                        {
+                            assert(!dir->SupportsSpaceItems() && !dir->IsDone());
+                            const ULONG tick = GetScanTickCount();
+                            auto* info = dir->GetFolderInfo();
+                            info->m_tstart.store(tick, std::memory_order_relaxed);
+                            info->m_tfinish.store(tick, std::memory_order_relaxed);
+                            dir->SetScanResult(std::move(result));
+                            dir->SetFlag(ITF_DONE);
+                        };
+
+                        if (!follow)
+                        {
+                            markEmptyDirDone(child, { ScanOutcome::Complete, {} });
+                        }
+                        else if (requiresBasic)
+                        {
+                            hasNonLeafSubdir = true;
+                            frame.externalDirs.push_back(child);
+                        }
+                        else if (isAncestorRecord(recordIndex))
+                        {
+                            markEmptyDirDone(child, { ScanOutcome::Partial,
+                                buildChildDisplayPath(frame.dir, name) + L": " + TranslateError(ERROR_INVALID_DATA) });
+                        }
+                        else if (!volume.HasChildren(recordIndex))
+                        {
+                            markEmptyDirDone(child, { ScanOutcome::Complete, {} });
+                        }
+                        else
+                        {
+                            hasNonLeafSubdir = true;
+                            frame.subDirs.emplace_back(child, recordIndex);
+                        }
+                    }
+                    else
+                    {
+                        if (excludeHiddenFile && isHidden ||
+                            excludeProtectedFile && isHiddenSystem ||
+                            excludeSymlinksFile && reparseTag == IO_REPARSE_TAG_SYMLINK ||
+                            excludeDropboxIgnored && record->HasIgnoredStream)
+                        {
+                            continue;
+                        }
+                        if (filterActive)
+                        {
+                            std::wstring_view filePath;
+                            if (checkFilePath)
+                            {
+                                currentPath.resize(frame.pathPrefixLen);
+                                currentPath += name;
+                                filePath = currentPath;
+                            }
+                            if (CFiltering::IsFilteredOut(name, filePath, record->LogicalSize,
+                                record->LastModifiedTime, frame.directoryIncluded))
+                            {
+                                continue;
+                            }
+                        }
+
+                        // Show a running distribution's virtual disk as the files it holds.
+                        if (hasWslDisks && name.size() > 5 &&
+                            _wcsnicmp(name.data() + name.size() - 5, L".vhdx", 5) == 0)
+                        {
+                            if (wslDirPath.empty()) wslDirPath = FinderWsl::ExpandShortNames(frame.dir->GetPathWithoutSlash());
+                            std::wstring path = wslDirPath + L'\\';
+                            path += name;
+                            if (const auto distro = std::ranges::find_if(*wslDisks, [&](const WslDistro& disk)
+                                { return _wcsicmp(disk.vhdPath.c_str(), path.c_str()) == 0; }); distro != wslDisks->end())
+                            {
+                                auto* const disk = CItem::Create(IT_DIRECTORY | ITF_WSL,
+                                    FinderWsl::GetRootPath(distro->name), record->LastModifiedTime,
+                                    0, 0, 0, FILE_ATTRIBUTE_DIRECTORY, 0, 0);
+                                disk->SetParent(frame.dir);
+                                state.batchChildren.push_back(disk);
+                                ++frame.pendingFolders;
+                                frame.pendingLastChange = std::max(frame.pendingLastChange, record->LastModifiedTime);
+                                hasNonLeafSubdir = true;
+                                frame.externalDirs.push_back(disk);
+                                continue;
+                            }
+                        }
+
+                        const ITEMTYPE reservedFlag =
+                            (recordIndex < FinderNtfsContext::NtfsReservedMax || parentReserved) ? ITF_RESERVED : ITF_NONE;
+                        const ITEMTYPE extFlag = updateViews ? ITF_EXTDATA : ITF_NONE;
+                        auto* const child = CItem::Create(IT_FILE | ITF_DONE | reservedFlag | extFlag, name,
+                            record->LastModifiedTime, record->PhysicalSize, record->LogicalSize,
+                            entry.FileReference, attributes, 0, 0);
+                        if (reparseTag != 0) child->SetReparseTag(reparseTag);
+                        child->SetParent(frame.dir);
+                        state.batchChildren.push_back(child);
+                        frame.pendingPhysical += record->PhysicalSize;
+                        frame.pendingLogical += record->LogicalSize;
+                        ++frame.pendingFiles;
+                        frame.pendingLastChange = std::max(frame.pendingLastChange, record->LastModifiedTime);
+
+                        if (updateViews)
+                        {
+                            addExtension(name, record->LogicalSize);
+                            addTopCandidate(child, record->LogicalSize);
+                        }
+                        if (scanDuplicates) state.batchDuplicates.push_back(child);
+                    }
+
+                    if ((scanDuplicates && state.batchDuplicates.size() >= DupeBatchSize) ||
+                        state.batchChildren.size() >= MaxBatchSize)
+                    {
+                        chunked = true;
+                        state.AttachBatchChildren(frame.dir);
+                        if (!state.batchDuplicates.empty())
+                        {
+                            state.FlushAll(true);
+                            queue->WaitIfSuspended();
+                            processBatchDuplicates();
+                        }
+                        else if (GetTickCount64() - state.lastUiFlushTick >= UiFlushIntervalMs ||
+                            queue->IsPauseOrCancelRequested())
+                        {
+                            state.FlushAll(true);
+                            queue->WaitIfSuspended();
+                        }
+                    }
+                }
+
+                // Single-pass finalization for hidden leaf directories avoids a second view-state lock for sorting.
+                if (!chunked && !hasNonLeafSubdir && state.frames.size() > 1 && state.batchDuplicates.empty())
+                {
+                    if (queue->IsPauseOrCancelRequested())
+                    {
+                        queue->WaitIfSuspended();
+                    }
+
+                    if (state.batchChildren.size() > 1)
+                    {
+                        std::sort(state.batchChildren.begin(), state.batchChildren.end(),
+                            [sortLogical] [[msvc::forceinline]] (const CItem* a, const CItem* b)
+                            {
+                                [[msvc::flatten]] return sortLogical ? a->GetSizeLogical() > b->GetSizeLogical() :
+                                    a->GetSizePhysical() > b->GetSizePhysical();
+                            });
+                    }
+
+                    auto& parentFrame = state.frames[state.frames.size() - 2];
+                    WalkState::ApplyLocalStats(frame.dir, frame.pendingPhysical, frame.pendingLogical,
+                        frame.pendingFiles, frame.pendingFolders, frame.pendingLastChange);
+                    parentFrame.pendingPhysical += std::exchange(frame.pendingPhysical, 0);
+                    parentFrame.pendingLogical += std::exchange(frame.pendingLogical, 0);
+                    parentFrame.pendingFiles += std::exchange(frame.pendingFiles, 0);
+                    parentFrame.pendingFolders += std::exchange(frame.pendingFolders, 0);
+                    parentFrame.pendingLastChange = std::max(parentFrame.pendingLastChange,
+                        std::exchange(frame.pendingLastChange, FILETIME{}));
+                    frame.dir->SetScanResult(dirResult);
+
+                    const auto finalizeHidden = [&]
+                    {
+                        assert(!frame.dir->SupportsSpaceItems() && !frame.dir->IsDone());
+                        auto& dest = frame.dir->GetFolderInfo()->m_children;
+                        if (!state.batchChildren.empty())
+                        {
+                            dest.reserve(state.batchChildren.size());
+                            dest.append_range(state.batchChildren);
+                        }
+                        frame.dir->GetFolderInfo()->m_tfinish = GetScanTickCount();
+                        frame.dir->SetFlag(ITF_DONE);
+                    };
+                    if (frame.dir->MutateHiddenChildren(finalizeHidden))
+                    {
+                        state.batchChildren.clear();
+                        state.frames.pop_back();
+                        if (filterDirectories) currentPath.resize(state.frames.back().pathPrefixLen);
+                    }
+                    else
+                    {
+                        state.AttachBatchChildren(frame.dir);
+                        CItem* const finishedDir = frame.dir;
+                        state.frames.pop_back();
+                        if (filterDirectories) currentPath.resize(state.frames.back().pathPrefixLen);
+                        finishedDir->SetDone();
+                    }
+
+                    if (GetTickCount64() - state.lastUiFlushTick >= UiFlushIntervalMs ||
+                        queue->IsPauseOrCancelRequested())
+                    {
+                        state.FlushAll(true);
+                        queue->WaitIfSuspended();
+                    }
+                    continue;
+                }
+
+                state.AttachBatchChildren(frame.dir);
+
+                if (!frame.externalDirs.empty())
+                {
+                    ensureLocalReadJobs(state.frames.size() - 1);
+                    for (CItem* ext : frame.externalDirs)
+                    {
+                        ext->UpwardAddReadJobs(1);
+                        queue->Push(ext);
+                    }
+                    frame.externalDirs.clear();
+                }
+
+                if (!state.batchDuplicates.empty())
+                {
+                    state.FlushAll(true);
+                    queue->WaitIfSuspended();
+                    processBatchDuplicates();
+                    queue->WaitIfSuspended();
+                }
+                else if (GetTickCount64() - state.lastUiFlushTick >= UiFlushIntervalMs ||
+                    queue->IsPauseOrCancelRequested())
+                {
+                    state.FlushAll(true);
+                    queue->WaitIfSuspended();
+                }
+
+                frame.dir->SetScanResult(dirResult);
+            }
+        }
+
+        // Hand off the shallowest unvisited subtree only when another scan worker is idle.
+        while (queue->NeedsWork())
+        {
+            size_t donorIndex = state.frames.size();
+            for (size_t i = 0; i < state.frames.size(); ++i)
+            {
+                const size_t remaining = state.frames[i].subDirs.size() - state.frames[i].nextSubDir;
+                if (remaining > 1 || (remaining == 1 && i + 1 < state.frames.size()))
+                {
+                    donorIndex = i;
+                    break;
+                }
+            }
+            if (donorIndex == state.frames.size()) break;
+
+            auto& donor = state.frames[donorIndex];
+            CItem* const stolenDir = donor.subDirs.back().first;
+            donor.subDirs.pop_back();
+
+            ensureLocalReadJobs(donorIndex);
+            stolenDir->UpwardAddReadJobs(1);
+            queue->Push(stolenDir);
+        }
+
+        auto& current = state.frames.back();
+        if (current.nextSubDir < current.subDirs.size())
+        {
+            const auto [nextDir, nextRecord] = current.subDirs[current.nextSubDir++];
+            nextDir->ResetScanStartTime();
+            Frame childFrame;
+            childFrame.dir = nextDir;
+            childFrame.recordIndex = nextRecord;
+            if (filterDirectories)
+            {
+                currentPath.resize(current.pathPrefixLen);
+                currentPath += nextDir->GetNameView();
+                currentPath += L'\\';
+                childFrame.pathPrefixLen = currentPath.size();
+                childFrame.directoryIncluded = current.directoryIncluded ||
+                    CFiltering::CanReuseDirectoryMatch(currentPath);
+            }
+            state.frames.push_back(std::move(childFrame));
+            continue;
+        }
+
+        if (state.frames.size() > 1)
+        {
+            auto& parentFrame = state.frames[state.frames.size() - 2];
+            WalkState::ApplyLocalStats(current.dir, current.pendingPhysical, current.pendingLogical,
+                current.pendingFiles, current.pendingFolders, current.pendingLastChange);
+            parentFrame.pendingPhysical += std::exchange(current.pendingPhysical, 0);
+            parentFrame.pendingLogical += std::exchange(current.pendingLogical, 0);
+            parentFrame.pendingFiles += std::exchange(current.pendingFiles, 0);
+            parentFrame.pendingFolders += std::exchange(current.pendingFolders, 0);
+            parentFrame.pendingLastChange = std::max(parentFrame.pendingLastChange,
+                std::exchange(current.pendingLastChange, FILETIME{}));
+
+            CItem* const finishedDir = current.dir;
+            const bool hadLocalJob = current.hasLocalReadJob;
+            state.frames.pop_back();
+            if (filterDirectories) currentPath.resize(state.frames.back().pathPrefixLen);
+
+            if (hadLocalJob) finishedDir->UpwardSubtractReadJobs(1);
+            else finishedDir->SetDone();
+
+            if (GetTickCount64() - state.lastUiFlushTick >= UiFlushIntervalMs ||
+                queue->IsPauseOrCancelRequested())
+            {
+                state.FlushAll(true);
+                queue->WaitIfSuspended();
+            }
+        }
+        else
+        {
+            state.FlushAll(true);
+            state.frames.pop_back();
+        }
+    }
+}
+
 void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextNtfs, FinderBasicContext& contextBasic,
     FinderWslContext& contextWsl, std::unordered_map<const CItem*, FinderBasicContext>* folderContexts,
     const std::shared_ptr<StorageSource>& remoteSource, const std::vector<WslDistro>* wslDisks)
 {
     // Reuse storage finders throughout this worker.
-    FinderNtfs finderNtfs(&contextNtfs);
     FinderWsl finderWsl(&contextWsl);
     FinderMtp finderMtp;
     FinderRemote finderRemote(remoteSource, queue);
@@ -1400,12 +2119,33 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
             continue;
         }
 
-        // Release any partial MFT before falling back to directory enumeration.
-        if (item->IsTypeOrFlag(IT_DRIVE) && COptions::UseFastScanEngine && !contextNtfs.LoadRoot(item, queue))
-            contextNtfs = {};
-
         if (item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY))
         {
+            // Materialize elevated local NTFS drive scans and work-stolen subtrees directly from the MFT index.
+            // Folder scan roots stay on FinderBasic so small elevated folder scans do not load the full volume MFT.
+            if (COptions::UseFastScanEngine && item->SupportsFilesystemApis() &&
+                !item->IsTypeOrFlag(ITF_BASIC, ITF_WSL))
+            {
+                std::optional<ULONGLONG> startRecordIndex;
+                if (item->IsTypeOrFlag(IT_DRIVE))
+                {
+                    if (contextNtfs.LoadRoot(item, queue))
+                        startRecordIndex = FinderNtfsContext::NtfsNodeRoot;
+                }
+                else if (!item->IsScanRoot() && contextNtfs.FindVolume(item) != nullptr)
+                {
+                    startRecordIndex = item->GetIndex() & FinderNtfsContext::NtfsRecordMask;
+                }
+
+                if (startRecordIndex.has_value())
+                {
+                    item->ScanNtfs(contextNtfs, *startRecordIndex, queue, wslDisks);
+                    item->UpwardSubtractReadJobs(1);
+                    item->UpwardDrivePacman();
+                    continue;
+                }
+            }
+
             // Virtual-disk WSL trees have no share fallback because the share also lists other filesystems.
             const bool wslHelper = item->IsTypeOrFlag(ITF_WSL) && (COptions::UseFastScanEngine ||
                 !item->GetEnumRoot()->IsScanRoot()) && finderWsl.Resolve(item, queue);
@@ -1429,9 +2169,7 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
             // Select the enumeration backend for the queued item
             Finder* finder = item->IsTypeOrFlag(ITF_REMOTE) ? static_cast<Finder*>(&finderRemote) :
                 item->IsTypeOrFlag(ITF_MTP) ? static_cast<Finder*>(&finderMtp) :
-                wslHelper ? static_cast<Finder*>(&finderWsl) :
-                contextNtfs.IsLoaded() && !item->IsTypeOrFlag(ITF_BASIC, ITF_WSL) ?
-                static_cast<Finder*>(&finderNtfs) : static_cast<Finder*>(&finderBasic);
+                wslHelper ? static_cast<Finder*>(&finderWsl) : static_cast<Finder*>(&finderBasic);
 
             const bool flat = item->IsTypeOrFlag(ITF_REMOTE) && remoteSource != nullptr &&
                 remoteSource->capabilities.flatListing && !filterDirectories;

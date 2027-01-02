@@ -1,3 +1,9 @@
+<a name="windirstat-2.10.x"></a>
+# WinDirStat 2.10.x
+
+Enhancements
+- Improved elevated NTFS drive scan performance by building the tree directly from the MFT
+
 <a name="windirstat-2.10.9"></a>
 # WinDirStat 2.10.9
 

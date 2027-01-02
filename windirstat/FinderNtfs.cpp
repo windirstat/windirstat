@@ -143,33 +143,28 @@ using STANDARD_INFORMATION = struct STANDARD_INFORMATION
     ULONG FileAttributes;
 };
 
-bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
+std::unique_ptr<FinderNtfsContext::Volume> FinderNtfsContext::LoadVolume(
+    const std::wstring& volumePath, CItem* progressItem, BlockingQueue<CItem*>* queue)
 {
-    m_isLoaded = false;
     queue->WaitIfSuspended();
-
-    // Trim off excess characters
-    std::wstring volumePath = driveitem->GetPathLong();
-    while (!volumePath.empty() && volumePath.back() == L'\\') volumePath.pop_back();
-    if (!volumePath.empty() && volumePath[0] != L'\\' && volumePath[0] != L'/') volumePath.insert(0, L"\\\\.\\");
 
     // Open volume handle with FILE_FLAG_OVERLAPPED for asynchronous I/O
     const SmartPointer volumeHandle(CloseHandle, CreateFile(volumePath.c_str(), FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_NO_BUFFERING | FILE_FLAG_OVERLAPPED, nullptr));
-    if (volumeHandle == INVALID_HANDLE_VALUE) return false;
+    if (volumeHandle == INVALID_HANDLE_VALUE) return nullptr;
 
     // Get volume information
     NTFS_VOLUME_DATA_BUFFER volumeInfo = {};
     ULONG bytesReturned;
     if (!DeviceIoControl(volumeHandle, FSCTL_GET_NTFS_VOLUME_DATA, nullptr, 0, &volumeInfo, sizeof(volumeInfo), &bytesReturned, nullptr) ||
-        volumeInfo.BytesPerFileRecordSegment == 0) return false;
+        volumeInfo.BytesPerFileRecordSegment == 0) return nullptr;
 
     // Get MFT retrieval pointers
     const SmartPointer fileHandle(CloseHandle, CreateFile((volumePath + L"\\$MFT::$DATA").c_str(), FILE_READ_ATTRIBUTES | SYNCHRONIZE,
         FILE_SHARE_WRITE | FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
         FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_NO_BUFFERING, nullptr));
-    if (fileHandle == INVALID_HANDLE_VALUE) return false;
+    if (fileHandle == INVALID_HANDLE_VALUE) return nullptr;
 
     std::vector<BYTE> dataRunsBuffer(sizeof(RETRIEVAL_POINTERS_BUFFER) + 32 * sizeof(LARGE_INTEGER));
     STARTING_VCN_INPUT_BUFFER input = {};
@@ -182,13 +177,13 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
     }
     if (!pointersFetched)
     {
-        return false;
+        return nullptr;
     }
 
     // Extract data run origins and cluster counts
     RETRIEVAL_POINTERS_BUFFER* retrievalBuffer = ByteOffset<RETRIEVAL_POINTERS_BUFFER>(dataRunsBuffer.data(), 0);
     const std::span extents(retrievalBuffer->Extents, retrievalBuffer->ExtentCount);
-    if (extents.size() > std::numeric_limits<USHORT>::max()) return false;
+    if (extents.size() > std::numeric_limits<USHORT>::max()) return nullptr;
     std::vector<std::tuple<ULONGLONG, LONGLONG, ULONGLONG, ULONGLONG>> dataRuns(extents.size(), {});
     auto vcnStart = retrievalBuffer->StartingVcn.QuadPart;
     for (const auto [i, extent] : std::views::enumerate(extents))
@@ -202,21 +197,20 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
         vcnStart = vcnNext;
     }
 
+    auto volume = std::make_unique<Volume>();
+
     // Allocate record pages on demand. Only pages crossing run boundaries can have multiple writers.
     const auto recordAt = [&](const ULONGLONG vcn)
     {
         return vcn * volumeInfo.BytesPerCluster / volumeInfo.BytesPerFileRecordSegment;
     };
     const auto totalRecords = recordAt(vcnStart);
-    m_recordPages.clear();
-    m_recordPages.resize(static_cast<size_t>((totalRecords + RecordsPerPage - 1) / RecordsPerPage));
+    volume->recordPages.resize(static_cast<size_t>((totalRecords + RecordsPerPage - 1) / RecordsPerPage));
     for (const auto& run : dataRuns)
     {
         const auto first = recordAt(std::get<0>(run));
-        if (first % RecordsPerPage && first < totalRecords) EnsureRecord(static_cast<size_t>(first));
+        if (first % RecordsPerPage && first < totalRecords) volume->EnsureRecord(static_cast<size_t>(first));
     }
-    m_nameArenas.clear();
-    m_parentToChildMap.clear();
 
     // Each data run owns its extension records, child map, and contiguous filename arena.
     struct RecordPartition
@@ -259,7 +253,7 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
             if (readFailed || queue->IsPauseOrCancelRequested()) return;
 
             // Animate pacman
-            driveitem->UpwardDrivePacman();
+            progressItem->UpwardDrivePacman();
 
             // Issue asynchronous read at fileOffset and poll for pause/cancellation
             bytesRead = 0;
@@ -342,7 +336,7 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
                 FileRecordBase localRecord{};
                 const bool isPrimary = !isExtensionRecord && currentRecord < totalRecords;
                 FileRecordBase& baseRecord = isPrimary ?
-                    EnsureRecord(static_cast<size_t>(currentRecord)) : localRecord;
+                    volume->EnsureRecord(static_cast<size_t>(currentRecord)) : localRecord;
                 baseRecord.IsPresent = true;
 
                 for (auto [curAttribute, endAttribute] = ATTRIBUTE_RECORD::bounds(fileRecord, volumeInfo.BytesPerFileRecordSegment); curAttribute <
@@ -466,7 +460,7 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
         if (readFailed)
         {
             VTRACE(L"ERROR: Failed to read MFT data.");
-            return false;
+            return nullptr;
         }
     }
     while (std::ranges::any_of(dataRuns, [&](const auto& run)
@@ -475,21 +469,21 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
     }));
 
     // Adopt the first run's child map outright, since an unfragmented MFT has no other runs to combine.
-    m_nameArenas.resize(partitions.size());
+    volume->nameArenas.resize(partitions.size());
     if (!partitions.empty())
     {
-        m_parentToChildMap.swap(partitions.front().children);
+        volume->parentToChildMap.swap(partitions.front().children);
     }
 
     // Merge extension records into the flat MFT record table and combine child maps.
     for (auto [i, partition] : std::views::enumerate(partitions))
     {
-        m_nameArenas[i] = std::move(partition.nameArena);
+        volume->nameArenas[i] = std::move(partition.nameArena);
 
         for (const auto& [index, record] : partition.extensionRecords)
         {
             if (index >= totalRecords) continue;
-            auto& merged = EnsureRecord(static_cast<size_t>(index));
+            auto& merged = volume->EnsureRecord(static_cast<size_t>(index));
             if (record.HasStandardInfo) merged.LastModifiedTime = record.LastModifiedTime;
             if (record.HasData) merged.LogicalSize = record.LogicalSize;
             if (record.HasWofData || !merged.HasWofData && record.HasData)
@@ -503,10 +497,10 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
             merged.IsPresent = true;
         }
 
-        m_parentToChildMap.merge(partition.children);
+        volume->parentToChildMap.merge(partition.children);
         for (auto& [index, children] : partition.children)
         {
-            auto& merged = m_parentToChildMap.at(index);
+            auto& merged = volume->parentToChildMap.at(index);
             merged.append_range(children | std::views::as_rvalue);
         }
 
@@ -515,14 +509,131 @@ bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
     }
 
     // Fall back to directory enumeration if the root record or its child list is missing.
-    if (!rootReference || !m_parentToChildMap.contains(NtfsNodeRoot))
+    if (!rootReference || !volume->parentToChildMap.contains(NtfsNodeRoot))
     {
-        return false;
+        return nullptr;
     }
 
-    driveitem->SetIndex(rootReference);
-    m_isLoaded = true;
+    volume->rootReference = rootReference;
+    return volume;
+}
+
+const FinderNtfsContext::Volume* FinderNtfsContext::LoadOrGetVolume(
+    const std::wstring& volumeKey, const std::wstring& volumePath,
+    CItem* progressItem, BlockingQueue<CItem*>* queue)
+{
+    std::shared_ptr<VolumeSlot> slot;
+    bool isLoader = false;
+    {
+        std::unique_lock lock(m_volumeMutex);
+        auto [it, inserted] = m_volumes.try_emplace(volumeKey);
+        if (inserted)
+        {
+            it->second = std::make_shared<VolumeSlot>();
+            isLoader = true;
+        }
+        slot = it->second;
+        if (!isLoader)
+        {
+            while (slot->state == VolumeSlot::State::Loading)
+            {
+                m_volumeCv.wait_for(lock, std::chrono::milliseconds(50), [&]
+                {
+                    return slot->state != VolumeSlot::State::Loading || queue->IsPauseOrCancelRequested();
+                });
+                if (slot->state != VolumeSlot::State::Loading) break;
+                if (queue->IsPauseOrCancelRequested())
+                {
+                    lock.unlock();
+                    queue->WaitIfSuspended();
+                    lock.lock();
+                }
+            }
+            return slot->state == VolumeSlot::State::Loaded ? slot->volume.get() : nullptr;
+        }
+    }
+
+    // Wake any waiting worker if loading throws on cancellation.
+    struct LoadGuard
+    {
+        std::mutex& mutex;
+        std::condition_variable& cv;
+        std::shared_ptr<VolumeSlot>& slot;
+        bool completed = false;
+
+        ~LoadGuard()
+        {
+            if (completed) return;
+            {
+                std::scoped_lock lock(mutex);
+                slot->state = VolumeSlot::State::Failed;
+            }
+            cv.notify_all();
+        }
+    } guard{ m_volumeMutex, m_volumeCv, slot };
+
+    auto volume = LoadVolume(volumePath, progressItem, queue);
+    const Volume* result = volume.get();
+    {
+        std::scoped_lock lock(m_volumeMutex);
+        slot->volume = std::move(volume);
+        slot->state = result != nullptr ? VolumeSlot::State::Loaded : VolumeSlot::State::Failed;
+        guard.completed = true;
+    }
+    m_volumeCv.notify_all();
+    return result;
+}
+
+void FinderNtfsContext::RegisterRootVolume(const CItem* rootItem, const Volume* volume)
+{
+    {
+        std::unique_lock lock(m_rootLock);
+        m_rootVolumes[rootItem] = volume;
+    }
+    m_hasLoadedVolumes.store(true, std::memory_order_release);
+}
+
+const FinderNtfsContext::Volume* FinderNtfsContext::FindVolume(const CItem* item) const
+{
+    if (!m_hasLoadedVolumes.load(std::memory_order_acquire) || item == nullptr) return nullptr;
+    const CItem* enumRoot = item->GetEnumRoot();
+    std::shared_lock lock(m_rootLock);
+    const auto it = m_rootVolumes.find(enumRoot);
+    return it != m_rootVolumes.end() ? it->second : nullptr;
+}
+
+bool FinderNtfsContext::LoadRoot(CItem* driveitem, BlockingQueue<CItem*>* queue)
+{
+    if (driveitem == nullptr || !driveitem->IsTypeOrFlag(IT_DRIVE) ||
+        !driveitem->SupportsFilesystemApis() || driveitem->IsTypeOrFlag(ITF_WSL, ITF_BASIC))
+        return false;
+
+    // Trim trailing slashes so CreateFile opens the volume device rather than the root directory.
+    std::wstring volumePath = driveitem->GetPathLong();
+    while (!volumePath.empty() && volumePath.back() == L'\\') volumePath.pop_back();
+    if (!volumePath.empty() && volumePath[0] != L'\\' && volumePath[0] != L'/') volumePath.insert(0, L"\\\\.\\");
+    if (volumePath.empty()) return false;
+
+    const Volume* volume = LoadOrGetVolume(MakeLower(volumePath), volumePath, driveitem, queue);
+    if (volume == nullptr) return false;
+
+    driveitem->SetIndex(volume->rootReference);
+    RegisterRootVolume(driveitem, volume);
     return true;
+}
+
+void FinderNtfsContext::Reset()
+{
+    {
+        std::unique_lock rootLock(m_rootLock);
+        m_rootVolumes.clear();
+    }
+    {
+        std::scoped_lock lock(m_volumeMutex);
+        m_volumes.clear();
+    }
+    m_hasLoadedVolumes.store(false, std::memory_order_release);
+    m_volumeCv.notify_all();
 }
 
 bool FinderNtfs::FindNext()
@@ -532,17 +643,13 @@ bool FinderNtfs::FindNext()
     {
         m_currentRecordName = &(*m_recordIterator++);
         m_index = m_currentRecordName->FileReference & FinderNtfsContext::NtfsRecordMask;
-        constexpr auto count = FinderNtfsContext::RecordsPerPage;
-        const auto page = m_index / count;
-        const auto& pages = m_master->m_recordPages;
-        auto* records = page < pages.size() ? pages[static_cast<size_t>(page)].get() : nullptr;
-        if (!records || !(*records)[m_index % count].IsPresent)
+        m_currentRecord = m_volume->GetRecord(m_index);
+        if (m_currentRecord == nullptr)
         {
             if (m_result.error.empty())
                 m_result = { ScanOutcome::Partial, GetFilePath() + L": " + TranslateError(ERROR_INVALID_DATA) };
             continue;
         }
-        m_currentRecord = &(*records)[m_index % count];
         return true;
     }
     return false;
@@ -552,10 +659,12 @@ bool FinderNtfs::FindFile(const CItem* item)
 {
     m_base = item->GetPath();
     m_result = { ScanOutcome::Complete, {} };
-    const auto result = m_master->m_parentToChildMap.find(item->GetIndex() & FinderNtfsContext::NtfsRecordMask);
-    if (result == m_master->m_parentToChildMap.end()) return false;
-    m_recordIteratorEnd = result->second.end();
-    m_recordIterator = result->second.begin();
+    m_volume = m_master->FindVolume(item);
+    if (m_volume == nullptr) return false;
+    const auto children = m_volume->GetChildren(item->GetIndex() & FinderNtfsContext::NtfsRecordMask);
+    if (children.empty()) return false;
+    m_recordIterator = children.begin();
+    m_recordIteratorEnd = children.end();
     return FindNext();
 }
 
