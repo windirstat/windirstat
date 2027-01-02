@@ -1402,7 +1402,7 @@ void CItem::ScanItems(BlockingQueue<CItem*> * queue, FinderNtfsContext& contextN
 
         // Release any partial MFT before falling back to directory enumeration.
         if (item->IsTypeOrFlag(IT_DRIVE) && COptions::UseFastScanEngine && !contextNtfs.LoadRoot(item, queue))
-            contextNtfs = {};
+            contextNtfs.Reset();
 
         if (item->IsTypeOrFlag(IT_DRIVE, IT_DIRECTORY))
         {
